@@ -82,7 +82,7 @@ func (a *App) build() {
 		if state&gdk.ControlMask != 0 {
 			switch keyval {
 			case gdk.KEY_r:
-				a.refresh()
+				a.rescan()
 				return true
 			case gdk.KEY_d:
 				a.deploy()
@@ -150,8 +150,8 @@ func (a *App) buildHeader() *gtk.HeaderBar {
 
 	refresh := gtk.NewButton()
 	refresh.SetIconName("view-refresh-symbolic")
-	refresh.SetTooltipText("Reload devices, status, jobs, trust and pending pairings (Ctrl+R)")
-	refresh.ConnectClicked(a.refresh)
+	refresh.SetTooltipText("Rescan the LAN and reload devices, status, jobs and trust (Ctrl+R)")
+	refresh.ConnectClicked(a.rescan)
 	bar.PackEnd(refresh)
 
 	return bar
@@ -186,7 +186,7 @@ func (a *App) buildDevicePanel() gtk.Widgetter {
 	header.SetColumnHomogeneous(true)
 	header.SetMarginStart(6)
 	header.SetMarginEnd(6)
-	columns := []string{"HOST", "ID", "ADDRESS", "KIND", "STATE"}
+	columns := []string{"HOST", "ID", "ADDRESS", "KIND", "STATE", "STATUS"}
 	for index, column := range columns {
 		label := gtk.NewLabel(column)
 		label.AddCSSClass("nc-table-header")
@@ -278,7 +278,7 @@ func (a *App) buildActions() gtk.Widgetter {
 		{"iso", "media-optical-symbolic", "Build _ISO", "Build the deploytarget ISO out-link (Ctrl+I)", a.buildISO},
 		{"rotate", "emblem-system-symbolic", "R_otate key", "Rotate the administration key", a.rotate},
 		{"reset", "edit-undo-symbolic", "R_eset", "Reset the registration to no-commit", a.reset},
-		{"refresh", "view-refresh-symbolic", "_Refresh", "Reload the daemon state (Ctrl+R)", a.refresh},
+		{"refresh", "view-refresh-symbolic", "_Refresh", "Rescan the LAN and reload the daemon state (Ctrl+R)", a.rescan},
 	}))
 
 	frame.SetChild(groups)
@@ -347,6 +347,23 @@ func (a *App) refresh() {
 	a.updateActions()
 }
 
+func (a *App) rescan() {
+	a.setMessage("Scanning the LAN...")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		count, err := a.client.ScanDiscovery(ctx)
+		glib.IdleAdd(func() {
+			a.refresh()
+			if err != nil {
+				a.setError(err)
+				return
+			}
+			a.setMessage(fmt.Sprintf("Scan finished: %d devices found", count))
+		})
+	}()
+}
+
 func (a *App) refreshHeader() {
 	host := fallback(a.model.Status.Hostname, "local device")
 	if a.model.Status.ShortID != "" {
@@ -386,6 +403,7 @@ func (a *App) deviceRow(device httpapi.Device) *gtk.ListBoxRow {
 		{deviceAddress(device), ""},
 		{deviceKind(device), ""},
 		{state, stateClass(state)},
+		{deviceOnline(device), onlineClass(device.Online)},
 	}
 	for index, value := range values {
 		label := gtk.NewLabel(value.text)
@@ -447,6 +465,7 @@ func (a *App) refreshStatus() {
 		field(a.statusBox, "SSH port", fmt.Sprintf("%d", device.SSHPort), "")
 		field(a.statusBox, "Registered", fmt.Sprintf("%t", device.Registered), "")
 		field(a.statusBox, "Paired", fmt.Sprintf("%t", device.Paired), "")
+		field(a.statusBox, "Online", fmt.Sprintf("%t", device.Online), "")
 		field(a.statusBox, "Last seen", formatTimestamp(device.LastSeen), "")
 		field(a.statusBox, "Job", fallback(device.Job, "-"), "")
 		return
@@ -551,14 +570,14 @@ func (a *App) deploy() {
 		return
 	}
 	diskRequired := device.Kind == "live"
-	a.formDialog("Deploy", "Deploy a flake to "+fallback(device.Hostname, device.ID), []formField{
-		{"Flake URL", "", false, true},
-		{"Branch", "main", false, true},
-		{"Host", "host", false, true},
-		{"Disk", "", false, diskRequired},
-		{"Account", "", false, false},
-		{"Password", "", true, false},
-		{"Firmware", "efi", false, false},
+	a.formDialog("Deploy", "Deploy evaluates the selected flake and activates it on the target. A live device is repartitioned and installed; an installed device is switched with deploy-rs. The consent password is the target account's sudo password and is never stored.", []formField{
+		{"Flake URL", "", false, true, "Git URL of the flake, or a path: URL for a local flake."},
+		{"Branch", "main", false, true, "Git branch to evaluate."},
+		{"Host", "host", false, true, "nixosConfigurations.<host> in the flake."},
+		{"Disk", "", false, diskRequired, "Target disk for a live install. Leave empty for an installed device."},
+		{"Account", "", false, false, "Login account on the target. Empty uses the flake's configured account."},
+		{"Password", "", true, false, "Sudo password for the target account, used only for the consent gate."},
+		{"Firmware", "efi", false, false, "Boot firmware for a live install: efi or bios."},
 	}, func(values []string) error {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
@@ -585,8 +604,8 @@ func (a *App) update() {
 	if !ok {
 		return
 	}
-	a.formDialog("Update", "Update "+fallback(device.Hostname, device.ID)+" from its registered flake", []formField{
-		{"Password", "", true, false},
+	a.formDialog("Update", "Update evaluates the registered flake and activates the new generation on "+fallback(device.Hostname, device.ID)+". Magic rollback applies. The consent password is the target account's sudo password and is never stored.", []formField{
+		{"Password", "", true, false, "Sudo password for the registered target account, used only for the consent gate."},
 	}, func(values []string) error {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
@@ -606,12 +625,12 @@ func (a *App) register() {
 		return
 	}
 	repository, branch, host, account := registrationDefaults(device, a.model.Status)
-	a.formDialog("Register", "Register a flake with "+fallback(device.Hostname, device.ID), []formField{
-		{"Flake URL", repository, false, true},
-		{"Branch", branch, false, true},
-		{"Host", host, false, true},
-		{"Account", account, false, false},
-		{"Password", "", true, false},
+	a.formDialog("Register", "Registering tells nix-connect which flake, branch and host attribute manage this device. Account is the login account on the target. Password is that account's sudo password, used only for the consent gate and never stored.", []formField{
+		{"Flake URL", repository, false, true, "Git URL of the flake, or path:/home/den/repos/nix-flake for a local Ojuny flake."},
+		{"Branch", branch, false, true, "Git branch to evaluate."},
+		{"Host", host, false, true, "nixosConfigurations.<host> in the flake."},
+		{"Account", account, false, false, "Login account on the target, used for SSH and consent."},
+		{"Password", "", true, false, "Sudo password for that account. Used only for this consent check."},
 	}, func(values []string) error {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
@@ -636,8 +655,8 @@ func (a *App) unregister() {
 	if !ok {
 		return
 	}
-	a.formDialog("Unregister", "Remove the registration from "+fallback(device.Hostname, device.ID), []formField{
-		{"Password", "", true, false},
+	a.formDialog("Unregister", "Unregister removes the registration record from "+fallback(device.Hostname, device.ID)+". The device keeps running its current system but can no longer be updated until it is registered again.", []formField{
+		{"Password", "", true, false, "Sudo password for the target account, used only for the consent gate."},
 	}, func(values []string) error {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
@@ -651,10 +670,10 @@ func (a *App) unregister() {
 }
 
 func (a *App) publish() {
-	a.formDialog("Publish", "Publish this no-commit device to a new remote", []formField{
-		{"New remote", "", false, true},
-		{"Branch", "main", false, true},
-		{"Password", "", true, false},
+	a.formDialog("Publish", "Publish creates a new remote from this no-commit device and moves the registration to it. The local flake is pushed to the new remote before the registration changes.", []formField{
+		{"New remote", "", false, true, "Git URL of the new remote repository."},
+		{"Branch", "main", false, true, "Branch to push and register."},
+		{"Password", "", true, false, "Sudo password for the configured account, used only for consent."},
 	}, func(values []string) error {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
@@ -766,8 +785,8 @@ func (a *App) reset() {
 }
 
 func (a *App) buildISO() {
-	a.formDialog("Build deploytarget ISO", "The out-link points to a directory containing iso/<image>.iso. The daemon does not copy the image.", []formField{
-		{"Output link", "deploy-target-iso", false, true},
+	a.formDialog("Build deploytarget ISO", "Build the deploytarget ISO from this administration device. The out-link points to a directory containing iso/<image>.iso; the daemon does not copy the image. A leading ~ is expanded to your home directory.", []formField{
+		{"Output link", "deploy-target-iso", false, true, "Path of the Nix out-link, for example /home/den/deploy-target-iso or ~/deploy-target-iso."},
 	}, func(values []string) error {
 		destination, err := isoOutputPath(values[0])
 		if err != nil {

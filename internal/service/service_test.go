@@ -121,6 +121,40 @@ func canaryFile(t *testing.T, directory string) string {
 	return path
 }
 
+func TestScanDiscovery(t *testing.T) {
+	service, _ := newTestService(t)
+	service.ScanFunc = func(context.Context) int { return 4 }
+	if found := service.ScanDiscovery(localContext()); found != 4 {
+		t.Fatalf("unexpected scan count %d", found)
+	}
+	if found := service.ScanDiscovery(peerContext("unpaired")); found != 0 {
+		t.Fatalf("remote scan was accepted: %d", found)
+	}
+}
+
+func TestDevicesShowsPairedOfflinePeers(t *testing.T) {
+	service, store := newTestService(t)
+	store.Trust.Add(trust.Record{
+		Fingerprint: "offline",
+		Hostname:    "offline",
+		Address:     "10.0.0.9",
+	})
+	devices := service.Devices(localContext())
+	found := false
+	for _, device := range devices {
+		if device.ID != "offline" {
+			continue
+		}
+		found = true
+		if !device.Paired || device.Online {
+			t.Fatalf("unexpected offline peer: %+v", device)
+		}
+	}
+	if !found {
+		t.Fatal("paired offline peer was not listed")
+	}
+}
+
 func TestDevicesPrunesStaleDiscoveredPeers(t *testing.T) {
 	service, _ := newTestService(t)
 	service.DiscoveryTTL = time.Minute
@@ -186,6 +220,9 @@ func TestStatusAndRegistrationRedaction(t *testing.T) {
 	if status.InfoPort != 15060 || status.ControlPort != 15061 {
 		t.Fatalf("unexpected ports %+v", status)
 	}
+	if status.Account != "harness" {
+		t.Fatalf("unexpected account %q", status.Account)
+	}
 	if status.Peers != 1 {
 		t.Fatalf("unexpected peer count %d", status.Peers)
 	}
@@ -235,14 +272,14 @@ func TestDevices(t *testing.T) {
 		t.Fatalf("unexpected device count %d", len(devices))
 	}
 	self := devices[0]
-	if !self.Self || !self.Paired || self.Address != "127.0.0.1" || self.Kind != "installed" || self.SSHPort != 2222 || !self.Registered {
+	if !self.Self || !self.Paired || !self.Online || self.Address != "127.0.0.1" || self.Kind != "installed" || self.SSHPort != 2222 || !self.Registered {
 		t.Fatalf("unexpected self device: %+v", self)
 	}
 	peer := devices[1]
 	if peer.ID != "peer-fingerprint" || peer.ShortID != "peer-fin" {
 		t.Fatalf("unexpected peer id: %+v", peer)
 	}
-	if peer.Address != "10.0.0.2" || peer.Kind != "live" || peer.Job != "installing" || peer.SSHPort != 2200 || !peer.Paired {
+	if peer.Address != "10.0.0.2" || peer.Kind != "live" || peer.Job != "installing" || peer.SSHPort != 2200 || !peer.Paired || !peer.Online {
 		t.Fatalf("unexpected peer: %+v", peer)
 	}
 

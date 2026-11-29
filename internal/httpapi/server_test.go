@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,15 @@ type fakeService struct {
 	ownerUID   int
 	ownerGID   int
 	ownerKnown bool
+}
+
+type scanningService struct {
+	*fakeService
+	found int
+}
+
+func (s *scanningService) ScanDiscovery(context.Context) int {
+	return s.found
 }
 
 func (f *fakeService) Status(ctx context.Context) Status {
@@ -199,5 +209,16 @@ func TestLocalTransport(t *testing.T) {
 	}
 	if service.ownerUID != os.Getuid() || service.ownerGID != os.Getgid() {
 		t.Fatalf("unexpected owner %d:%d", service.ownerUID, service.ownerGID)
+	}
+}
+
+func TestDiscoveryScanEndpoint(t *testing.T) {
+	service := &scanningService{fakeService: &fakeService{}, found: 3}
+	server := NewServer(service, nil)
+	request := httptest.NewRequest(http.MethodPost, "/v1/discovery/scan", nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"found":3`) {
+		t.Fatalf("unexpected scan response: %d %s", recorder.Code, recorder.Body.String())
 	}
 }

@@ -50,6 +50,10 @@ type Server struct {
 	logger  *slog.Logger
 }
 
+type discoveryScanner interface {
+	ScanDiscovery(context.Context) int
+}
+
 func NewServer(service Service, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
@@ -65,6 +69,14 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.service.Devices(r.Context()))
+	})
+	mux.HandleFunc("POST /v1/discovery/scan", func(w http.ResponseWriter, r *http.Request) {
+		scanner, ok := s.service.(discoveryScanner)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: discovery scan is not available"))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]int{"found": scanner.ScanDiscovery(r.Context())})
 	})
 	mux.HandleFunc("POST /v1/devices/{id}/register", func(w http.ResponseWriter, r *http.Request) {
 		var request RegisterRequest

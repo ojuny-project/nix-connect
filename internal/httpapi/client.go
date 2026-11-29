@@ -55,6 +55,14 @@ func (c *Client) Devices(ctx context.Context) ([]Device, error) {
 	return result, err
 }
 
+func (c *Client) ScanDiscovery(ctx context.Context) (int, error) {
+	var result struct {
+		Found int `json:"found"`
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/discovery/scan", nil, &result)
+	return result.Found, err
+}
+
 func (c *Client) Register(ctx context.Context, id string, request RegisterRequest) error {
 	return c.do(ctx, http.MethodPost, "/v1/devices/"+id+"/register", request, nil)
 }

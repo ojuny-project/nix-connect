@@ -29,6 +29,7 @@ type State string
 const (
 	StateQueued               State = "queued"
 	StatePreparing            State = "preparing"
+	StateBuilding             State = "building"
 	StateStaged               State = "staged"
 	StateCopying              State = "copying"
 	StateHandingOff           State = "handing_off"

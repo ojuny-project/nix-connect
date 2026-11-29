@@ -76,3 +76,13 @@ func (r *Registry) Prune(ttl time.Duration) {
 		}
 	}
 }
+
+func (r *Registry) PruneUnseen(since time.Time) {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	for id, peer := range r.peers {
+		if peer.LastSeen.Before(since) {
+			delete(r.peers, id)
+		}
+	}
+}

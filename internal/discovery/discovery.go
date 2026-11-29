@@ -92,7 +92,7 @@ func (p *Prober) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 60 * time.Second
 	}
-	p.scanAndPrune(ctx)
+	p.ScanAndPrune(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -100,20 +100,25 @@ func (p *Prober) Run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			p.scanAndPrune(ctx)
+			p.ScanAndPrune(ctx)
 		}
 	}
 }
 
-func (p *Prober) scanAndPrune(ctx context.Context) {
+func (p *Prober) ScanAndPrune(ctx context.Context) int {
 	if p.Gate != nil && !p.Gate() {
-		return
+		return 0
 	}
 	if len(p.targets()) == 0 {
-		return
+		return 0
 	}
-	p.Scan(ctx)
+	started := time.Now().UTC()
+	count := p.Scan(ctx)
+	if p.Registry != nil {
+		p.Registry.PruneUnseen(started)
+	}
 	p.prune()
+	return count
 }
 
 func (p *Prober) prune() {

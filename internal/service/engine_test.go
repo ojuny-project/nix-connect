@@ -192,6 +192,10 @@ func TestRunISOStagesTheImage(t *testing.T) {
 	}
 	runner := &engineFakeRunner{closure: built, warning: "warning: evaluation warning\n"}
 	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindISO, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
 	output := filepath.Join(t.TempDir(), "nested", "iso", "deploy-target-iso")
 	request := httpapi.ISORequest{
 		Output:     output,
@@ -199,8 +203,12 @@ func TestRunISOStagesTheImage(t *testing.T) {
 		OwnerGID:   os.Getgid(),
 		OwnerKnown: true,
 	}
-	if err := service.RunISO(context.Background(), "iso-job", request); err != nil {
+	if err := service.RunISO(context.Background(), job.ID, request); err != nil {
 		t.Fatal(err)
+	}
+	finished, ok := service.JobManager.Get(job.ID)
+	if !ok || finished.State != jobs.StateBuilding || finished.Phase != "complete" {
+		t.Fatalf("unexpected ISO job state: %+v", finished)
 	}
 	link, err := os.Lstat(output)
 	if err != nil {
@@ -232,7 +240,7 @@ func TestRunISOStagesTheImage(t *testing.T) {
 	if err != nil || string(image) != "image" {
 		t.Fatalf("unexpected image: %q %v", image, err)
 	}
-	jobDirectory := store.JobDir("iso-job")
+	jobDirectory := store.JobDir(job.ID)
 	prepairedData, err := os.ReadFile(filepath.Join(jobDirectory, "source", "prepaired.json"))
 	if err != nil {
 		t.Fatal(err)

@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -52,6 +53,7 @@ type Service struct {
 	ISOFunc     func(ctx context.Context, jobID string, request httpapi.ISORequest) error
 	PublishFunc func(ctx context.Context, jobID string, request httpapi.PublishRequest) error
 	ConfirmFunc func(ctx context.Context, job jobs.Job) error
+	ScanFunc    func(ctx context.Context) int
 	RotateAgent func(key ed25519.PrivateKey) error
 
 	remoteMutex sync.Mutex
@@ -83,6 +85,7 @@ func (s *Service) Status(ctx context.Context) httpapi.Status {
 		Hostname:      s.hostname(),
 		InfoPort:      s.Store.Config.InfoPort,
 		ControlPort:   s.Store.Config.ControlPort,
+		Account:       s.Store.Config.Account,
 		Peers:         s.Registry.Count(),
 		Registration:  record,
 		MagicRollback: s.Store.Config.MagicRollback,
@@ -105,8 +108,11 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 		Registered: s.Store.Registration.Registered(),
 		Paired:     true,
 		Self:       true,
+		Online:     true,
 	}}
+	seen := map[string]bool{s.Store.Identity.Fingerprint(): true}
 	for _, peer := range s.Registry.List() {
+		seen[peer.Payload.ID] = true
 		result = append(result, httpapi.Device{
 			ID:         peer.Payload.ID,
 			ShortID:    shortID(peer.Payload.ID),
@@ -117,9 +123,31 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 			SSHPort:    peer.Payload.SSHPort,
 			Registered: peer.Payload.Registered,
 			Paired:     s.Store.Trust.Has(peer.Payload.ID),
+			Online:     true,
 			LastSeen:   peer.LastSeen,
 		})
 	}
+	for _, record := range s.Store.Trust.List() {
+		if seen[record.Fingerprint] {
+			continue
+		}
+		result = append(result, httpapi.Device{
+			ID:       record.Fingerprint,
+			ShortID:  shortID(record.Fingerprint),
+			Hostname: record.Hostname,
+			Address:  record.Address,
+			Paired:   true,
+			Online:   false,
+		})
+	}
+	sort.Slice(result[1:], func(i, j int) bool {
+		left := result[1+i]
+		right := result[1+j]
+		if left.Hostname == right.Hostname {
+			return left.ID < right.ID
+		}
+		return left.Hostname < right.Hostname
+	})
 	return result
 }
 
@@ -128,6 +156,15 @@ func (s *Service) pruneDiscovery() {
 		return
 	}
 	s.Registry.Prune(s.DiscoveryTTL)
+}
+
+func (s *Service) ScanDiscovery(ctx context.Context) int {
+	if err := s.requireLocal(ctx); err != nil || s.ScanFunc == nil {
+		return 0
+	}
+	count := s.ScanFunc(ctx)
+	s.pruneDiscovery()
+	return count
 }
 
 func (s *Service) pinPrepaired() {

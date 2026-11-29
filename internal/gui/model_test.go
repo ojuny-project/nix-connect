@@ -66,12 +66,13 @@ func TestActiveJobs(t *testing.T) {
 		{ID: "one", State: jobs.StateActivating, Updated: now.Add(-time.Minute)},
 		{ID: "two", State: jobs.StateSucceeded, Updated: now},
 		{ID: "three", State: jobs.StateAwaitingConfirmation, Updated: now},
+		{ID: "four", State: jobs.StateBuilding, Updated: now.Add(time.Minute)},
 	}
 	active, latest := value.ActiveJobs()
-	if active != 2 {
+	if active != 3 {
 		t.Fatalf("unexpected active count %d", active)
 	}
-	if latest == nil || latest.ID != "three" {
+	if latest == nil || latest.ID != "four" {
 		t.Fatalf("unexpected latest active job %+v", latest)
 	}
 	if !jobTerminal(jobs.StateSucceeded) || jobTerminal(jobs.StateActivating) {
@@ -121,6 +122,11 @@ func TestRegistrationDefaults(t *testing.T) {
 	}
 	if _, _, host, _ = registrationDefaults(httpapi.Device{}, status); host != "host" {
 		t.Fatalf("unexpected fallback host %q", host)
+	}
+	t.Setenv("OJUNY_FLAKE", "/home/den/repos/nix-flake")
+	repository, _, _, account = registrationDefaults(httpapi.Device{Self: true, Hostname: "self"}, httpapi.Status{Account: "den"})
+	if repository != "path:/home/den/repos/nix-flake" || account != "den" {
+		t.Fatalf("Ojuny defaults were not detected: %q %q", repository, account)
 	}
 }
 

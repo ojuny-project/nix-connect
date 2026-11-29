@@ -126,8 +126,9 @@ func (m model) devicesPanel(width int) string {
 		inner = 24
 	}
 	stateWidth := 9
+	statusWidth := 8
 	kindWidth := 7
-	remaining := inner - stateWidth - kindWidth - 6
+	remaining := inner - stateWidth - statusWidth - kindWidth - 8
 	if remaining < 24 {
 		remaining = 24
 	}
@@ -140,12 +141,13 @@ func (m model) devicesPanel(width int) string {
 
 	var body strings.Builder
 	body.WriteString(tableHeaderStyle.Render(fmt.Sprintf(
-		"%-*s %-*s %-*s %-*s %-*s",
+		"%-*s %-*s %-*s %-*s %-*s %-*s",
 		hostWidth, "HOST",
 		idWidth, "ID",
 		addressWidth, "ADDRESS",
 		kindWidth, "KIND",
 		stateWidth, "STATE",
+		statusWidth, "STATUS",
 	)))
 	if len(m.devices) == 0 {
 		body.WriteString("\n")
@@ -178,12 +180,17 @@ func (m model) devicesPanel(width int) string {
 		if device.Self {
 			state = "self"
 		}
-		line := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s",
+		status := "offline"
+		if device.Online {
+			status = "online"
+		}
+		line := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s %-*s",
 			hostWidth, truncate(device.Hostname, hostWidth),
 			idWidth, truncate(device.ShortID, idWidth),
 			addressWidth, truncate(address, addressWidth),
 			kindWidth, truncate(kind, kindWidth),
 			stateWidth, truncate(state, stateWidth),
+			statusWidth, truncate(status, statusWidth),
 		)
 		body.WriteString("\n")
 		if index == m.cursor {
@@ -220,6 +227,7 @@ func (m model) statusPanel(width int) string {
 		body.WriteString(field("SSH port", fmt.Sprintf("%d", device.SSHPort)))
 		body.WriteString(field("registered:", fmt.Sprintf("%t", device.Registered)))
 		body.WriteString(field("Paired", fmt.Sprintf("%t", device.Paired)))
+		body.WriteString(field("Online", fmt.Sprintf("%t", device.Online)))
 		if !device.LastSeen.IsZero() {
 			body.WriteString(field("Last seen", device.LastSeen.Format("2006-01-02 15:04")))
 		}

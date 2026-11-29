@@ -17,6 +17,7 @@ type Status struct {
 	Hostname      string                    `json:"hostname"`
 	InfoPort      int                       `json:"infoPort"`
 	ControlPort   int                       `json:"controlPort"`
+	Account       string                    `json:"account,omitempty"`
 	Peers         int                       `json:"peers"`
 	Registration  registration.Record       `json:"registration"`
 	MagicRollback state.MagicRollbackConfig `json:"magicRollback"`
@@ -33,6 +34,7 @@ type Device struct {
 	Registered bool      `json:"registered"`
 	Paired     bool      `json:"paired"`
 	Self       bool      `json:"self"`
+	Online     bool      `json:"online"`
 	LastSeen   time.Time `json:"lastSeen,omitempty"`
 }
 

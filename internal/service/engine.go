@@ -191,6 +191,14 @@ func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISOR
 	}
 	s.JobManager.AppendLog(jobID, "building deploytarget ISO")
 	flake := "path:" + source + "#nixosConfigurations.deploytarget.config.system.build.isoImage"
+	if _, err := s.JobManager.SetState(jobID, jobs.StateBuilding); err != nil {
+		return err
+	}
+	if _, err := s.JobManager.Update(jobID, func(job *jobs.Job) {
+		job.Phase = "nix build"
+	}); err != nil {
+		return err
+	}
 	callerOutput := request.Output != ""
 	destination := request.Output
 	if destination == "" {
@@ -208,6 +216,11 @@ func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISOR
 		return fmt.Errorf("service: build deploytarget ISO: %w: %s", err, output)
 	}
 	built := filepath.Join(deploy.OutputPath(output), "iso")
+	if _, err := s.JobManager.Update(jobID, func(job *jobs.Job) {
+		job.Phase = "linking result"
+	}); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(built)
 	if err != nil {
 		return err
@@ -235,6 +248,11 @@ func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISOR
 	}
 	s.JobManager.AppendLog(jobID, "linked "+destination)
 	s.JobManager.AppendLog(jobID, "ISO "+image)
+	if _, err := s.JobManager.Update(jobID, func(job *jobs.Job) {
+		job.Phase = "complete"
+	}); err != nil {
+		return err
+	}
 	return nil
 }
 

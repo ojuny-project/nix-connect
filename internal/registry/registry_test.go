@@ -53,6 +53,20 @@ func TestUpsertAtStoresTheTimestamp(t *testing.T) {
 	}
 }
 
+func TestPruneUnseenDropsPeersFromTheLastScan(t *testing.T) {
+	registry := New()
+	started := time.Now()
+	registry.UpsertAt(info.Payload{ID: "old"}, "10.0.0.1", started.Add(-time.Second))
+	registry.UpsertAt(info.Payload{ID: "new"}, "10.0.0.2", started.Add(time.Second))
+	registry.PruneUnseen(started)
+	if _, ok := registry.Get("old"); ok {
+		t.Fatal("peer from before the scan was not pruned")
+	}
+	if _, ok := registry.Get("new"); !ok {
+		t.Fatal("peer seen during the scan was pruned")
+	}
+}
+
 func TestPruneDropsOldPeers(t *testing.T) {
 	registry := New()
 	registry.Upsert(info.Payload{ID: "old"}, "10.0.0.1")

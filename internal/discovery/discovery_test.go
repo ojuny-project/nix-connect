@@ -55,6 +55,7 @@ func TestProberFindsSignedPeer(t *testing.T) {
 	port := server.Listener.Addr().(*net.TCPAddr).Port
 
 	peers := registry.New()
+	peers.UpsertAt(info.Payload{ID: "old"}, "127.0.0.1", time.Now().Add(-time.Hour))
 	prober := &Prober{
 		Ranges:   []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")},
 		Port:     port,
@@ -63,11 +64,14 @@ func TestProberFindsSignedPeer(t *testing.T) {
 		SelfID:   "someone-else",
 		Registry: peers,
 	}
-	if found := prober.Scan(context.Background()); found != 1 {
+	if found := prober.ScanAndPrune(context.Background()); found != 1 {
 		t.Fatalf("expected one peer, got %d", found)
 	}
 	if _, ok := peers.Get(payload.ID); !ok {
 		t.Fatal("peer was not registered")
+	}
+	if _, ok := peers.Get("old"); ok {
+		t.Fatal("peer from before the scan was not pruned")
 	}
 }
 
@@ -143,7 +147,7 @@ func TestScanAndPruneLeavesPeersWhenGateIsClosed(t *testing.T) {
 		Registry: peers,
 		TTL:      time.Minute,
 	}
-	prober.scanAndPrune(context.Background())
+	prober.ScanAndPrune(context.Background())
 	if _, ok := peers.Get("old"); !ok {
 		t.Fatal("peer was pruned while the gate was closed")
 	}

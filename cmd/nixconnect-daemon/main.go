@@ -243,6 +243,7 @@ func run() error {
 		Logger:   slog.Default(),
 		TTL:      discoveryTTL,
 	}
+	core.ScanFunc = prober.ScanAndPrune
 	go prober.Run(ctx, time.Duration(store.Config.Discovery.Interval)*time.Second)
 
 	<-ctx.Done()

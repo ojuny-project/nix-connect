@@ -482,9 +482,9 @@ fingerprint and the rollback outcome.
 
 Kinds: `install`, `deploy`, `update`, `iso`, `publish`.
 
-States: `queued`, `preparing`, `staged`, `copying`, `handing_off`, `installing`,
-`activating`, `awaiting_confirmation`, `confirming`, `verifying`, `succeeded`,
-`failed`, `rolled_back`, `cancelled`, `interrupted`.
+States: `queued`, `preparing`, `building`, `staged`, `copying`, `handing_off`,
+`installing`, `activating`, `awaiting_confirmation`, `confirming`, `verifying`,
+`succeeded`, `failed`, `rolled_back`, `cancelled`, `interrupted`.
 
 An activation job for an installed device runs in a transient systemd unit so it
 survives the daemon restart caused by the activation. The daemon records the

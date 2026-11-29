@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -136,7 +137,15 @@ func registrationDefaults(device httpapi.Device, status httpapi.Status) (string,
 	repository := record.Repository
 	branch := fallback(record.Branch, "main")
 	host := fallback(device.Hostname, fallback(record.Host, "host"))
-	account := record.Account
+	account := fallback(record.Account, status.Account)
+	if repository == "" && device.Self {
+		for _, name := range []string{"OJUNY_FLAKE", "OJUNY_REPO_PATH"} {
+			if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+				repository = "path:" + value
+				break
+			}
+		}
+	}
 	return repository, branch, host, account
 }
 
@@ -156,6 +165,20 @@ func deviceAddress(device httpapi.Device) string {
 		return "-"
 	}
 	return device.Address
+}
+
+func deviceOnline(device httpapi.Device) string {
+	if device.Online {
+		return "online"
+	}
+	return "offline"
+}
+
+func onlineClass(online bool) string {
+	if online {
+		return "nc-state-ok"
+	}
+	return "nc-muted"
 }
 
 func deviceKind(device httpapi.Device) string {
@@ -209,6 +232,8 @@ func jobStateClass(state jobs.State) string {
 	case jobs.StateFailed, jobs.StateRolledBack, jobs.StateInterrupted:
 		return "nc-state-error"
 	case jobs.StateAwaitingConfirmation, jobs.StateConfirming:
+		return "nc-state-warn"
+	case jobs.StateBuilding:
 		return "nc-state-warn"
 	default:
 		return "nc-muted"

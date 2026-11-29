@@ -108,35 +108,51 @@ func (m model) Init() tea.Cmd {
 
 func load(client *httpapi.Client) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		devices, err := client.Devices(ctx)
+		return loadNow(client, 5*time.Second)
+	}
+}
+
+func refresh(client *httpapi.Client) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		_, err := client.ScanDiscovery(ctx)
+		cancel()
 		if err != nil {
 			return loadedMsg{err: err}
 		}
-		status, err := client.Status(ctx)
-		if err != nil {
-			return loadedMsg{err: err}
-		}
-		jobList, err := client.Jobs(ctx)
-		if err != nil {
-			return loadedMsg{err: err}
-		}
-		records, err := client.TrustRecords(ctx)
-		if err != nil {
-			return loadedMsg{err: err}
-		}
-		pending, err := client.PairPending(ctx)
-		if err != nil {
-			return loadedMsg{err: err}
-		}
-		return loadedMsg{
-			devices: devices,
-			status:  status,
-			jobs:    jobList,
-			trust:   records,
-			pending: pending,
-		}
+		return loadNow(client, 5*time.Second)
+	}
+}
+
+func loadNow(client *httpapi.Client, timeout time.Duration) tea.Msg {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	devices, err := client.Devices(ctx)
+	if err != nil {
+		return loadedMsg{err: err}
+	}
+	status, err := client.Status(ctx)
+	if err != nil {
+		return loadedMsg{err: err}
+	}
+	jobList, err := client.Jobs(ctx)
+	if err != nil {
+		return loadedMsg{err: err}
+	}
+	records, err := client.TrustRecords(ctx)
+	if err != nil {
+		return loadedMsg{err: err}
+	}
+	pending, err := client.PairPending(ctx)
+	if err != nil {
+		return loadedMsg{err: err}
+	}
+	return loadedMsg{
+		devices: devices,
+		status:  status,
+		jobs:    jobList,
+		trust:   records,
+		pending: pending,
 	}
 }
 
@@ -334,6 +350,8 @@ func newRegisterForm(device httpapi.Device, status httpapi.Status) *form {
 	}
 	if status.Registration.Account != "" {
 		value.values[3] = status.Registration.Account
+	} else if status.Account != "" {
+		value.values[3] = status.Account
 	}
 	value.hints = []string{
 		"git URL of the flake to register",
@@ -501,7 +519,7 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "r":
 		m.confirm = ""
-		return m, load(m.client)
+		return m, refresh(m.client)
 	case "t":
 		m.trustView = true
 		m.confirm = ""

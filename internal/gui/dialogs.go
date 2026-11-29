@@ -19,6 +19,7 @@ type formField struct {
 	defaultValue string
 	password     bool
 	required     bool
+	hint         string
 }
 
 func (a *App) formDialog(title, description string, fields []formField, submit func([]string) error) {
@@ -28,7 +29,7 @@ func (a *App) formDialog(title, description string, fields []formField, submit f
 	dialog.SetModal(true)
 	dialog.SetDefaultSize(560, -1)
 	dialog.AddButton("Cancel", int(gtk.ResponseCancel))
-	dialog.AddButton("Run", int(gtk.ResponseOK))
+	dialog.AddButton(title, int(gtk.ResponseOK))
 
 	content := dialog.ContentArea()
 	content.SetSpacing(8)
@@ -56,6 +57,13 @@ func (a *App) formDialog(title, description string, fields []formField, submit f
 			entry.Buffer().SetText(field.defaultValue, -1)
 		}
 		box.Append(entry)
+		if field.hint != "" {
+			hint := gtk.NewLabel(field.hint)
+			hint.AddCSSClass("nc-muted")
+			hint.SetXAlign(0)
+			hint.SetWrap(true)
+			box.Append(hint)
+		}
 		content.Append(box)
 		entries[index] = entry
 	}
