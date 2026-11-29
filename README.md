@@ -147,12 +147,14 @@ $ nixconnect build-iso
 ```
 
 The runtime form embeds the administration identity, the administration SSH
-public key and the pre-pairing trust record. It copies the installed
-`nixconnect-source`, writes the current device material and builds the ISO as a
-Nix out-link. The default out-link is `deploy-target-iso` in the current
-directory; `--output PATH` or `-o PATH` overrides it, and `~` in `PATH` expands
-to the caller's home directory. The out-link points to the Nix result directory,
-so the image is at
+public key and the pre-pairing trust record. It builds the ISO from the configured
+git flake template URL, which defaults to `github:ojuny-project/nix-connect` and
+must expose `nixosConfigurations.deploytarget`. The daemon writes a wrapper flake
+that extends that target with the current device material, then builds the ISO as
+a Nix out-link. The template revision is independent of the daemon revision. The
+default out-link is `deploy-target-iso` in the current directory; `--output PATH`
+or `-o PATH` overrides it, and `~` in `PATH` expands to the caller's home
+directory. The out-link points to the Nix result directory, so the image is at
 `deploy-target-iso/iso/deploytarget-<short-id>.iso`. The out-link and every
 directory the daemon creates for it belong to the invoking user. The daemon does
 not copy the image. The direct expression builds the generic image used by CI.

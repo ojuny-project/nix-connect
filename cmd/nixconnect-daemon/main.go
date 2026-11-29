@@ -68,7 +68,7 @@ func run() error {
 		magicMode        = flag.String("magic-mode", "", "magic rollback mode: automatic or manual")
 		magicAuto        = flag.Int("magic-auto-timeout", 0, "automatic confirmation timeout")
 		magicManual      = flag.Int("magic-manual-timeout", 0, "manual confirmation timeout")
-		isoSource        = flag.String("iso-source", "", "nix-connect flake source used to build the deploytarget ISO")
+		isoSource        = flag.String("iso-source", "", "git flake URL of the deploytarget ISO template")
 		showVersion      = flag.Bool("version", false, "print the version")
 	)
 	flag.Var(&discoveryRanges, "discovery-range", "CIDR range to scan, repeatable")

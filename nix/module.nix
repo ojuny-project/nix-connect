@@ -82,9 +82,9 @@ in
     };
 
     isoSource = lib.mkOption {
-      type = lib.types.path;
-      default = packages.nixconnect-source;
-      description = "nix-connect flake source used to build the deploytarget ISO.";
+      type = lib.types.str;
+      default = "github:ojuny-project/nix-connect";
+      description = "Git flake URL of the deploytarget ISO template. It must expose nixosConfigurations.deploytarget.";
     };
 
     infoPort = lib.mkOption {

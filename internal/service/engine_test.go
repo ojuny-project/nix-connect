@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,11 +177,7 @@ func TestPrepareSourceUsesTemplateCommand(t *testing.T) {
 
 func TestRunISOStagesTheImage(t *testing.T) {
 	service, store := newTestService(t)
-	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "flake.nix"), []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service.ISOSource = source
+	service.ISOSource = "github:example/nix-connect"
 	built := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(built, "iso"), 0o700); err != nil {
 		t.Fatal(err)
@@ -241,16 +236,20 @@ func TestRunISOStagesTheImage(t *testing.T) {
 		t.Fatalf("unexpected image: %q %v", image, err)
 	}
 	jobDirectory := store.JobDir(job.ID)
-	prepairedData, err := os.ReadFile(filepath.Join(jobDirectory, "source", "prepaired.json"))
+	wrapperData, err := os.ReadFile(filepath.Join(jobDirectory, "flake.nix"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var prepaired map[string]string
-	if err := json.Unmarshal(prepairedData, &prepaired); err != nil {
+	if !strings.Contains(string(wrapperData), "github:example/nix-connect") {
+		t.Fatalf("wrapper is missing the configured URL: %q", wrapperData)
+	}
+	prepairedData, err := os.ReadFile(filepath.Join(jobDirectory, "prepaired.nix"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if prepaired["fingerprint"] != store.Identity.Fingerprint() || prepaired["adminAuthorizedKey"] == "" {
-		t.Fatalf("unexpected prepaired data: %+v", prepaired)
+	if !strings.Contains(string(prepairedData), store.Identity.Fingerprint()) ||
+		!strings.Contains(string(prepairedData), "adminAuthorizedKey") {
+		t.Fatalf("unexpected prepaired module: %q", prepairedData)
 	}
 	found := false
 	for _, call := range runner.calls {

@@ -353,10 +353,13 @@ disabled and is available in the CLI, TUI and GUI.
 
 ## Deploytarget ISO job
 
-`nixconnect build-iso` runs the ISO build as a job. It copies the installed
-`nixconnect-source`, writes `prepaired.json` with the administration identity
-fingerprint, identity public key and SSH public key, and builds
-`nixosConfigurations.deploytarget.config.system.build.isoImage` from the copy.
+`nixconnect build-iso` runs the ISO build as a job. The ISO template is a
+configurable git flake URL, defaulting to `github:ojuny-project/nix-connect`; it
+must expose `nixosConfigurations.deploytarget`. The daemon writes a wrapper flake
+that imports the URL and extends `deploytarget` with the administration identity
+fingerprint, identity public key and SSH public key, then builds
+`nixosConfigurations.deploytarget.config.system.build.isoImage`. The template
+revision and the daemon revision are independent.
 The build uses `nix build -o <out-link>`, so the result is a Nix out-link that
 points to the result directory containing `iso/deploytarget-<short-id>.iso`. The
 default out-link is `deploy-target-iso` in the caller's current directory;

@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -162,35 +161,28 @@ func (s *Service) prepareSource(ctx context.Context, jobDirectory, repository, b
 }
 
 func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISORequest) error {
-	if s.ISOSource == "" {
+	flakeURL := deploy.NormalizeISOFlake(s.ISOSource)
+	if flakeURL == "" {
 		return errors.New("service: deploytarget ISO source is not configured")
 	}
 	jobDirectory := s.Store.JobDir(jobID)
 	if err := os.MkdirAll(jobDirectory, 0o700); err != nil {
 		return err
 	}
-	source := filepath.Join(jobDirectory, "source")
-	if err := deploy.StageTree(s.ISOSource, source); err != nil {
-		return err
-	}
 	adminKey, err := s.Store.AdminAuthorizedKey()
 	if err != nil {
 		return err
 	}
-	prepaired := map[string]string{
-		"fingerprint":        s.Store.Identity.Fingerprint(),
-		"publicKey":          identity.PublicKeyText(s.Store.Identity.Public),
-		"adminAuthorizedKey": adminKey,
-	}
-	data, err := json.MarshalIndent(prepaired, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(source, "prepaired.json"), append(data, '\n'), 0o600); err != nil {
+	if err := deploy.WriteISOWrapper(jobDirectory, deploy.ISOSpec{
+		Flake:              flakeURL,
+		Fingerprint:        s.Store.Identity.Fingerprint(),
+		PublicKey:          identity.PublicKeyText(s.Store.Identity.Public),
+		AdminAuthorizedKey: adminKey,
+	}); err != nil {
 		return err
 	}
 	s.JobManager.AppendLog(jobID, "building deploytarget ISO")
-	flake := "path:" + source + "#nixosConfigurations.deploytarget.config.system.build.isoImage"
+	flake := "path:" + jobDirectory + "#nixosConfigurations.deploytarget.config.system.build.isoImage"
 	if _, err := s.JobManager.SetState(jobID, jobs.StateBuilding); err != nil {
 		return err
 	}
@@ -211,7 +203,7 @@ func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISOR
 	} else if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
 		return err
 	}
-	output, err := s.runner().Run(ctx, source, nil, "nix", "build", "-o", destination, "--print-out-paths", flake)
+	output, err := s.runner().Run(ctx, jobDirectory, nil, "nix", "build", "-o", destination, "--print-out-paths", flake)
 	if err != nil {
 		return fmt.Errorf("service: build deploytarget ISO: %w: %s", err, output)
 	}

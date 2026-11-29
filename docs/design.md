@@ -797,6 +797,15 @@ The ISO is built by an administration daemon as a job, so both frontends show
 progress. It is per administration device because of the embedded keys. Rotating
 the administration key invalidates existing images.
 
+The ISO template is a configurable git flake URL, defaulting to
+`github:ojuny-project/nix-connect`. It must expose
+`nixosConfigurations.deploytarget`. The daemon generates a small wrapper flake
+whose only job is to import that URL, extend `deploytarget` with the
+administration fingerprint, identity public key and SSH public key, and build the
+result. The ISO version is therefore independent of the daemon version; only the
+injected copy is per device. An administrator can point the URL at a template
+fork, branch or revision. The target attribute remains `deploytarget`.
+
 ## 19. Handover boundary
 
 Handover is a separate feature for system integrators and is not implemented in
