@@ -8,6 +8,7 @@ import (
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
+	"github.com/ojuny-project/nix-connect/internal/registration"
 )
 
 func TestDeviceStateAndShortID(t *testing.T) {
@@ -42,7 +43,7 @@ func TestModelActionAvailability(t *testing.T) {
 		{ID: "live", Kind: "live"},
 	}
 	value.Select(0)
-	if !value.actionAvailable("ssh") || value.actionAvailable("register") || value.actionAvailable("pair") {
+	if !value.actionAvailable("ssh") || !value.actionAvailable("register") || value.actionAvailable("pair") {
 		t.Fatalf("unexpected self action availability")
 	}
 	value.Select(1)
@@ -104,6 +105,22 @@ func TestSelectClearsSelection(t *testing.T) {
 	value.Select(5)
 	if value.Selected != -1 || value.Detail {
 		t.Fatalf("out of range selection was accepted: %+v", value)
+	}
+}
+
+func TestRegistrationDefaults(t *testing.T) {
+	device := httpapi.Device{Hostname: "target"}
+	status := httpapi.Status{Registration: registration.Record{
+		Repository: "https://example.invalid/flake",
+		Branch:     "main",
+		Account:    "den",
+	}}
+	repository, branch, host, account := registrationDefaults(device, status)
+	if repository != status.Registration.Repository || branch != "main" || host != "target" || account != "den" {
+		t.Fatalf("unexpected defaults: %q %q %q %q", repository, branch, host, account)
+	}
+	if _, _, host, _ = registrationDefaults(httpapi.Device{}, status); host != "host" {
+		t.Fatalf("unexpected fallback host %q", host)
 	}
 }
 

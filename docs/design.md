@@ -302,6 +302,10 @@ administration SSH public key. It carries no private material. The target daemon
 accepts the embedded identity as trusted on first boot, and the administration
 device pins the target key on first contact.
 
+The target advertises the prepaired administration fingerprint in its signed
+info payload. A discovering administration device whose own fingerprint matches
+pins the target public key immediately and records the trust.
+
 The ISO device identity is generated at boot. It is never baked into the image.
 
 ## 9. Device model and registration
@@ -331,6 +335,12 @@ what the device is managed as. Fields:
 The public plane exposes only a boolean "registered". The full record is served
 on the mTLS control plane to paired administration devices. The local daemon is
 the only writer.
+
+A device can register itself. The GUI and TUI allow Register on the self entry,
+and the CLI accepts the local fingerprint. For an Ojuny device, the nix-connect
+module option `services.nix-connect.registration` seeds `registration.json` on
+first start from `OJUNY_REPO_PATH`, the branch and the hostname, so the device is
+registered without a manual first action.
 
 ### 9.3 Registration transitions
 
@@ -421,6 +431,12 @@ is still listed, because visibility is independent of trust.
 
 Addresses are not assumed to be stable. The registry records the last known
 address per fingerprint, and the control plane reconnects by fingerprint.
+
+A peer is removed when its last successful probe is older than the discovery TTL.
+The daemon derives the TTL as the discovery interval plus two probe timeouts plus
+30 seconds, with a two-minute minimum. Status and device listing prune before
+counting, and every completed scan prunes as well. A closed public-IP gate or an
+empty target set does not prune.
 
 Discovery is event-driven for local state changes. A device starting or stopping
 an install updates its advertised job summary without waiting for the next scan.

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ojuny-project/nix-connect/internal/trust"
 )
@@ -152,6 +153,27 @@ func TestAdministrationKeyPermissionsAndFormats(t *testing.T) {
 	}
 	if _, err := store.AdminSigner(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPrepairedWithFindsTheIsoTrustRecord(t *testing.T) {
+	directory := t.TempDir()
+	store, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Trust.Add(trust.Record{
+		Fingerprint: "admin",
+		Hostname:    "administration",
+		PairedAt:    time.Unix(0, 0).UTC(),
+	})
+	store.Trust.Add(trust.Record{
+		Fingerprint: "peer",
+		Hostname:    "peer",
+		PairedAt:    time.Now().UTC(),
+	})
+	if got := store.PrepairedWith(); got != "admin" {
+		t.Fatalf("unexpected prepaired identity %q", got)
 	}
 }
 

@@ -32,6 +32,7 @@ type Prober struct {
 	Gate     func() bool
 	Registry *registry.Registry
 	Logger   *slog.Logger
+	TTL      time.Duration
 }
 
 func (p *Prober) Scan(ctx context.Context) int {
@@ -91,7 +92,7 @@ func (p *Prober) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 60 * time.Second
 	}
-	p.Scan(ctx)
+	p.scanAndPrune(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -99,9 +100,27 @@ func (p *Prober) Run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			p.Scan(ctx)
+			p.scanAndPrune(ctx)
 		}
 	}
+}
+
+func (p *Prober) scanAndPrune(ctx context.Context) {
+	if p.Gate != nil && !p.Gate() {
+		return
+	}
+	if len(p.targets()) == 0 {
+		return
+	}
+	p.Scan(ctx)
+	p.prune()
+}
+
+func (p *Prober) prune() {
+	if p.Registry == nil || p.TTL <= 0 {
+		return
+	}
+	p.Registry.Prune(p.TTL)
 }
 
 func (p *Prober) probe(ctx context.Context, address netip.Addr) bool {

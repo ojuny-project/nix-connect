@@ -605,11 +605,12 @@ func (a *App) register() {
 	if !ok {
 		return
 	}
+	repository, branch, host, account := registrationDefaults(device, a.model.Status)
 	a.formDialog("Register", "Register a flake with "+fallback(device.Hostname, device.ID), []formField{
-		{"Flake URL", "", false, true},
-		{"Branch", "main", false, true},
-		{"Host", "host", false, true},
-		{"Account", "", false, false},
+		{"Flake URL", repository, false, true},
+		{"Branch", branch, false, true},
+		{"Host", host, false, true},
+		{"Account", account, false, false},
 		{"Password", "", true, false},
 	}, func(values []string) error {
 		ctx, cancel := a.withTimeout(30)

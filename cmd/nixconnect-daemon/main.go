@@ -151,17 +151,23 @@ func run() error {
 	peerRegistry := registry.New()
 	pairingManager := pairing.New(store.Identity.Fingerprint())
 	gate := consent.New(store.Config.PAMService)
+	discoveryInterval := time.Duration(store.Config.Discovery.Interval) * time.Second
+	discoveryTTL := discoveryInterval + 2*time.Duration(store.Config.Discovery.Timeout)*time.Second + 30*time.Second
+	if discoveryTTL < 2*time.Minute {
+		discoveryTTL = 2 * time.Minute
+	}
 
 	core := &service.Service{
-		Store:       store,
-		JobManager:  jobManager,
-		Registry:    peerRegistry,
-		Pairing:     pairingManager,
-		Gate:        gate,
-		AgentSocket: *agentSocket,
-		Version:     version,
-		Hostname:    hostname,
-		ISOSource:   *isoSource,
+		Store:        store,
+		JobManager:   jobManager,
+		Registry:     peerRegistry,
+		Pairing:      pairingManager,
+		Gate:         gate,
+		AgentSocket:  *agentSocket,
+		Version:      version,
+		Hostname:     hostname,
+		ISOSource:    *isoSource,
+		DiscoveryTTL: discoveryTTL,
 	}
 	core.DeployFunc = core.RunDeploy
 	core.UpdateFunc = core.RunUpdate
@@ -235,6 +241,7 @@ func run() error {
 		SelfID:   store.Identity.Fingerprint(),
 		Registry: peerRegistry,
 		Logger:   slog.Default(),
+		TTL:      discoveryTTL,
 	}
 	go prober.Run(ctx, time.Duration(store.Config.Discovery.Interval)*time.Second)
 
@@ -259,19 +266,20 @@ func buildInfo(store *state.Store, manager *jobs.Manager, hostname, version stri
 		}
 	}
 	return info.Payload{
-		ID:           store.Identity.Fingerprint(),
-		Version:      info.Version,
-		Hostname:     hostname,
-		Kind:         store.Config.Kind,
-		Addresses:    localAddresses(),
-		SSHPort:      store.Config.SSHPort,
-		ControlPort:  store.Config.ControlPort,
-		Registered:   store.Registration.Registered(),
-		Capabilities: capabilities,
-		Job:          jobState,
-		Daemon:       version,
-		Timestamp:    time.Now().Unix(),
-		PublicKey:    store.Identity.Public,
+		ID:            store.Identity.Fingerprint(),
+		Version:       info.Version,
+		Hostname:      hostname,
+		Kind:          store.Config.Kind,
+		Addresses:     localAddresses(),
+		SSHPort:       store.Config.SSHPort,
+		ControlPort:   store.Config.ControlPort,
+		Registered:    store.Registration.Registered(),
+		Capabilities:  capabilities,
+		Job:           jobState,
+		Daemon:        version,
+		Timestamp:     time.Now().Unix(),
+		PublicKey:     store.Identity.Public,
+		PrepairedWith: store.PrepairedWith(),
 	}
 }
 

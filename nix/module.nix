@@ -12,6 +12,18 @@ let
     };
   };
 
+  registrationRecord = lib.optionalAttrs (cfg.registration.repository != "") {
+    repository = cfg.registration.repository;
+    branch = cfg.registration.branch;
+    host = cfg.registration.host;
+    installMode = "pushed";
+    updatesAllowed = true;
+    sshUser = cfg.sshUser;
+    sshPort = cfg.sshPort;
+    account = cfg.initialAccount;
+    updatedAt = "1970-01-01T00:00:00Z";
+  };
+
   daemonArguments = [
     "--state-dir" cfg.stateDir
     "--info-port" (toString cfg.infoPort)
@@ -206,6 +218,25 @@ in
       default = "${cfg.stateDir}/admin_ssh.pub";
       description = "File containing the administration SSH public key authorized for the initial account.";
     };
+
+    registration = {
+      repository = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        description = "Repository URL or path used to register this device to itself.";
+      };
+
+      branch = lib.mkOption {
+        type = lib.types.str;
+        default = "main";
+      };
+
+      host = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        description = "nixosConfigurations host attribute used for self-registration.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -216,14 +247,24 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
-      preStart = lib.mkIf (cfg.prepairedFingerprint != "") ''
-        if [ ! -e ${cfg.stateDir}/trust.json ]; then
-          cat > ${cfg.stateDir}/trust.json <<'EOF'
+      preStart = lib.concatStringsSep "\n" (
+        lib.optional (cfg.prepairedFingerprint != "") ''
+          if [ ! -e ${cfg.stateDir}/trust.json ]; then
+            cat > ${cfg.stateDir}/trust.json <<'EOF'
 ${builtins.toJSON trustRecord}
 EOF
-          chmod 0600 ${cfg.stateDir}/trust.json
-        fi
-      '';
+            chmod 0600 ${cfg.stateDir}/trust.json
+          fi
+        ''
+        ++ lib.optional (cfg.registration.repository != "" && cfg.registration.host != "") ''
+          if [ ! -e ${cfg.stateDir}/registration.json ]; then
+            cat > ${cfg.stateDir}/registration.json <<'EOF'
+${builtins.toJSON registrationRecord}
+EOF
+            chmod 0600 ${cfg.stateDir}/registration.json
+          fi
+        ''
+      );
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/nixconnect-daemon ${lib.escapeShellArgs daemonArguments}";
         Group = "nix-connect";

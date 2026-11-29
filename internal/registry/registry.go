@@ -24,12 +24,16 @@ func New() *Registry {
 }
 
 func (r *Registry) Upsert(payload info.Payload, address string) {
+	r.UpsertAt(payload, address, time.Now().UTC())
+}
+
+func (r *Registry) UpsertAt(payload info.Payload, address string, lastSeen time.Time) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 	r.peers[payload.ID] = Peer{
 		Payload:  payload,
 		Address:  address,
-		LastSeen: time.Now().UTC(),
+		LastSeen: lastSeen,
 	}
 }
 

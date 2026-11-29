@@ -444,6 +444,23 @@ func TestISOForm(t *testing.T) {
 	}
 }
 
+func TestRegisterFormForSelf(t *testing.T) {
+	value := sampleModel()
+	value.status.Registration = registration.Record{
+		Repository: "https://example.invalid/flake",
+		Branch:     "main",
+		Account:    "den",
+	}
+	updated, _ := value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	value = updated.(model)
+	if value.form == nil || value.form.kind != "register" || value.form.deviceID != "self-fingerprint" {
+		t.Fatalf("self register form was not opened: %+v", value.form)
+	}
+	if value.form.values[0] != "https://example.invalid/flake" || value.form.values[2] != "self" || value.form.values[3] != "den" {
+		t.Fatalf("unexpected self register defaults: %+v", value.form.values)
+	}
+}
+
 func TestTruncate(t *testing.T) {
 	if truncate("short", 10) != "short" {
 		t.Fatal("short value changed")

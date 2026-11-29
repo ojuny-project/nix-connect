@@ -43,6 +43,16 @@ func TestUpsertReplacesSameIdentity(t *testing.T) {
 	}
 }
 
+func TestUpsertAtStoresTheTimestamp(t *testing.T) {
+	registry := New()
+	seen := time.Now().Add(-time.Minute)
+	registry.UpsertAt(info.Payload{ID: "one"}, "10.0.0.1", seen)
+	peer, ok := registry.Get("one")
+	if !ok || !peer.LastSeen.Equal(seen) {
+		t.Fatalf("unexpected peer: %+v", peer)
+	}
+}
+
 func TestPruneDropsOldPeers(t *testing.T) {
 	registry := New()
 	registry.Upsert(info.Payload{ID: "old"}, "10.0.0.1")

@@ -13,6 +13,11 @@ pkgs.testers.nixosTest {
         initialAccount = "harness";
         members = [ "harness" ];
         adminAuthorizedKeyFile = toString ./admin_ssh.pub;
+        registration = {
+          repository = "path:/tmp/ojuny-flake";
+          branch = "main";
+          host = "machine";
+        };
       };
 
       users.users.harness = {
@@ -31,5 +36,6 @@ pkgs.testers.nixosTest {
     machine.succeed("${pkgs.curl}/bin/curl -fsS http://127.0.0.1:5060/.nix-connect/v1/info")
     machine.succeed("nixconnect status")
     machine.succeed("grep -q 'test@nix-connect' /etc/ssh/authorized_keys.d/harness")
+    machine.succeed("grep -q 'path:/tmp/ojuny-flake' /var/lib/nix-connect/registration.json")
   '';
 }

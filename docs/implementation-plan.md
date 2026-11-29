@@ -369,6 +369,21 @@ combined with local jobs in the job list.
 The CLI deploy command now carries the target disk, account, administration key
 and firmware. The administration key is filled from the daemon when omitted.
 
+## Discovery freshness, pre-pairing and self-registration
+
+- `Service.Status` and `Service.Devices` prune registry entries older than
+  `DiscoveryTTL`. The daemon sets it from the discovery interval, timeout and a
+  two-minute minimum. `discovery.Prober` prunes after each completed scan, except
+  when the public-IP gate is closed or no targets exist.
+- The signed info payload carries `prepaired-with`. The target derives it from the
+  ISO trust record (`hostname = "administration"`, epoch `pairedAt`). An
+  administration device pins a discovered peer when the value equals its own
+  identity and saves the trust record.
+- `services.nix-connect.registration` seeds `registration.json` on first start when
+  `repository` and `host` are set. Ojuny sets it from `OJUNY_REPO_PATH`, branch
+  `main` and the hostname. The GUI and TUI allow registering the self device for
+  non-Ojuny installations.
+
 ## Test implementation results
 
 Automated Go tests now cover identity, info, discovery, registry, state,

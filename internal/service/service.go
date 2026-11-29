@@ -45,6 +45,7 @@ type Service struct {
 	InstallRoot  string
 	ISOSource    string
 	PublishRoot  string
+	DiscoveryTTL time.Duration
 
 	DeployFunc  func(ctx context.Context, jobID, targetID string, request httpapi.DeployRequest) error
 	UpdateFunc  func(ctx context.Context, jobID, targetID string, request httpapi.UpdateRequest) error
@@ -71,6 +72,7 @@ type remotePair struct {
 
 func (s *Service) Status(ctx context.Context) httpapi.Status {
 	trusted := s.requireTrusted(ctx) == nil
+	s.pruneDiscovery()
 	record := s.Store.Registration
 	if !trusted {
 		record = registration.Record{}
@@ -88,11 +90,16 @@ func (s *Service) Status(ctx context.Context) httpapi.Status {
 }
 
 func (s *Service) Devices(ctx context.Context) []httpapi.Device {
-	_ = s.requireTrusted(ctx)
+	trusted := s.requireTrusted(ctx) == nil
+	s.pruneDiscovery()
+	if trusted {
+		s.pinPrepaired()
+	}
 	result := []httpapi.Device{{
 		ID:         s.Store.Identity.Fingerprint(),
 		ShortID:    s.Store.Identity.ShortID(),
 		Hostname:   s.hostname(),
+		Address:    "127.0.0.1",
 		Kind:       s.Store.Config.Kind,
 		SSHPort:    s.Store.Config.SSHPort,
 		Registered: s.Store.Registration.Registered(),
@@ -114,6 +121,38 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 		})
 	}
 	return result
+}
+
+func (s *Service) pruneDiscovery() {
+	if s.DiscoveryTTL <= 0 || s.Registry == nil {
+		return
+	}
+	s.Registry.Prune(s.DiscoveryTTL)
+}
+
+func (s *Service) pinPrepaired() {
+	self := s.Store.Identity.Fingerprint()
+	changed := false
+	for _, peer := range s.Registry.List() {
+		if peer.Payload.PrepairedWith != self || s.Store.Trust.Has(peer.Payload.ID) {
+			continue
+		}
+		if len(peer.Payload.PublicKey) != ed25519.PublicKeySize {
+			continue
+		}
+		s.Store.Trust.Add(trust.Record{
+			Fingerprint: peer.Payload.ID,
+			PublicKey:   identity.PublicKeyText(peer.Payload.PublicKey),
+			Hostname:    peer.Payload.Hostname,
+			Address:     peer.Address,
+		})
+		changed = true
+	}
+	if changed {
+		if err := s.Store.SaveTrust(); err != nil && s.Logger != nil {
+			s.Logger.Warn("could not persist prepaired trust", "error", err)
+		}
+	}
 }
 
 func (s *Service) Register(ctx context.Context, id string, request httpapi.RegisterRequest) error {

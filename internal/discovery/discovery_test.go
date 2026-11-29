@@ -121,6 +121,34 @@ func TestScanSkipsWhenGateIsClosed(t *testing.T) {
 	}
 }
 
+func TestProberPrunesStalePeers(t *testing.T) {
+	peers := registry.New()
+	peers.UpsertAt(info.Payload{ID: "old"}, "10.0.0.1", time.Now().Add(-time.Hour))
+	peers.UpsertAt(info.Payload{ID: "new"}, "10.0.0.2", time.Now())
+	prober := &Prober{Registry: peers, TTL: time.Minute}
+	prober.prune()
+	if _, ok := peers.Get("old"); ok {
+		t.Fatal("stale peer was not pruned")
+	}
+	if _, ok := peers.Get("new"); !ok {
+		t.Fatal("fresh peer was pruned")
+	}
+}
+
+func TestScanAndPruneLeavesPeersWhenGateIsClosed(t *testing.T) {
+	peers := registry.New()
+	peers.UpsertAt(info.Payload{ID: "old"}, "10.0.0.1", time.Now().Add(-time.Hour))
+	prober := &Prober{
+		Gate:     func() bool { return false },
+		Registry: peers,
+		TTL:      time.Minute,
+	}
+	prober.scanAndPrune(context.Background())
+	if _, ok := peers.Get("old"); !ok {
+		t.Fatal("peer was pruned while the gate was closed")
+	}
+}
+
 func TestProbeRejectsUnsignedPayload(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("not a signed payload"))

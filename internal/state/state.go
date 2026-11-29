@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -259,6 +260,15 @@ func (s *Store) AdminAuthorizedKey() (string, error) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	return adminAuthorizedKey(s.AdminKey)
+}
+
+func (s *Store) PrepairedWith() string {
+	for _, record := range s.Trust.List() {
+		if record.Hostname == "administration" && record.PairedAt.Equal(time.Unix(0, 0).UTC()) {
+			return record.Fingerprint
+		}
+	}
+	return ""
 }
 
 func (s *Store) RotateAdminKey() (ed25519.PrivateKey, error) {

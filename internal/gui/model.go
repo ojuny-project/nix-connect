@@ -110,7 +110,9 @@ func (m *Model) actionAvailable(action string) bool {
 		return ok
 	case "update", "unregister":
 		return ok && device.Registered
-	case "register", "pair":
+	case "register":
+		return ok
+	case "pair":
 		return ok && !device.Self
 	case "ssh":
 		return ok && (device.Paired || device.Self)
@@ -127,6 +129,15 @@ func isoOutputPath(value string) (string, error) {
 		value = "deploy-target-iso"
 	}
 	return pathutil.Expand(value)
+}
+
+func registrationDefaults(device httpapi.Device, status httpapi.Status) (string, string, string, string) {
+	record := status.Registration
+	repository := record.Repository
+	branch := fallback(record.Branch, "main")
+	host := fallback(device.Hostname, fallback(record.Host, "host"))
+	account := record.Account
+	return repository, branch, host, account
 }
 
 func deviceState(device httpapi.Device) string {

@@ -121,6 +121,53 @@ func canaryFile(t *testing.T, directory string) string {
 	return path
 }
 
+func TestDevicesPrunesStaleDiscoveredPeers(t *testing.T) {
+	service, _ := newTestService(t)
+	service.DiscoveryTTL = time.Minute
+	service.Registry.UpsertAt(info.Payload{ID: "old", Hostname: "old"}, "10.0.0.1", time.Now().Add(-time.Hour))
+	service.Registry.UpsertAt(info.Payload{ID: "new", Hostname: "new"}, "10.0.0.2", time.Now())
+	devices := service.Devices(localContext())
+	foundNew := false
+	for _, device := range devices {
+		if device.ID == "old" {
+			t.Fatal("stale peer was returned")
+		}
+		if device.ID == "new" {
+			foundNew = true
+		}
+	}
+	if !foundNew {
+		t.Fatal("fresh peer was pruned")
+	}
+}
+
+func TestDevicesPinsPrepairedPeer(t *testing.T) {
+	service, store := newTestService(t)
+	service.Registry.Upsert(info.Payload{
+		ID:            "prepaired",
+		Hostname:      "target",
+		PublicKey:     store.Identity.Public,
+		PrepairedWith: store.Identity.Fingerprint(),
+	}, "10.0.0.2")
+	service.Registry.Upsert(info.Payload{
+		ID:            "other",
+		Hostname:      "other",
+		PublicKey:     store.Identity.Public,
+		PrepairedWith: "another-device",
+	}, "10.0.0.3")
+	devices := service.Devices(localContext())
+	paired := map[string]bool{}
+	for _, device := range devices {
+		paired[device.ID] = device.Paired
+	}
+	if !paired["prepaired"] || !store.Trust.Has("prepaired") {
+		t.Fatal("prepaired peer was not pinned")
+	}
+	if paired["other"] || store.Trust.Has("other") {
+		t.Fatal("unrelated peer was pinned")
+	}
+}
+
 func TestStatusAndRegistrationRedaction(t *testing.T) {
 	service, store := newTestService(t)
 	store.Registration.Apply("https://example.invalid/flake", "main", "host", true, "", "rev")
@@ -188,7 +235,7 @@ func TestDevices(t *testing.T) {
 		t.Fatalf("unexpected device count %d", len(devices))
 	}
 	self := devices[0]
-	if !self.Self || !self.Paired || self.Kind != "installed" || self.SSHPort != 2222 || !self.Registered {
+	if !self.Self || !self.Paired || self.Address != "127.0.0.1" || self.Kind != "installed" || self.SSHPort != 2222 || !self.Registered {
 		t.Fatalf("unexpected self device: %+v", self)
 	}
 	peer := devices[1]
