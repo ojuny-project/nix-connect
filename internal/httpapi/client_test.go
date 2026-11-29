@@ -13,26 +13,28 @@ import (
 )
 
 type recordingService struct {
-	status       Status
-	devices      []Device
-	jobs         []jobs.Job
-	register     RegisterRequest
-	unregister   string
-	deploy       DeployRequest
-	update       UpdateRequest
-	confirmID    string
-	confirmer    string
-	cancelID     string
-	pairStart    PairRequest
-	pairConfirm  PairConfirmRequest
-	redeploy     RedeployRequest
-	selectedKey  string
-	shareReceive KeyReceiveRequest
-	shareClaim   KeyShareClaimRequest
-	iso          ISORequest
-	publish      PublishRequest
-	target       TargetInfo
-	failRegister bool
+	status         Status
+	devices        []Device
+	jobs           []jobs.Job
+	register       RegisterRequest
+	unregister     string
+	deploy         DeployRequest
+	update         UpdateRequest
+	confirmID      string
+	confirmer      string
+	cancelID       string
+	pairStart      PairRequest
+	pairConfirm    PairConfirmRequest
+	redeploy       RedeployRequest
+	selectedKey    string
+	removedManager string
+	removedTarget  string
+	shareReceive   KeyReceiveRequest
+	shareClaim     KeyShareClaimRequest
+	iso            ISORequest
+	publish        PublishRequest
+	target         TargetInfo
+	failRegister   bool
 }
 
 func (s *recordingService) Status(context.Context) Status {
@@ -156,11 +158,13 @@ func (s *recordingService) Targets(context.Context) []trust.Target {
 	return []trust.Target{{Fingerprint: "target", Hostname: "target"}}
 }
 
-func (s *recordingService) RemoveManager(context.Context, string) error {
+func (s *recordingService) RemoveManager(_ context.Context, fingerprint string) error {
+	s.removedManager = fingerprint
 	return nil
 }
 
-func (s *recordingService) RemoveTarget(context.Context, string) error {
+func (s *recordingService) RemoveTarget(_ context.Context, fingerprint string) error {
+	s.removedTarget = fingerprint
 	return nil
 }
 
@@ -350,6 +354,30 @@ func TestClientRequestsAndResponses(t *testing.T) {
 	}
 	if service.publish.RemoteURL != "https://example.invalid/new" {
 		t.Fatalf("publish not forwarded: %+v", service.publish)
+	}
+}
+
+func TestClientEscapesFingerprintsInPaths(t *testing.T) {
+	service := &recordingService{}
+	client := newClientForTest(t, service)
+	fingerprint := "SHA256:foQ2AsKT3fDqjhVghNx00Iw8Wvgi8cO/wpsiwcOynqc"
+	if err := client.SelectKey(context.Background(), fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if service.selectedKey != fingerprint {
+		t.Fatalf("select key was not forwarded: %q", service.selectedKey)
+	}
+	if err := client.RemoveManager(context.Background(), fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if service.removedManager != fingerprint {
+		t.Fatalf("remove manager was not forwarded: %q", service.removedManager)
+	}
+	if err := client.RemoveTarget(context.Background(), fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if service.removedTarget != fingerprint {
+		t.Fatalf("remove target was not forwarded: %q", service.removedTarget)
 	}
 }
 

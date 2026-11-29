@@ -804,6 +804,12 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.err = nil
+		if response.Paired {
+			m.pair = nil
+			m.pairTarget = ""
+			m.message = "managed " + fallback(device.Hostname, device.ID) + "; the target already accepted this management key"
+			return m, load(m.client)
+		}
 		m.pair = &response
 		m.pairTarget = device.ID
 		m.message = fmt.Sprintf(

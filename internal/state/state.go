@@ -748,21 +748,18 @@ func (s *Store) loadTrust() error {
 	if err := json.Unmarshal(data, &legacy); err != nil {
 		return fmt.Errorf("state: parse %s: %w", TrustFile, err)
 	}
-	migrated := trust.Snapshot{
+	// The first model was mutual. A legacy record cannot be assigned a direction
+	// without guessing, and guessing turns a former manager into a managed
+	// device on a target. Keep the file for reference and start with an empty
+	// directional store; devices are paired again explicitly.
+	if err := os.Rename(path, filepath.Join(s.Dir, "trust.v1.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	s.Trust.Replace(trust.Snapshot{
 		Version:  trust.Version,
 		Managers: make(map[string]trust.Manager),
 		Targets:  make(map[string]trust.Target),
-	}
-	for fingerprint, record := range legacy {
-		migrated.Targets[fingerprint] = trust.Target{
-			Fingerprint: fingerprint,
-			PublicKey:   record.PublicKey,
-			Hostname:    record.Hostname,
-			Address:     record.Address,
-			AddedAt:     record.PairedAt,
-		}
-	}
-	s.Trust.Replace(migrated)
+	})
 	return s.SaveTrust()
 }
 

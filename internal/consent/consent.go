@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -43,10 +44,26 @@ func (ExecRunner) Run(ctx context.Context, name string, args []string, stdin io.
 type Gate struct {
 	Service string
 	Runner  Runner
+	// Sudo is the sudo binary used for the NOPASSWD check. Empty resolves the
+	// NixOS setuid wrapper and falls back to sudo on PATH.
+	Sudo string
 }
 
 func New(service string) *Gate {
 	return &Gate{Service: service, Runner: ExecRunner{}}
+}
+
+// sudoPath must resolve to a setuid sudo. The store copy in the daemon's PATH is
+// not setuid, so a plain "sudo" lookup always fails on NixOS.
+func (g *Gate) sudoPath() string {
+	if g.Sudo != "" {
+		return g.Sudo
+	}
+	const wrapper = "/run/wrappers/bin/sudo"
+	if info, err := os.Stat(wrapper); err == nil && !info.IsDir() {
+		return wrapper
+	}
+	return "sudo"
 }
 
 func (g *Gate) Authorize(ctx context.Context, account, password string) (bool, error) {
@@ -66,7 +83,7 @@ func (g *Gate) Authorize(ctx context.Context, account, password string) (bool, e
 }
 
 func (g *Gate) passwordlessSudo(ctx context.Context, account string) bool {
-	result, err := g.run(ctx, "runuser", []string{"-u", account, "--", "sudo", "-n", "true"}, nil)
+	result, err := g.run(ctx, "runuser", []string{"-u", account, "--", g.sudoPath(), "-n", "true"}, nil)
 	return err == nil && result.ExitCode == 0
 }
 

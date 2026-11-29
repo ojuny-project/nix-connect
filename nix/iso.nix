@@ -30,6 +30,7 @@ in
   };
 
   networking.networkmanager.enable = true;
+  networking.hostName = lib.mkForce "deploy-target";
   services.getty.autologinUser = "nixos";
 
   users.users.nixos.extraGroups = [ "wheel" ];

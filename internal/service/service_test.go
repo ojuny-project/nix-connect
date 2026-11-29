@@ -758,6 +758,20 @@ func TestPairingRecordsAManagerKeyOnTheTarget(t *testing.T) {
 	if !strings.Contains(string(data), line) {
 		t.Fatal("the manager key was not authorized")
 	}
+	accepted, err := service.PairStart(peerContext("peer"), httpapi.PairRequest{
+		PeerID:     "peer",
+		PeerKey:    "key",
+		ManagerKey: line,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !accepted.Accepted || accepted.ID != "" {
+		t.Fatalf("an accepted manager key did not produce a one-click pairing: %+v", accepted)
+	}
+	if pending := service.PairPending(localContext()); len(pending) != 1 {
+		t.Fatalf("one-click pairing created a pending request: %+v", pending)
+	}
 	if err := service.PairConfirm(localContext(), httpapi.PairConfirmRequest{ID: second.ID, Code: second.Code}); err == nil {
 		t.Fatal("second confirm was accepted")
 	}

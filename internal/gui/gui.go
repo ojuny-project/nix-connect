@@ -785,6 +785,13 @@ func (a *App) pair() {
 		a.setError(err)
 		return
 	}
+	if response.Paired {
+		a.pairResponse = nil
+		a.pairTarget = ""
+		a.refresh()
+		a.setMessage("managed " + fallback(device.Hostname, device.ID) + "; the target already accepted this management key")
+		return
+	}
 	a.pairResponse = &response
 	a.pairTarget = device.ID
 	a.messageDialog("Pairing", fmt.Sprintf("Code %s for %s.\n\nThis device becomes the manager. On the target, open Trust and confirm the pending pairing with this code, then choose Pair again here.\n\nThe target gains no authority over this device.", response.Code, fallback(device.Hostname, device.ID)))

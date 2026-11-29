@@ -395,6 +395,10 @@ func pair(ctx context.Context, client *httpapi.Client, args []string) error {
 		if err != nil {
 			return err
 		}
+		if response.Paired {
+			fmt.Println("managed", args[1])
+			return nil
+		}
 		return printJSON(response)
 	case "confirm":
 		if len(args) != 3 {

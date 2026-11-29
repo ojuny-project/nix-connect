@@ -210,6 +210,11 @@ func TestLegacyStateMigrates(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(directory, ManagementDir)); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{AuthorizedManagersFile, AdminPublicKeyFile} {
+		if err := os.Remove(filepath.Join(directory, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	legacyTrust := `{"peer":{"fingerprint":"peer","publicKey":"ssh-ed25519 PEER","hostname":"peer","address":"10.0.0.9","pairedAt":"2025-01-01T00:00:00Z"}}`
 	if err := os.WriteFile(filepath.Join(directory, TrustFile), []byte(legacyTrust), 0o600); err != nil {
 		t.Fatal(err)
@@ -225,11 +230,17 @@ func TestLegacyStateMigrates(t *testing.T) {
 	if got, _ := store.SelectedAuthorizedKey(); got != selected {
 		t.Fatalf("migrated key %q does not match %q", got, selected)
 	}
-	if !store.Trust.HasTarget("peer") {
-		t.Fatal("legacy trust record was not migrated to a target")
+	if store.Trust.HasTarget("peer") {
+		t.Fatal("legacy mutual record was guessed to be a target")
 	}
 	if store.Trust.HasManager("peer") {
-		t.Fatal("legacy trust record was migrated to a manager key")
+		t.Fatal("legacy mutual record was guessed to be a manager key")
+	}
+	if len(store.Trust.ListTargets()) != 0 || len(store.Trust.ListManagers()) != 0 {
+		t.Fatalf("legacy records survived migration: %+v", store.Trust.Snapshot())
+	}
+	if _, err := os.Stat(filepath.Join(directory, "trust.v1.json")); err != nil {
+		t.Fatalf("legacy trust file was not kept: %v", err)
 	}
 }
 

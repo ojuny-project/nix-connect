@@ -21,7 +21,7 @@ func (f fakeRunner) Run(ctx context.Context, name string, args []string, stdin i
 }
 
 func TestPasswordlessSudo(t *testing.T) {
-	gate := &Gate{Service: "nixconnect", Runner: fakeRunner{results: map[string]Result{
+	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u nixos -- sudo -n true": {ExitCode: 0},
 	}}}
 	ok, err := gate.Authorize(context.Background(), "nixos", "")
@@ -33,8 +33,21 @@ func TestPasswordlessSudo(t *testing.T) {
 	}
 }
 
+func TestConfiguredSudoPathIsUsed(t *testing.T) {
+	gate := &Gate{Service: "nixconnect", Sudo: "/run/wrappers/bin/sudo", Runner: fakeRunner{results: map[string]Result{
+		"runuser -u nixos -- /run/wrappers/bin/sudo -n true": {ExitCode: 0},
+	}}}
+	ok, err := gate.Authorize(context.Background(), "nixos", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatal("the configured sudo path was not used")
+	}
+}
+
 func TestRequiresWheelAndPAM(t *testing.T) {
-	gate := &Gate{Service: "nixconnect", Runner: fakeRunner{results: map[string]Result{
+	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u alice -- sudo -n true":        {ExitCode: 1},
 		"id -nG alice":                            {ExitCode: 0, Output: "alice wheel\n"},
 		"pamtester nixconnect alice authenticate": {ExitCode: 0},
@@ -49,7 +62,7 @@ func TestRequiresWheelAndPAM(t *testing.T) {
 }
 
 func TestRejectsNonWheel(t *testing.T) {
-	gate := &Gate{Service: "nixconnect", Runner: fakeRunner{results: map[string]Result{
+	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u bob -- sudo -n true": {ExitCode: 1},
 		"id -nG bob":                     {ExitCode: 0, Output: "bob users\n"},
 	}}}
@@ -63,7 +76,7 @@ func TestRejectsNonWheel(t *testing.T) {
 }
 
 func TestInvalidAccountName(t *testing.T) {
-	gate := &Gate{Service: "nixconnect", Runner: fakeRunner{}}
+	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{}}
 	ok, err := gate.Authorize(context.Background(), "bad name", "secret")
 	if err != nil || ok {
 		t.Fatalf("invalid account was accepted: %v %v", ok, err)
@@ -71,7 +84,7 @@ func TestInvalidAccountName(t *testing.T) {
 }
 
 func TestEmptyPasswordWithoutNOPASSWD(t *testing.T) {
-	gate := &Gate{Service: "nixconnect", Runner: fakeRunner{results: map[string]Result{
+	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u alice -- sudo -n true": {ExitCode: 1},
 	}}}
 	ok, err := gate.Authorize(context.Background(), "alice", "")
@@ -81,7 +94,7 @@ func TestEmptyPasswordWithoutNOPASSWD(t *testing.T) {
 }
 
 func TestPAMFailure(t *testing.T) {
-	gate := &Gate{Service: "nixconnect", Runner: fakeRunner{results: map[string]Result{
+	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u alice -- sudo -n true":        {ExitCode: 1},
 		"id -nG alice":                            {ExitCode: 0, Output: "alice wheel\n"},
 		"pamtester nixconnect alice authenticate": {ExitCode: 1},
@@ -108,7 +121,7 @@ func (failingRunner) Run(_ context.Context, name string, args []string, stdin io
 }
 
 func TestRunnerErrorPropagates(t *testing.T) {
-	gate := &Gate{Service: "nixconnect", Runner: failingRunner{}}
+	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: failingRunner{}}
 	if _, err := gate.Authorize(context.Background(), "alice", "secret"); err == nil || err.Error() != "pam failed" {
 		t.Fatalf("unexpected error: %v", err)
 	}

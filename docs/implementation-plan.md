@@ -351,6 +351,12 @@ operator confirms locally. The manager then confirms with the same short code.
 The target records the manager key; the manager records the target identity. The
 target gains no authority over the manager.
 
+When the target already accepts the presented key, for example a target booted
+from the image built with that key, it reports the key as accepted and creates no
+pending request. The manager records the target in the same action and the UI
+shows it managed. This is the one-click ISO path. Other targets keep the
+two-step flow.
+
 Key management:
 
 - `nixconnect key rotate` creates a new management key, selects it and keeps the

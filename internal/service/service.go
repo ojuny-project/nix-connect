@@ -802,6 +802,12 @@ func (s *Service) PairStart(ctx context.Context, request httpapi.PairRequest) (h
 		if s.Store.HasManagementKey(fingerprint) {
 			return httpapi.PairResponse{}, errors.New("service: a device cannot be managed by its own key")
 		}
+		if s.Store.Trust.HasManager(fingerprint) {
+			return httpapi.PairResponse{
+				Code:     pairing.Code(s.Store.Identity.Fingerprint(), peerID),
+				Accepted: true,
+			}, nil
+		}
 		pending, err := s.Pairing.Start(peerID, request.PeerKey, managerKey, request.Hostname)
 		if err != nil {
 			return httpapi.PairResponse{}, err
@@ -828,8 +834,28 @@ func (s *Service) PairStart(ctx context.Context, request httpapi.PairRequest) (h
 	if err != nil {
 		return httpapi.PairResponse{}, err
 	}
+	if response.Accepted {
+		if err := s.recordTarget(peerID); err != nil {
+			return httpapi.PairResponse{}, err
+		}
+		response.Paired = true
+		return response, nil
+	}
 	s.rememberRemotePair(response.ID, peerID, response.Code, response.Expires)
 	return response, nil
+}
+
+// recordTarget adds a discovered device to the manager's target list. It is the
+// only write that makes a device managed on this side.
+func (s *Service) recordTarget(targetID string) error {
+	record := trust.Target{Fingerprint: targetID}
+	if peer, ok := s.Registry.Get(targetID); ok {
+		record.PublicKey = identity.PublicKeyText(peer.Payload.PublicKey)
+		record.Hostname = peer.Payload.Hostname
+		record.Address = peer.Address
+	}
+	s.Store.Trust.AddTarget(record)
+	return s.Store.SaveTrust()
 }
 
 // PairConfirm completes the side that the local operator drives. A target
@@ -843,14 +869,7 @@ func (s *Service) PairConfirm(ctx context.Context, request httpapi.PairConfirmRe
 		if request.Code != remote.Code {
 			return errors.New("service: pairing code mismatch")
 		}
-		record := trust.Target{Fingerprint: remote.TargetID}
-		if peer, ok := s.Registry.Get(remote.TargetID); ok {
-			record.PublicKey = identity.PublicKeyText(peer.Payload.PublicKey)
-			record.Hostname = peer.Payload.Hostname
-			record.Address = peer.Address
-		}
-		s.Store.Trust.AddTarget(record)
-		if err := s.Store.SaveTrust(); err != nil {
+		if err := s.recordTarget(remote.TargetID); err != nil {
 			return err
 		}
 		s.forgetRemotePair(request.ID)

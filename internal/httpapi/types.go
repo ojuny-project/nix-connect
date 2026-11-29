@@ -112,9 +112,11 @@ type PairRequest struct {
 }
 
 type PairResponse struct {
-	ID      string    `json:"id"`
-	Code    string    `json:"code"`
-	Expires time.Time `json:"expires"`
+	ID       string    `json:"id"`
+	Code     string    `json:"code"`
+	Expires  time.Time `json:"expires"`
+	Accepted bool      `json:"accepted,omitempty"`
+	Paired   bool      `json:"paired,omitempty"`
 }
 
 type PairConfirmRequest struct {

@@ -297,6 +297,11 @@ The manager's local target list is the authority boundary. Discovery, the public
 plane and any claim in a signed info payload are advisory. Seeing a device that
 was built from this manager's ISO does not add it to the target list.
 
+A `trust.json` written by the earlier mutual model cannot be assigned a direction
+without guessing, and guessing would turn a former manager into a managed device
+on a target. On first start the daemon renames that file to `trust.v1.json` and
+starts with an empty directional store. Devices must be paired again explicitly.
+
 ### 8.4 One-way pairing
 
 Pairing is initiated by the manager:
@@ -313,6 +318,12 @@ Pairing is initiated by the manager:
 Both screens show the same short code, derived from the two identity keys. The
 code detects an on-path relay that presents different keys; the TLS key pins and
 the management signature do the authentication.
+
+When the target already accepts the presented management key, which is the case
+for a target booted from the image built with that key, the target reports it and
+creates no pending request. The manager then records the target in one action.
+The ISO boot is the consent, so no second confirmation is needed. A target that
+does not yet accept the key keeps the two-step flow.
 
 A target provisioned by nix-connect does not need a new pairing after install,
 because the trust store and management keys are carried with the identity.
@@ -472,8 +483,11 @@ Every mutation must reproduce sudo's authorization decision for an account on th
 target:
 
 1. The target determines whether the configured account has NOPASSWD sudo. It
-   checks by running a trivial sudo command as that account. Success means no
-   password is required.
+   runs a trivial sudo command as that account through the NixOS setuid wrapper
+   at `/run/wrappers/bin/sudo`. The store copy on the daemon's PATH is not
+   setuid and always fails, so it cannot be used for this check. Success means
+   no password is required. A passwordless or autologin account is therefore
+   authorized without a prompt when, and only when, it has NOPASSWD sudo.
 2. Otherwise the frontend prompts for a username and password. The username
    defaults to the advertised account. The target checks that the user is a
    member of `wheel` and authenticates the password through PAM using a
@@ -879,6 +893,7 @@ A minimal NixOS live image:
 - disko and nixos-install available for the target-side install;
 - block devices reported through the control plane;
 - the selected management public key;
+- hostname `deploy-target`;
 - identity generated at boot, never baked into the image.
 
 Wired behavior is zero interaction: boot the target and it appears in
@@ -1137,10 +1152,11 @@ documented shape rules. The CI gate in section 22.3 enforces it.
    cannot be updated.
 8. A target reboot during install loses the live job record. The job never
    claims success.
-9. Pairing a target requires local approval on the target. A target booted from
-   the ISO is already prepared to accept the selected manager key and does not
-   need a pairing, but it is still added to the manager's target list explicitly.
-   A device installed outside nix-connect needs the CLI for the initial pairing.
+9. Pairing a target requires local approval on the target, unless the target
+   already accepts the presented management key. A target booted from the ISO is
+   in that state: the key is seeded into its manager list, no pending request is
+   created, and the manager records it in one action. A device installed outside
+   nix-connect needs the CLI for the initial pairing.
 10. The encryption passphrase transits to the target during install.
 11. Update requires the remote branch to contain `nixosConfigurations.<host>`
     and the boot and filesystem settings needed to evaluate.
@@ -1185,6 +1201,12 @@ documented shape rules. The CI gate in section 22.3 enforces it.
     `authorized_keys.d` file. A deployed configuration that lists a management
     key statically compiles it back on the next rebuild; management keys must be
     kept out of the target configuration.
+30. A `trust.json` from the mutual model is kept as `trust.v1.json` and is not
+    migrated, because a mutual record has no direction. Devices that were paired
+    under the old model must be paired again.
+31. Fingerprints contain `/` in their base64 form. Control routes receive them
+    URL-escaped; a client that sends a raw fingerprint gets a 404 from the
+    router.
 
 ## 25. References
 

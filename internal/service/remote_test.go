@@ -115,6 +115,37 @@ func TestRemotePairingIsOneWay(t *testing.T) {
 	}
 }
 
+func TestRemotePairingIsOneClickWhenTheTargetAcceptsTheKey(t *testing.T) {
+	admin, adminStore := newTestService(t)
+	target, targetStore := newTestService(t)
+	port := startTargetServer(t, target)
+	authorizeManager(t, targetStore, adminStore)
+	admin.Registry.Upsert(info.Payload{
+		ID:          targetStore.Identity.Fingerprint(),
+		Hostname:    "deploy-target",
+		Kind:        "live",
+		ControlPort: port,
+		PublicKey:   targetStore.Identity.Public,
+	}, "127.0.0.1")
+
+	response, err := admin.PairStart(localContext(), httpapi.PairRequest{PeerID: targetStore.Identity.Fingerprint()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !response.Paired || !response.Accepted {
+		t.Fatalf("expected a completed pairing: %+v", response)
+	}
+	if !adminStore.Trust.HasTarget(targetStore.Identity.Fingerprint()) {
+		t.Fatal("the target was not recorded in one click")
+	}
+	if pending := target.PairPending(localContext()); len(pending) != 0 {
+		t.Fatalf("one-click pairing created a target-side request: %+v", pending)
+	}
+	if _, ok := admin.remotePair(response.ID); ok {
+		t.Fatal("one-click pairing created a remote pair record")
+	}
+}
+
 func TestRemoteUpdateForwardsTheSelectedKey(t *testing.T) {
 	admin, adminStore := newTestService(t)
 	target, targetStore := newTestService(t)

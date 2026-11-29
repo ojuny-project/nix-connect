@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -76,18 +77,18 @@ func (c *Client) ScanDiscovery(ctx context.Context) (int, error) {
 }
 
 func (c *Client) Register(ctx context.Context, id string, request RegisterRequest) error {
-	return c.do(ctx, http.MethodPost, "/v1/devices/"+id+"/register", request, nil)
+	return c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/register", request, nil)
 }
 
 func (c *Client) Unregister(ctx context.Context, id, password string) error {
-	return c.do(ctx, http.MethodPost, "/v1/devices/"+id+"/unregister", UnregisterRequest{Password: password}, nil)
+	return c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/unregister", UnregisterRequest{Password: password}, nil)
 }
 
 func (c *Client) Deploy(ctx context.Context, id string, request DeployRequest) (string, error) {
 	var response struct {
 		Job string `json:"job"`
 	}
-	err := c.do(ctx, http.MethodPost, "/v1/devices/"+id+"/deploy", request, &response)
+	err := c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/deploy", request, &response)
 	return response.Job, err
 }
 
@@ -95,24 +96,24 @@ func (c *Client) Update(ctx context.Context, id string, request UpdateRequest) (
 	var response struct {
 		Job string `json:"job"`
 	}
-	err := c.do(ctx, http.MethodPost, "/v1/devices/"+id+"/update", request, &response)
+	err := c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/update", request, &response)
 	return response.Job, err
 }
 
 func (c *Client) SSH(ctx context.Context, id string) (SSHInfo, error) {
 	var result SSHInfo
-	err := c.do(ctx, http.MethodPost, "/v1/devices/"+id+"/ssh", nil, &result)
+	err := c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/ssh", nil, &result)
 	return result, err
 }
 
 func (c *Client) Target(ctx context.Context, id string) (TargetInfo, error) {
 	var result TargetInfo
-	err := c.do(ctx, http.MethodGet, "/v1/devices/"+id+"/target", nil, &result)
+	err := c.do(ctx, http.MethodGet, "/v1/devices/"+segment(id)+"/target", nil, &result)
 	return result, err
 }
 
 func (c *Client) RedeployKeys(ctx context.Context, id string, request RedeployRequest) error {
-	return c.do(ctx, http.MethodPost, "/v1/devices/"+id+"/keys", request, nil)
+	return c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/keys", request, nil)
 }
 
 func (c *Client) Panic(ctx context.Context) error {
@@ -127,16 +128,16 @@ func (c *Client) Jobs(ctx context.Context) ([]jobs.Job, error) {
 
 func (c *Client) Job(ctx context.Context, id string) (jobs.Job, error) {
 	var result jobs.Job
-	err := c.do(ctx, http.MethodGet, "/v1/jobs/"+id, nil, &result)
+	err := c.do(ctx, http.MethodGet, "/v1/jobs/"+segment(id), nil, &result)
 	return result, err
 }
 
 func (c *Client) Confirm(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/confirm", nil, nil)
+	return c.do(ctx, http.MethodPost, "/v1/jobs/"+segment(id)+"/confirm", nil, nil)
 }
 
 func (c *Client) Cancel(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodPost, "/v1/jobs/"+id+"/cancel", nil, nil)
+	return c.do(ctx, http.MethodPost, "/v1/jobs/"+segment(id)+"/cancel", nil, nil)
 }
 
 func (c *Client) PairStart(ctx context.Context, request PairRequest) (PairResponse, error) {
@@ -162,7 +163,7 @@ func (c *Client) Keys(ctx context.Context) ([]KeyInfo, error) {
 }
 
 func (c *Client) SelectKey(ctx context.Context, fingerprint string) error {
-	return c.do(ctx, http.MethodPost, "/v1/keys/"+fingerprint+"/select", nil, nil)
+	return c.do(ctx, http.MethodPost, "/v1/keys/"+segment(fingerprint)+"/select", nil, nil)
 }
 
 func (c *Client) RotateKey(ctx context.Context) (string, error) {
@@ -204,11 +205,11 @@ func (c *Client) Targets(ctx context.Context) ([]trust.Target, error) {
 }
 
 func (c *Client) RemoveManager(ctx context.Context, fingerprint string) error {
-	return c.do(ctx, http.MethodPost, "/v1/managers/"+fingerprint+"/remove", nil, nil)
+	return c.do(ctx, http.MethodPost, "/v1/managers/"+segment(fingerprint)+"/remove", nil, nil)
 }
 
 func (c *Client) RemoveTarget(ctx context.Context, fingerprint string) error {
-	return c.do(ctx, http.MethodPost, "/v1/targets/"+fingerprint+"/remove", nil, nil)
+	return c.do(ctx, http.MethodPost, "/v1/targets/"+segment(fingerprint)+"/remove", nil, nil)
 }
 
 func (c *Client) ResetRegistration(ctx context.Context) error {
@@ -229,6 +230,12 @@ func (c *Client) Publish(ctx context.Context, request PublishRequest) (string, e
 	}
 	err := c.do(ctx, http.MethodPost, "/v1/publish", request, &response)
 	return response.Job, err
+}
+
+// segment escapes a fingerprint or device id for use as one URL path segment.
+// Management key fingerprints are SSH SHA256 fingerprints and contain "/".
+func segment(value string) string {
+	return url.PathEscape(value)
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
