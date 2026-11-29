@@ -69,6 +69,7 @@ func run() error {
 		magicAuto        = flag.Int("magic-auto-timeout", 0, "automatic confirmation timeout")
 		magicManual      = flag.Int("magic-manual-timeout", 0, "manual confirmation timeout")
 		isoSource        = flag.String("iso-source", "", "git flake URL of the deploytarget ISO template")
+		authorizedKeys   = flag.String("authorized-keys-file", "", "file sshd reads for accepted management keys")
 		showVersion      = flag.Bool("version", false, "print the version")
 	)
 	flag.Var(&discoveryRanges, "discovery-range", "CIDR range to scan, repeatable")
@@ -122,8 +123,14 @@ func run() error {
 	config.Discovery.Interval = *discoveryEvery
 	config.Discovery.Timeout = *discoveryTimeout
 	config.Discovery.Workers = *discoveryWorkers
+	if *authorizedKeys != "" {
+		config.AuthorizedKeysFile = *authorizedKeys
+	}
 	config.Normalize()
 	store.Config = config
+	if err := store.SetAuthorizedKeysFile(config.AuthorizedKeysFile); err != nil {
+		return err
+	}
 	if err := store.SaveConfig(); err != nil {
 		return err
 	}
@@ -133,10 +140,10 @@ func run() error {
 		hostname = "unknown"
 	}
 
-	agentServer, err := agent.Start(*agentSocket, store.AdminKey)
+	agentServer, err := agent.Start(*agentSocket, store.ManagementPrivateKeys())
 	if err != nil {
 		fallback := filepath.Join(*stateDir, "agent.sock")
-		agentServer, err = agent.Start(fallback, store.AdminKey)
+		agentServer, err = agent.Start(fallback, store.ManagementPrivateKeys())
 		if err != nil {
 			return err
 		}
@@ -174,7 +181,7 @@ func run() error {
 	core.ConfirmFunc = core.VerifyActivation
 	core.ISOFunc = core.RunISO
 	core.PublishFunc = core.RunPublish
-	core.RotateAgent = agentServer.Rotate
+	core.SyncAgent = agentServer.Sync
 	for _, job := range jobManager.List() {
 		if job.State == jobs.StateConfirming {
 			go func(job jobs.Job) {
@@ -267,20 +274,19 @@ func buildInfo(store *state.Store, manager *jobs.Manager, hostname, version stri
 		}
 	}
 	return info.Payload{
-		ID:            store.Identity.Fingerprint(),
-		Version:       info.Version,
-		Hostname:      hostname,
-		Kind:          store.Config.Kind,
-		Addresses:     localAddresses(),
-		SSHPort:       store.Config.SSHPort,
-		ControlPort:   store.Config.ControlPort,
-		Registered:    store.Registration.Registered(),
-		Capabilities:  capabilities,
-		Job:           jobState,
-		Daemon:        version,
-		Timestamp:     time.Now().Unix(),
-		PublicKey:     store.Identity.Public,
-		PrepairedWith: store.PrepairedWith(),
+		ID:           store.Identity.Fingerprint(),
+		Version:      info.Version,
+		Hostname:     hostname,
+		Kind:         store.Config.Kind,
+		Addresses:    localAddresses(),
+		SSHPort:      store.Config.SSHPort,
+		ControlPort:  store.Config.ControlPort,
+		Registered:   store.Registration.Registered(),
+		Capabilities: capabilities,
+		Job:          jobState,
+		Daemon:       version,
+		Timestamp:    time.Now().Unix(),
+		PublicKey:    store.Identity.Public,
 	}
 }
 

@@ -189,8 +189,13 @@ GUI launches a terminal emulator with the same parameters.
 - `ncon unregister <id>`
 - `ncon publish`
 - `ncon build-iso`
-- `ncon pair`
-- `ncon key share`
+- `ncon pair start <id>`, `ncon pair pending`, `ncon pair confirm <id> <code>`
+- `ncon targets`, `ncon targets remove <id>`
+- `ncon managers`, `ncon managers remove <fingerprint>`
+- `ncon key list`, `ncon key select <fingerprint>`, `ncon key rotate`
+- `ncon key redeploy <id>...`
+- `ncon key share`, `ncon key receive <host> <secret>`
+- `ncon panic`
 - `ncon jobs`
 
 Every command has a GUI equivalent. Mutating commands require the consent gate,
@@ -201,22 +206,25 @@ otherwise be shown.
 
 The GUI is a GTK4 client over the same control API. The window has a header bar
 with the local identity and daemon state, a device table with HOST, ID, ADDRESS,
-KIND and STATE columns, and a status panel that shows either the local device or
-the selected device. The actions are grouped as Manage, Connect and System.
-Every action has a tooltip and a keyboard accelerator. Jobs, trust and the
-deploytarget ISO use dedicated dialogs. The jobs dialog refreshes while it is
-open and shows the phase, error and confirmation deadline of the selected job.
-The trust dialog shows pending pairings and trusted devices with confirm and
-revoke actions. The ISO dialog accepts an output link and explains that the link
-points to `iso/<image>.iso`.
+KIND, STATE and STATUS columns, and a status panel that shows either the local
+device or the selected device. The device table supports multi-select; actions run
+on every selected device in list order. The actions are grouped as Manage,
+Connect and System. Every action has a tooltip and a keyboard accelerator. Jobs,
+trust, management keys and the deploytarget ISO use dedicated dialogs. The jobs
+dialog refreshes while it is open and shows the phase, error and confirmation
+deadline of the selected job. The trust dialog shows pending pairings, accepted
+manager keys and managed devices with confirm and remove actions. The keys dialog
+lists every held management key and allows select, rotate, share and receive. The
+ISO dialog accepts an output link and explains that the link points to
+`iso/<image>.iso`.
 
 ## 7. Planes and ports
 
 | Plane | Default | Transport | Authentication | Contents |
 | --- | --- | --- | --- | --- |
 | Public info | TCP 5060 | Plain HTTP | None, signed payload | Hostname, addresses, SSH port, device kind, pairing boolean, capabilities, daemon version, job summary |
-| Control | TCP 5061 | HTTPS | mTLS pinned to device identity | Device details, account, registration, actions, jobs, events, pairing, key sharing |
-| Local control | Unix socket | HTTP over Unix socket | Peer UID via `SO_PEERCRED`, socket group | Same API, plus local-only actions |
+| Control | TCP 5061 | HTTPS | Pinned device certificate for transport, management key signature for authority | Device details, account, registration, actions, jobs, events, pairing, key sharing |
+| Local control | Unix socket | HTTP over Unix socket | Peer UID and PID via `SO_PEERCRED`, socket group | Same API, plus local-only actions |
 
 The ports are module options: `services.nix-connect.infoPort` and
 `services.nix-connect.controlPort`.
@@ -240,73 +248,124 @@ device identity. The fingerprint is SHA-256 of the raw public key, base32 withou
 padding, and the short ID is its first eight characters. The TLS certificate is
 self-signed from the same key and is compared by key, not by name.
 
-### 8.2 Administration SSH key
+### 8.2 Management keys
 
-One Ed25519 keypair is shared by administration devices. It is generated on the
-first administration device and distributed by pairing. It is stored at mode
-0400 and exposed only through an ssh-agent socket served by the daemon. The
-private key never appears on a command line, in an environment variable, or in
-the Nix store.
+The management group key is an Ed25519 SSH keypair. A device may hold several
+management private keys. Each is stored under `<stateDir>/management/`, mode 0400,
+named after the SHA-256 of its public key, and exposed only through the
+ssh-agent socket served by the daemon. Private keys never appear on a command
+line, in an environment variable, or in the Nix store.
 
-The authorized public key is written to `<stateDir>/admin_ssh.pub`. The NixOS
-module option `adminAuthorizedKeyFile` defaults to that path and authorizes it
-for the initial account when the file exists. The daemon writes the file when it
-generates, rotates or imports the key, and `SaveConfig` rewrites it from
-`Config.AdminAuthorizedKey`. The file lives outside every flake, so a template
-can import it without embedding the key or generating a user module.
+One held key is selected. The selected key is the only key used for pairing and
+for building the deploytarget ISO. Management does not depend on the selection:
+a device manages every target whose accepted key list contains any public key
+whose private key it holds.
 
-A target provisioned by nix-connect receives the public key after install in
-`/etc/ssh/authorized_keys.d/<account>` and in `<stateDir>/admin_ssh.pub`. A
-template that imports the file keeps the key across rebuilds. A device installed
-outside nix-connect must already authorize the public key; nix-connect does not
-add it to a foreign device.
+A device never manages itself remotely with its own key. The device's own keys
+are authorized for local SSH, and remote management requests signed with a key
+whose private half the target also holds are rejected.
 
-The shared key has one consequence: revocation is per key, not per administration
-device. Rotating it is a manual operation that must update every target. This is
-a binding limitation, not a bug.
+The accepted manager keys on a target live in `<stateDir>/admin_authorized_keys`.
+The daemon rewrites that file from the trust store plus the target's own keys.
+The NixOS module adds it to `services.openssh.authorizedKeysFiles`, so sshd reads
+the same file the daemon owns. The module option `adminAuthorizedKey` seeds the
+file on first start, and `adminAuthorizedKeyFile` names it.
 
-### 8.3 Control pairing
+Because the file is the only source of daemon-managed authorized keys, removing a
+key from the trust store removes SSH access as well. There is no second,
+daemon-managed key list that survives a panic. Panic also removes the removed
+manager lines from `/etc/ssh/authorized_keys.d/<account>`, so a key that a
+template wrote statically is removed at runtime. A later rebuild of a
+configuration that still lists that key compiles it back in; management keys must
+not be compiled into the target configuration.
 
-Control pairing establishes mutual mTLS trust between an administration device
-and a target. Both screens show a short code derived from both identity keys.
-The administrator confirms, the target confirms, and each side stores a trust
-record with the peer fingerprint, public key, last known hostname and address,
-state, source and timestamps.
+### 8.3 Manager and target records
 
-The public plane is unauthenticated, so first contact is recognition by short ID
-and hostname. A relay on the LAN can present different keys to each side, which
-the code comparison detects.
+The trust store has two directions and they are not symmetric:
 
-A headless target approves pairing through a local frontend on that device. A
-target provisioned by nix-connect does not need a new pairing after install,
-because the trust store is carried with the identity. A device installed outside
-nix-connect and running only the daemon needs the CLI available for the initial
-pairing, or must be provisioned by the deploytarget ISO. There is no safe
-UI-less remote pairing against a LAN relay.
+- A `Manager` record is a management public key accepted by this device. Holders
+  of the matching private key may manage this device.
+- A `Target` record is a device this device manages. It stores the target
+  identity so the daemon can pin the target certificate when it connects. It
+  grants the target nothing.
 
-### 8.4 Key sharing between administration devices
+Pairing one device from another creates a manager key on the target and a target
+record on the manager. The target does not gain a manager record on the manager,
+and the manager does not gain a target record on the target.
 
-The new administration device asks an existing one for the administration SSH
-key. Both show a short code derived from both identity keys. The existing device
-seals the private key to the new device's identity key and sends it over the
-paired mTLS channel. The transfer never touches the public plane.
+The manager's local target list is the authority boundary. Discovery, the public
+plane and any claim in a signed info payload are advisory. Seeing a device that
+was built from this manager's ISO does not add it to the target list.
 
-Pairing and key sharing use the same code and two-sided commit shape as
-nix-builder-discovery. They carry different material: control pairing carries
-trust records, key sharing carries the sealed private key.
+### 8.4 One-way pairing
 
-### 8.5 Deploytarget ISO pre-pairing
+Pairing is initiated by the manager:
 
-The ISO embeds the administration device identity public key and the
-administration SSH public key. It carries no private material. The target daemon
-accepts the embedded identity as trusted on first boot, and the administration
-device pins the target key on first contact.
+1. The manager selects a management key and contacts the target.
+2. The target requires the caller certificate fingerprint to equal the requested
+   peer identity, rejects a management key it already owns, and stores a pending
+   request with the manager's identity and management public key.
+3. The target operator confirms locally. The target adds the management public
+   key to its accepted manager keys.
+4. The manager confirms with the code returned by the target. The manager adds
+   the target identity to its managed devices.
 
-The target advertises the prepaired administration fingerprint in its signed
-info payload. A discovering administration device whose own fingerprint matches
-pins the target public key immediately and records the trust.
+Both screens show the same short code, derived from the two identity keys. The
+code detects an on-path relay that presents different keys; the TLS key pins and
+the management signature do the authentication.
+
+A target provisioned by nix-connect does not need a new pairing after install,
+because the trust store and management keys are carried with the identity.
+
+### 8.5 Management request signature
+
+The control plane keeps its pinned device certificates for transport, but
+authorization no longer uses mutual identity trust. Every remote request carries
+a timestamp, a nonce and one signature per management key held by the caller. The
+signature covers the method, path, timestamp, nonce and the public key line
+itself.
+
+The target accepts the request if at least one signature verifies against a key
+in its accepted manager list. A request without a valid signature is rejected
+before dispatch. Timestamps outside a two-minute window and replayed nonces are
+rejected.
+
+This is what makes management one-way: possessing a target's identity key, or
+being listed as that target's managed device, authorizes nothing.
+
+### 8.6 Key sharing and delegation
+
+The private side of a management group is delegated with a local, push-style
+share:
+
+1. The source device starts a share session locally and prints a random one-time
+   secret and a comparison code derived from the shared public key.
+2. The recipient contacts the source with the secret and an ephemeral X25519
+   public key.
+3. The source seals the selected management private key to that ephemeral key
+   using HKDF with the secret, and returns it once.
+4. The recipient decrypts, imports the key into its key set without changing its
+   selection, and compares the code with the source.
+
+The share endpoint is reachable without trust because the recipient is often not
+paired yet. The secret is the authenticator, it is single use, and it expires
+after five minutes. A managed target cannot pull a private key: the old remote
+`ShareKey` and `ImportSharedKey` endpoints are removed. Targets never receive
+private material.
+
+### 8.7 Deploytarget ISO
+
+The ISO embeds the selected management public key. It carries no private
+material. The target daemon imports that key as its first accepted manager key on
+first boot, which is why a target booted from the image can be managed without a
+pairing step.
 
 The ISO device identity is generated at boot. It is never baked into the image.
+
+The image is not a proof of provenance. Anyone can copy the public key and run a
+similar image, and such a device becomes a managed endpoint at most. It cannot
+become a manager without a management private key, and it is not added to the
+manager's target list until the manager pairs with it.
 
 ## 9. Device model and registration
 
@@ -333,8 +392,8 @@ what the device is managed as. Fields:
 - timestamps
 
 The public plane exposes only a boolean "registered". The full record is served
-on the mTLS control plane to paired administration devices. The local daemon is
-the only writer.
+on the control plane to callers that present an accepted management key. The
+local daemon is the only writer.
 
 A device can register itself. The GUI and TUI allow Register on the self entry,
 and the CLI accepts the local fingerprint. For an Ojuny device, the nix-connect
@@ -365,14 +424,15 @@ Before the destructive phase, the target's state directory is written into the
 new root:
 
 - device identity keypair
-- trust records for paired administration devices
+- management private keys and the selected key
+- accepted manager keys and managed target records
 - registration record
 - job record
 - daemon configuration, including the configured account and ports
 
 The installed system comes up as the same device with the same registration and
-the same paired administrators. No re-pairing and no re-registration are needed
-after an install.
+the same management keys. No re-pairing and no re-registration are needed after
+an install.
 
 ## 10. Actions
 
@@ -387,9 +447,20 @@ after an install.
 | installed | update | deploy-rs from the registered flake | replace system configuration from the registered branch | sudo gate |
 | installed | register, change, unregister | daemon state | change the flake association | sudo gate |
 | installed, no-commit | publish | local git push | link the device to a new remote and enable updates | sudo gate |
+| any | key re-deploy | control plane | install the selected manager key and remove the others, keeping the target's own keys | management signature |
+| local | key rotate | daemon state | create and select a new management key, keep the old keys | local socket |
+| local | key select | daemon state | choose the pairing and ISO key | local socket |
+| local | key share | daemon state and sealed transfer | publish the selected private key to a paired or unpaired recipient by one-time secret | local socket and secret |
+| local | panic | daemon state | remove every accepted manager key, keep this device's own keys | polkit |
 
 A live device has no update and no registration actions. An installed device has
 no destructive reinstall action. To wipe it, boot the deploytarget ISO.
+
+`key re-deploy` is non-interactive and can be applied to several selected devices
+in list order. The selection is the scope: a device left out keeps its old keys.
+
+`panic` cannot be triggered remotely. Re-enabling management requires a new
+pairing from a management key.
 
 Update and deploy-to-installed activations run with magic rollback by default
 (section 15.1). Live installs do not use it, because there is no previous
@@ -448,7 +519,15 @@ an install updates its advertised job summary without waiting for the next scan.
 The local API is HTTP over a Unix socket at
 `/run/nix-connect/control.sock`, group `nix-connect`, mode 0660. The remote API
 is HTTPS on the control port with client certificates required. Both serve the
-same `/v1` schema. Some endpoints are local-only, such as publish and ISO build.
+same `/v1` schema. Some endpoints are local-only, such as publish, ISO build, key
+selection and panic.
+
+A remote request is authorized by management key signatures, not by the client
+certificate. The certificate pins the caller identity for transport and for
+pairing; the signature proves possession of a management private key accepted by
+this device. `GET /v1/status`, `GET /v1/devices`, `POST /v1/pair/start` and
+`POST /v1/keys/share/claim` are reachable without a signature; everything else
+requires one.
 
 ### 13.2 Endpoints
 
@@ -456,12 +535,25 @@ same `/v1` schema. Some endpoints are local-only, such as publish and ISO build.
 - `GET /v1/devices`
 - `POST /v1/pair/start`
 - `POST /v1/pair/confirm`
-- `POST /v1/key/share`
+- `GET /v1/pair/pending`
 - `POST /v1/devices/{id}/register`
 - `POST /v1/devices/{id}/unregister`
 - `POST /v1/devices/{id}/deploy`
 - `POST /v1/devices/{id}/update`
 - `POST /v1/devices/{id}/ssh`
+- `GET /v1/devices/{id}/target`
+- `POST /v1/devices/{id}/keys`
+- `GET /v1/keys`
+- `POST /v1/keys/{id}/select`
+- `POST /v1/keys/rotate`
+- `POST /v1/keys/share/start`
+- `POST /v1/keys/share/claim`
+- `POST /v1/keys/receive`
+- `GET /v1/managers`
+- `GET /v1/targets`
+- `POST /v1/managers/{id}/remove`
+- `POST /v1/targets/{id}/remove`
+- `POST /v1/panic`
 - `GET /v1/jobs`
 - `GET /v1/jobs/{id}`
 - `GET /v1/jobs/{id}/events`
@@ -472,6 +564,10 @@ same `/v1` schema. Some endpoints are local-only, such as publish and ISO build.
 
 `POST /v1/devices/{id}/ssh` returns connection parameters and a short-lived agent
 socket path. It does not proxy the session.
+
+`GET /v1/keys`, `POST /v1/keys/{id}/select`, `POST /v1/keys/rotate`,
+`POST /v1/keys/share/start`, `POST /v1/keys/receive`, `GET /v1/managers`,
+`GET /v1/targets` and `POST /v1/panic` are local-only.
 
 ### 13.3 Job model
 
@@ -490,7 +586,7 @@ An activation job for an installed device runs in a transient systemd unit so it
 survives the daemon restart caused by the activation. The daemon records the
 unit name, the canary path and the deadline before starting it.
 
-Any paired administration device can confirm a job in `awaiting_confirmation`.
+Any accepted manager key can confirm a job in `awaiting_confirmation`.
 The target validates the job, the canary and the deadline, records the confirmer
 and removes the canary. Confirmation does not repeat the consent gate, because
 the activation was already authorized.
@@ -528,8 +624,8 @@ This is the live-target path.
 3. The administration daemon clones the flake, prepares it if needed, and builds
    the system closure.
 4. The daemon copies the closure to the target over one SSH connection, then
-   stages the identity, trust records, registration, job record and prepared
-   tree.
+   stages the identity, management keys, authorized-keys file, registration, job
+   record and prepared tree.
 5. The target acknowledges the handoff and takes ownership of the job.
 6. The target runs disko and nixos-install locally as root. No SSH session is
    held during this phase.
@@ -568,14 +664,14 @@ to a file, the store or the log.
    job's confirm timeout and a job-scoped canary path.
 6. After the profile switch the job becomes `awaiting_confirmation`.
 7. Confirmation:
-   - Automatic mode: an administration daemon polls the target's new control
+   - Automatic mode: a manager daemon polls the target's new control
      plane, verifies the identity and active generation, opens a one-shot SSH
      connection as the configured account and port, and calls the confirm
      endpoint when both checks pass.
    - Manual mode: the UI shows the control-plane and SSH check results and a
      countdown. The confirm action is enabled only after both checks pass. Any
-     paired administration device can confirm, and the administrator still
-     decides whether to keep the new generation.
+     accepted manager key can confirm, and the operator still decides whether to
+     keep the new generation.
 8. Removing the canary completes the activation. The job verifies the new
    generation and succeeds.
 9. If the canary is not removed before the deadline, the activation rolls back
@@ -583,12 +679,12 @@ to a file, the store or the log.
 10. On success the registration stays on the same repository, branch and host,
     and `last deployed revision` advances.
 
-With magic rollback off, the administration device can leave immediately after
+With magic rollback off, the manager can leave immediately after
 the request. With it on, the device is needed only for the confirmation window,
 not for the build or activation.
 
 Automatic confirmation is attempted by the initiating daemon and can be taken
-over by any other paired administration daemon that sees the job. That is what
+over by any other manager that sees the job. That is what
 keeps the window survivable if the initiating device goes offline.
 
 Magic rollback is on by default. Automatic mode uses a short timeout, proposed
@@ -761,20 +857,20 @@ A generic install registers the remote flake as `pushed`, because the remote is
 the source of the configuration and the installation wrapper is not part of it.
 Updates are allowed subject to the preflight.
 
-The administrator public key is written after `nixos-install` to
-`/etc/ssh/authorized_keys.d/<account>` and to
-`<root>/var/lib/nix-connect/admin_ssh.pub`. A template that imports the file
-keeps the key across rebuilds. If the user's flake does not import the file, a
-later rebuild can replace the authorized keys file and remove SSH access. The
-design recommends that the flake import the key file, and documents the
-consequence.
+The management keys are carried into the new root in
+`<root>/var/lib/nix-connect/management/` and
+`<root>/var/lib/nix-connect/admin_authorized_keys`. The template's sshd
+configuration must include `adminAuthorizedKeyFile` through the nix-connect
+module. If the user's flake does not use the module, a later rebuild can replace
+the authorized keys file and remove SSH access. The design recommends that the
+flake import the module, and documents the consequence.
 
 ## 18. Deploytarget ISO
 
 A minimal NixOS live image:
 
 - the nix-connect daemon enabled, discovery auto, public and control planes up;
-- SSH enabled with the embedded administration public key;
+- SSH enabled with the embedded management public key;
 - DHCP on wired interfaces;
 - NetworkManager for `nmtui` on Wi-Fi;
 - auto-login on tty1 with a message explaining that `nmtui` connects Wi-Fi;
@@ -782,20 +878,23 @@ A minimal NixOS live image:
 - no desktop, no installer, no Ojuny Calamares;
 - disko and nixos-install available for the target-side install;
 - block devices reported through the control plane;
-- the embedded administration identity public key and SSH public key;
+- the selected management public key;
 - identity generated at boot, never baked into the image.
 
 Wired behavior is zero interaction: boot the target and it appears in
-nix-connect. Wi-Fi behavior requires `nmtui`, nothing else.
+nix-connect. Pair it once to add it to the manager's target list. Wi-Fi behavior
+requires `nmtui`, nothing else.
 
-There is no boot-time consent code. Pre-pairing is the consent. Physical boot plus
-Secure Boot disabled is the security boundary, and a correct Secure Boot setup
+There is no boot-time consent code. The embedded public key is the consent, and
+it only makes the target accept that manager key. Physical boot plus Secure Boot
+disabled is the security boundary, and a correct Secure Boot setup
 with a UEFI password is what prevents an unauthorized person from booting the
 image on a machine they do not own.
 
-The ISO is built by an administration daemon as a job, so both frontends show
-progress. It is per administration device because of the embedded keys. Rotating
-the administration key invalidates existing images.
+The ISO is built by a management daemon as a job, so both frontends show
+progress. It embeds the selected management public key. Selecting a different
+key requires a new image for new targets; existing targets keep the keys they
+already accepted until re-deploy.
 
 The ISO template is a configurable git flake URL, defaulting to
 `github:ojuny-project/nix-connect`. It must expose
@@ -827,17 +926,28 @@ The recipient then runs publish to link their own remote.
 
 - The public plane is unauthenticated by design. It is signed, which proves key
   possession and binds the fields to the key, not the hostname.
-- Trust is per device, explicit and revocable. A lost administration device
-  requires rotating the shared key on every target.
-- The control plane authenticates both sides with certificates pinned to the
-  device identity.
-- The shared administration key means one compromised administration device
-  compromises every target that trusts that key.
+- Management is one-way. A target accepts manager public keys and grants nothing
+  back. Possessing a target identity key, or being listed as a managed device,
+  authorizes nothing.
+- Every control request is authorized by a management key signature. The pinned
+  device certificate authenticates transport and pairing only.
+- A target cannot be managed remotely with its own management key. Self
+  management is local.
+- Key sharing is local and push-style, authenticated by a random single-use
+  secret. Managed targets cannot request private keys. The recipient compares a
+  code derived from the shared public key to detect substitution.
+- A lost manager device is removed by rotating the key and re-deploying the new
+  public key to every target. Revocation alone leaves the old key usable until it
+  is removed from the targets.
 - The consent gate is proof of an account on the target. On a device with
   passwordless sudo it reduces to pairing, which is the chosen behavior.
+- A target that accepts a manager key already holds that public key; learning its
+  own account password during a deploy is not an escalation.
 - The ISO's physical boot is the consent. Secure Boot off is required, and the
   documented boundary assumes a correctly configured UEFI password and Secure
   Boot enabled after install.
+- The ISO is not a proof of provenance. A copied image becomes a managed endpoint
+  at most and is not added to any manager's target list without pairing.
 - The encryption passphrase transits to the target because the target runs disko.
   It is never persisted, but a compromised target during install sees it.
 - Deploy logs can contain store paths and build output. They are never public and
@@ -845,18 +955,18 @@ The recipient then runs publish to link their own remote.
 - nix-connect does not read, store or manage git credentials. git runs as the
   user with the user's environment.
 - A first-contact relay on the LAN is detectable by comparing the short ID on
-  both screens where the target has one. A daemon-only target must be provisioned
-  or paired with a local frontend.
-- A paired administration device can request a mutation but cannot bypass the
-  consent gate on a device without NOPASSWD sudo.
-- Any paired administration device can confirm a magic rollback job.
-  Confirmation does not repeat the consent gate because the activation was
-  already authorized.
-- The SSH health check proves the administrator's access path, not that every
-  service is healthy.
-- A compromised administration device can confirm a broken configuration, but it
-  already passed the gate.
+  both screens where the target has one.
+- A manager can request a mutation but cannot bypass the consent gate on a device
+  without NOPASSWD sudo.
+- Any accepted manager key can confirm a magic rollback job. Confirmation does
+  not repeat the consent gate because the activation was already authorized.
+- The SSH health check proves the manager's access path, not that every service
+  is healthy.
+- A compromised manager can confirm a broken configuration, but it already
+  passed the gate.
 - A reboot during the confirmation window bypasses magic rollback.
+- `panic` requires polkit for the calling process. A non-admin local user cannot
+  trigger it, and it cannot be undone remotely.
 
 ## 21. Failure modes
 
@@ -899,8 +1009,11 @@ The recipient then runs publish to link their own remote.
 - identity generation, fingerprint stability, key permissions
 - info payload signing and verification, including tampering
 - discovery scanning, self-exclusion and the public-IP gate
-- trust records, pairing state machine, timeouts and two-sided commit
-- key sharing and sealed transfer
+- trust records, one-way pairing, the self-key rejection and request expiry
+- management request signatures, including tampering, stale timestamps and
+  replayed nonces
+- one-time-secret key sharing, seal and open, and the single-use rule
+- key selection, non-destructive rotation, re-deploy and panic
 - registration transitions, including no-commit and publish
 - consent gate: NOPASSWD detection, wheel check, PAM failure and rate limiting
 - job state machine, interruption on restart and log redaction
@@ -990,6 +1103,13 @@ NixOS module options:
 - `stateDir`, default `/var/lib/nix-connect`
 - `pamService`
 - `initialAccount`, which seeds the runtime configured account on first start
+- `adminAuthorizedKey`, the management public key seeded into the authorized-keys
+  file on first start
+- `adminAuthorizedKeyFile`, default `${stateDir}/admin_authorized_keys`, the file
+  the daemon rewrites and sshd reads
+- `registration.repository`, `registration.branch`, `registration.host`, which
+  seed `registration.json` on first start
+- `isoSource`, the deploytarget ISO template flake URL
 - `magicRollback.enable`, default `true`
 - `magicRollback.mode`, default `automatic`
 - `magicRollback.automaticTimeout`, default 60 seconds
@@ -1003,8 +1123,9 @@ documented shape rules. The CI gate in section 22.3 enforces it.
 
 ## 24. Binding limitations
 
-1. The shared administration key cannot be revoked per device. Rotation is
-   manual and fleet-wide.
+1. A management key is shared by every device that holds it. Removing one holder
+   requires deleting the key there and re-deploying the selected key to the
+   targets that accepted it. Rotation alone does not revoke anything.
 2. There is no kexec. A destructive reinstall requires booting the deploytarget
    ISO.
 3. The deploytarget ISO requires Secure Boot to be disabled. Secure Boot is a
@@ -1016,10 +1137,10 @@ documented shape rules. The CI gate in section 22.3 enforces it.
    cannot be updated.
 8. A target reboot during install loses the live job record. The job never
    claims success.
-9. Pairing a target requires local approval. A target provisioned by nix-connect
-   or booted from the pre-paired ISO skips it. A device installed outside
-   nix-connect and running only the daemon needs the CLI for the initial
-   pairing.
+9. Pairing a target requires local approval on the target. A target booted from
+   the ISO is already prepared to accept the selected manager key and does not
+   need a pairing, but it is still added to the manager's target list explicitly.
+   A device installed outside nix-connect needs the CLI for the initial pairing.
 10. The encryption passphrase transits to the target during install.
 11. Update requires the remote branch to contain `nixosConfigurations.<host>`
     and the boot and filesystem settings needed to evaluate.
@@ -1028,19 +1149,22 @@ documented shape rules. The CI gate in section 22.3 enforces it.
 13. nix-connect does not manage git credentials, repository visibility or
     conflict resolution. It adds a remote during publish and commits and pushes
     during preparation.
-14. For an install, an administration device is required until handoff. It can
-    leave after the target owns the install job. An update with magic rollback
-    requires an administration device for the confirmation window.
+14. For an install, a manager is required until handoff. It can leave after the
+    target owns the install job. An update with magic rollback requires a
+    manager for the confirmation window.
 15. The ISO is x86_64-linux only.
 16. Wi-Fi on a target requires `nmtui`.
-17. The administrator SSH key is written after install. A template that does not
-    import the key file can lose SSH access on the next rebuild.
-18. The ISO is per administration device and is invalidated by key rotation.
+17. The management keys are written after install. A template that does not
+    authorize `<stateDir>/admin_authorized_keys` can lose SSH access on the next
+    rebuild.
+18. The ISO is per selected management key. Selecting a different key or creating
+    a new one requires a new ISO for new targets; existing targets keep their
+    accepted keys until re-deploy.
 19. A device with no wheel account and no passwordless sudo cannot be mutated
     remotely.
 20. The public plane reveals hostnames, addresses and SSH ports by design.
-21. Magic rollback requires an administration device to remain reachable for the
-    confirmation window. Without one, the update rolls back.
+21. Magic rollback requires a manager to remain reachable for the confirmation
+    window. Without one, the update rolls back.
 22. Magic rollback is automatically disabled when the installed configuration
     does not include the daemon.
 23. The SSH health check requires SSH and the configured account to remain
@@ -1050,6 +1174,17 @@ documented shape rules. The CI gate in section 22.3 enforces it.
     boot generation and reboots. A second failure requires physical access.
 25. A reboot during the confirmation window ends magic rollback. The next boot
     may use the new generation.
+26. `key re-deploy` reports per device. An offline or failed target keeps its old
+    keys and must be re-deployed again.
+27. `panic` is local and needs polkit. A system without a running polkit daemon
+    fails closed and panic is unavailable until polkit is enabled.
+28. A private key share is single use, five minutes, and requires the code
+    comparison to detect a substituting relay. A share that is not compared is a
+    blind key import.
+29. Panic removes the manager lines from the state file and from the account's
+    `authorized_keys.d` file. A deployed configuration that lists a management
+    key statically compiles it back on the next rebuild; management keys must be
+    kept out of the target configuration.
 
 ## 25. References
 

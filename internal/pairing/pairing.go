@@ -28,12 +28,14 @@ const (
 var ErrExpired = errors.New("pairing: request expired")
 
 type Request struct {
-	ID      string    `json:"id"`
-	PeerID  string    `json:"peerId"`
-	PeerKey string    `json:"peerKey"`
-	Code    string    `json:"code"`
-	Created time.Time `json:"created"`
-	Expires time.Time `json:"expires"`
+	ID         string    `json:"id"`
+	PeerID     string    `json:"peerId"`
+	PeerKey    string    `json:"peerKey"`
+	ManagerKey string    `json:"managerKey"`
+	Hostname   string    `json:"hostname,omitempty"`
+	Code       string    `json:"code"`
+	Created    time.Time `json:"created"`
+	Expires    time.Time `json:"expires"`
 }
 
 type Manager struct {
@@ -52,7 +54,7 @@ func New(selfID string) *Manager {
 	}
 }
 
-func (m *Manager) Start(peerID, peerKey string) (Request, error) {
+func (m *Manager) Start(peerID, peerKey, managerKey, hostname string) (Request, error) {
 	id, err := randomHex(8)
 	if err != nil {
 		return Request{}, err
@@ -63,12 +65,14 @@ func (m *Manager) Start(peerID, peerKey string) (Request, error) {
 		ttl = 2 * time.Minute
 	}
 	request := Request{
-		ID:      id,
-		PeerID:  peerID,
-		PeerKey: peerKey,
-		Code:    Code(m.SelfID, peerID),
-		Created: now,
-		Expires: now.Add(ttl),
+		ID:         id,
+		PeerID:     peerID,
+		PeerKey:    peerKey,
+		ManagerKey: managerKey,
+		Hostname:   hostname,
+		Code:       Code(m.SelfID, peerID),
+		Created:    now,
+		Expires:    now.Add(ttl),
 	}
 	m.mutex.Lock()
 	m.pending[id] = request

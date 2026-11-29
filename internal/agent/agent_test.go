@@ -20,7 +20,7 @@ func TestServeListsTheAdministrationKeyAndCleansUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanup, err := Serve(path, private)
+	cleanup, err := Serve(path, []ed25519.PrivateKey{private})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,14 +57,14 @@ func TestServeListsTheAdministrationKeyAndCleansUp(t *testing.T) {
 	}
 }
 
-func TestRotateReplacesTheAdministrationKey(t *testing.T) {
+func TestSyncReplacesTheAdministrationKeys(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "agent.sock")
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := Start(path, private)
+	server, err := Start(path, []ed25519.PrivateKey{private})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestRotateReplacesTheAdministrationKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := server.Rotate(replacement); err != nil {
+	if err := server.Sync([]ed25519.PrivateKey{private, replacement}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -87,15 +87,21 @@ func TestRotateReplacesTheAdministrationKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(keys) != 1 {
+	if len(keys) != 2 {
 		t.Fatalf("unexpected key count %d", len(keys))
 	}
 	expected, err := ssh.NewPublicKey(replacement.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(keys[0].Marshal(), expected.Marshal()) {
-		t.Fatal("rotated key was not served")
+	found := false
+	for _, key := range keys {
+		if bytes.Equal(key.Marshal(), expected.Marshal()) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("added key was not served")
 	}
 }
 
@@ -109,7 +115,7 @@ func TestServeReplacesAStaleSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanup, err := Serve(path, private)
+	cleanup, err := Serve(path, []ed25519.PrivateKey{private})
 	if err != nil {
 		t.Fatal(err)
 	}

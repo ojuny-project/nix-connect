@@ -9,8 +9,6 @@ import (
 
 type ISOSpec struct {
 	Flake              string
-	Fingerprint        string
-	PublicKey          string
 	AdminAuthorizedKey string
 }
 
@@ -36,15 +34,14 @@ func ISOWrapper(spec ISOSpec) string {
 `, NormalizeISOFlake(spec.Flake))
 }
 
+// ISOPrepairedModule compiles the management public key into the image. It is
+// the only trust anchor the target needs, and it carries no private material.
 func ISOPrepairedModule(spec ISOSpec) string {
 	return fmt.Sprintf(`{ lib, ... }:
 {
-  services.nix-connect.prepairedFingerprint = lib.mkForce %q;
-  services.nix-connect.prepairedPublicKey = lib.mkForce %q;
   services.nix-connect.adminAuthorizedKey = lib.mkForce %q;
-  services.nix-connect.adminAuthorizedKeyFile = lib.mkForce "";
 }
-`, spec.Fingerprint, spec.PublicKey, spec.AdminAuthorizedKey)
+`, spec.AdminAuthorizedKey)
 }
 
 func WriteISOWrapper(dir string, spec ISOSpec) error {

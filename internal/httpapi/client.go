@@ -3,14 +3,21 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/pairing"
@@ -18,8 +25,9 @@ import (
 )
 
 type Client struct {
-	base string
-	http *http.Client
+	base    string
+	http    *http.Client
+	signers []ssh.Signer
 }
 
 func NewLocal(socketPath string) *Client {
@@ -32,14 +40,18 @@ func NewLocal(socketPath string) *Client {
 	return &Client{base: "http://unix", http: &http.Client{Transport: transport}}
 }
 
-func NewRemote(address string, tlsConfig *tls.Config) *Client {
+// NewRemote builds a control-plane client. The signers are the management keys
+// this device holds; every request carries a signature so the target can
+// authorize the caller without trusting its identity certificate.
+func NewRemote(address string, tlsConfig *tls.Config, signers []ssh.Signer) *Client {
 	base := address
 	if !strings.HasPrefix(base, "https://") && !strings.HasPrefix(base, "http://") {
 		base = "https://" + base
 	}
 	return &Client{
-		base: base,
-		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig}},
+		base:    base,
+		http:    &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig}},
+		signers: signers,
 	}
 }
 
@@ -99,6 +111,14 @@ func (c *Client) Target(ctx context.Context, id string) (TargetInfo, error) {
 	return result, err
 }
 
+func (c *Client) RedeployKeys(ctx context.Context, id string, request RedeployRequest) error {
+	return c.do(ctx, http.MethodPost, "/v1/devices/"+id+"/keys", request, nil)
+}
+
+func (c *Client) Panic(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/v1/panic", nil, nil)
+}
+
 func (c *Client) Jobs(ctx context.Context) ([]jobs.Job, error) {
 	var result []jobs.Job
 	err := c.do(ctx, http.MethodGet, "/v1/jobs", nil, &result)
@@ -135,40 +155,64 @@ func (c *Client) PairPending(ctx context.Context) ([]pairing.Request, error) {
 	return result, err
 }
 
-func (c *Client) ShareKey(ctx context.Context, request KeyShareRequest) (pairing.Envelope, error) {
-	var envelope pairing.Envelope
-	err := c.do(ctx, http.MethodPost, "/v1/key/share", request, &envelope)
-	return envelope, err
+func (c *Client) Keys(ctx context.Context) ([]KeyInfo, error) {
+	var result []KeyInfo
+	err := c.do(ctx, http.MethodGet, "/v1/keys", nil, &result)
+	return result, err
+}
+
+func (c *Client) SelectKey(ctx context.Context, fingerprint string) error {
+	return c.do(ctx, http.MethodPost, "/v1/keys/"+fingerprint+"/select", nil, nil)
+}
+
+func (c *Client) RotateKey(ctx context.Context) (string, error) {
+	var result struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/keys/rotate", nil, &result)
+	return result.Fingerprint, err
+}
+
+func (c *Client) ShareStart(ctx context.Context) (KeyShareStartResponse, error) {
+	var result KeyShareStartResponse
+	err := c.do(ctx, http.MethodPost, "/v1/keys/share/start", nil, &result)
+	return result, err
+}
+
+func (c *Client) ShareClaim(ctx context.Context, request KeyShareClaimRequest) (KeyShareClaimResponse, error) {
+	var result KeyShareClaimResponse
+	err := c.do(ctx, http.MethodPost, "/v1/keys/share/claim", request, &result)
+	return result, err
+}
+
+func (c *Client) ReceiveKey(ctx context.Context, request KeyReceiveRequest) (KeyShareClaimResponse, error) {
+	var result KeyShareClaimResponse
+	err := c.do(ctx, http.MethodPost, "/v1/keys/receive", request, &result)
+	return result, err
+}
+
+func (c *Client) Managers(ctx context.Context) ([]trust.Manager, error) {
+	var result []trust.Manager
+	err := c.do(ctx, http.MethodGet, "/v1/managers", nil, &result)
+	return result, err
+}
+
+func (c *Client) Targets(ctx context.Context) ([]trust.Target, error) {
+	var result []trust.Target
+	err := c.do(ctx, http.MethodGet, "/v1/targets", nil, &result)
+	return result, err
+}
+
+func (c *Client) RemoveManager(ctx context.Context, fingerprint string) error {
+	return c.do(ctx, http.MethodPost, "/v1/managers/"+fingerprint+"/remove", nil, nil)
+}
+
+func (c *Client) RemoveTarget(ctx context.Context, fingerprint string) error {
+	return c.do(ctx, http.MethodPost, "/v1/targets/"+fingerprint+"/remove", nil, nil)
 }
 
 func (c *Client) ResetRegistration(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/v1/registration/reset", nil, nil)
-}
-
-func (c *Client) TrustRecords(ctx context.Context) ([]trust.Record, error) {
-	var result []trust.Record
-	err := c.do(ctx, http.MethodGet, "/v1/trust", nil, &result)
-	return result, err
-}
-
-func (c *Client) RevokeTrust(ctx context.Context, fingerprint string) error {
-	return c.do(ctx, http.MethodPost, "/v1/trust/"+fingerprint+"/revoke", nil, nil)
-}
-
-func (c *Client) RotateAdminKey(ctx context.Context) (string, error) {
-	var result struct {
-		PublicKey string `json:"publicKey"`
-	}
-	err := c.do(ctx, http.MethodPost, "/v1/key/rotate", nil, &result)
-	return result.PublicKey, err
-}
-
-func (c *Client) ImportSharedKey(ctx context.Context, peerID string) (string, error) {
-	var result struct {
-		PublicKey string `json:"publicKey"`
-	}
-	err := c.do(ctx, http.MethodPost, "/v1/key/import", KeyImportRequest{PeerID: peerID}, &result)
-	return result.PublicKey, err
 }
 
 func (c *Client) BuildISO(ctx context.Context, request ISORequest) (string, error) {
@@ -188,20 +232,29 @@ func (c *Client) Publish(ctx context.Context, request PublishRequest) (string, e
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
-	var reader io.Reader
+	var data []byte
 	if body != nil {
-		data, err := json.Marshal(body)
+		encoded, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
+		data = encoded
+	}
+	var reader io.Reader
+	if data != nil {
 		reader = bytes.NewReader(data)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
 	if err != nil {
 		return err
 	}
-	if body != nil {
+	if data != nil {
 		request.Header.Set("Content-Type", "application/json")
+	}
+	if len(c.signers) > 0 {
+		if err := c.sign(request); err != nil {
+			return err
+		}
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
@@ -222,4 +275,35 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		return nil
 	}
 	return json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(out)
+}
+
+func (c *Client) sign(request *http.Request) error {
+	timestamp := time.Now().Unix()
+	nonceBytes := make([]byte, 16)
+	if _, err := rand.Read(nonceBytes); err != nil {
+		return err
+	}
+	nonce := hex.EncodeToString(nonceBytes)
+	base := signatureBase(request.Method, request.URL.Path, timestamp, nonce)
+	signatures := make([]ManagementSignature, 0, len(c.signers))
+	for _, signer := range c.signers {
+		key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+		payload := base + "\n" + key
+		signed, err := signer.Sign(rand.Reader, []byte(payload))
+		if err != nil {
+			return err
+		}
+		signatures = append(signatures, ManagementSignature{
+			Key:       key,
+			Signature: base64.StdEncoding.EncodeToString(ssh.Marshal(signed)),
+		})
+	}
+	encoded, err := json.Marshal(signatures)
+	if err != nil {
+		return err
+	}
+	request.Header.Set(TimestampHeader, strconv.FormatInt(timestamp, 10))
+	request.Header.Set(NonceHeader, nonce)
+	request.Header.Set(SignatureHeader, base64.StdEncoding.EncodeToString(encoded))
+	return nil
 }

@@ -19,7 +19,9 @@ type Model struct {
 	Status   httpapi.Status
 	Devices  []httpapi.Device
 	Jobs     []jobs.Job
-	Trust    []trust.Record
+	Managers []trust.Manager
+	Targets  []trust.Target
+	Keys     []httpapi.KeyInfo
 	Pending  []pairing.Request
 	Selected int
 	Detail   bool
@@ -42,7 +44,15 @@ func (m *Model) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	trustList, err := m.Client.TrustRecords(ctx)
+	managers, err := m.Client.Managers(ctx)
+	if err != nil {
+		return err
+	}
+	targets, err := m.Client.Targets(ctx)
+	if err != nil {
+		return err
+	}
+	keys, err := m.Client.Keys(ctx)
 	if err != nil {
 		return err
 	}
@@ -53,7 +63,9 @@ func (m *Model) Load(ctx context.Context) error {
 	m.Status = status
 	m.Devices = devices
 	m.Jobs = jobList
-	m.Trust = trustList
+	m.Managers = managers
+	m.Targets = targets
+	m.Keys = keys
 	m.Pending = pending
 	if m.Selected >= len(m.Devices) {
 		m.Selected = -1
@@ -88,6 +100,15 @@ func (m *Model) SelfDevice() (httpapi.Device, bool) {
 	return httpapi.Device{}, false
 }
 
+func (m *Model) SelectedKey() (httpapi.KeyInfo, bool) {
+	for _, key := range m.Keys {
+		if key.Selected {
+			return key, true
+		}
+	}
+	return httpapi.KeyInfo{}, false
+}
+
 func (m *Model) ActiveJobs() (int, *jobs.Job) {
 	active := 0
 	var latest *jobs.Job
@@ -116,9 +137,9 @@ func (m *Model) actionAvailable(action string) bool {
 	case "pair":
 		return ok && !device.Self
 	case "ssh":
-		return ok && (device.Paired || device.Self)
-	case "share":
-		return ok && device.Paired
+		return ok && (device.Managed || device.Self)
+	case "redeploy":
+		return ok && !device.Self && device.Managed
 	default:
 		return true
 	}
@@ -153,10 +174,10 @@ func deviceState(device httpapi.Device) string {
 	switch {
 	case device.Self:
 		return "self"
-	case device.Paired:
-		return "paired"
+	case device.Managed:
+		return "managed"
 	default:
-		return "unpaired"
+		return "unmanaged"
 	}
 }
 

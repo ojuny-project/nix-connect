@@ -2,16 +2,16 @@
 
 Auto-discovering LAN management utility for NixOS devices.
 
-nix-connect discovers devices on a local network, pairs administration devices,
-and exposes SSH, device information, flake installation, deploy-rs updates and
-flake registration. It ships a daemon, a CLI with a TUI (`nixconnect`, alias
-`ncon`) and a GTK4 client.
+nix-connect discovers devices on a local network, manages them from a device that
+holds a management key, and exposes SSH, device information, flake installation,
+deploy-rs updates and flake registration. It ships a daemon, a CLI with a TUI
+(`nixconnect`, alias `ncon`) and a GTK4 client.
 
-Status: the daemon, CLI, TUI, GTK4 client, deploy and update flows, pairing,
-key rotation and sharing, trust revocation, publish and the deploytarget ISO are
-implemented. The local control socket identifies callers by UID, but the daemon
-runs as root and the design's service-user split is open. The governing
-design is [docs/design.md](docs/design.md). The delivery plan is
+Status: the daemon, CLI, TUI, GTK4 client, deploy and update flows, one-way
+pairing, multi-key selection, rotation, re-deploy, panic, key sharing, publish and
+the deploytarget ISO are implemented. The local control socket identifies callers
+by UID, but the daemon runs as root and the design's service-user split is open.
+The governing design is [docs/design.md](docs/design.md). The delivery plan is
 [docs/implementation-plan.md](docs/implementation-plan.md).
 
 ## Components
@@ -146,12 +146,12 @@ The daemon builds the same image as a job:
 $ nixconnect build-iso
 ```
 
-The runtime form embeds the administration identity, the administration SSH
-public key and the pre-pairing trust record. It builds the ISO from the configured
-git flake template URL, which defaults to `github:ojuny-project/nix-connect` and
-must expose `nixosConfigurations.deploytarget`. The daemon writes a wrapper flake
-that extends that target with the current device material, then builds the ISO as
-a Nix out-link. The template revision is independent of the daemon revision. The
+The runtime form embeds the selected management public key. It builds the ISO from
+the configured git flake template URL, which defaults to
+`github:ojuny-project/nix-connect` and must expose
+`nixosConfigurations.deploytarget`. The daemon writes a wrapper flake that
+extends that target with the current selected key, then builds the ISO as a Nix
+out-link. The template revision is independent of the daemon revision. The
 default out-link is `deploy-target-iso` in the current directory; `--output PATH`
 or `-o PATH` overrides it, and `~` in `PATH` expands to the caller's home
 directory. The out-link points to the Nix result directory, so the image is at
@@ -160,9 +160,9 @@ directory the daemon creates for it belong to the invoking user. The daemon does
 not copy the image. The direct expression builds the generic image used by CI.
 
 The image boots to a console, connects wired networking with DHCP and starts the
-daemon. On Wi-Fi, run `nmtui` from the console. Module options for
-`prepairedFingerprint`, `prepairedPublicKey` and `adminAuthorizedKey` embed the
-administration device at build time.
+daemon. On Wi-Fi, run `nmtui` from the console. The module option
+`adminAuthorizedKey` seeds the management public key at build time, and
+`adminAuthorizedKeyFile` names the file sshd and the daemon share.
 
 ## Documentation
 

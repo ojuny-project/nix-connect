@@ -25,7 +25,7 @@ type blockDevice struct {
 }
 
 func (s *Service) Target(ctx context.Context, id string) (httpapi.TargetInfo, error) {
-	if err := s.requireTrusted(ctx); err != nil {
+	if err := s.requireManager(ctx); err != nil {
 		return httpapi.TargetInfo{}, err
 	}
 	if id != s.Store.Identity.Fingerprint() {

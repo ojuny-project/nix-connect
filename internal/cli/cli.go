@@ -13,7 +13,6 @@ import (
 	"syscall"
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
-	"github.com/ojuny-project/nix-connect/internal/pairing"
 	"github.com/ojuny-project/nix-connect/internal/pathutil"
 	"github.com/ojuny-project/nix-connect/internal/tui"
 )
@@ -74,8 +73,12 @@ func Run(args []string) error {
 		return buildISO(ctx, client, arguments)
 	case "reset":
 		return client.ResetRegistration(ctx)
-	case "trust":
-		return trustCommand(ctx, client, arguments)
+	case "panic":
+		return panicKeys(ctx, client)
+	case "targets":
+		return targetsCommand(ctx, client, arguments)
+	case "managers":
+		return managersCommand(ctx, client, arguments)
 	case "pair":
 		return pair(ctx, client, arguments)
 	case "key":
@@ -92,28 +95,33 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, `nixconnect [--socket PATH] <command>
 
 Commands:
-  status                    show daemon status
-  devices                   list discovered devices
-  info <id>                 show a device
-  ssh <id>                  open an SSH session through the daemon agent
-  jobs                      list jobs
-  job <id>                  show a job
-  confirm <id>              confirm a magic rollback job
-  cancel <id>               cancel a job
-  register <id>             register a flake with a device
-  unregister <id>           remove a device registration
-  deploy <id>               deploy a different flake to an installed device
-  update <id>               update from the registered flake
-  publish                   publish a no-commit device to a new remote
-  reset                     reset the registration to no-commit
-  trust list                list paired devices
-  trust revoke <id>         revoke a paired device
-  build-iso [--output PATH] build a deploytarget ISO out-link
-  pair start <id> [key]     start pairing
-  pair pending              list pending pairing requests
-  pair confirm <id> <code>  confirm pairing
-  key share <id>            obtain and install the administration key
-  key rotate                rotate the administration key
+  status                     show daemon status
+  devices                    list discovered devices
+  info <id>                  show a device
+  ssh <id>                   open an SSH session through the daemon agent
+  jobs                       list jobs
+  job <id>                   show a job
+  confirm <id>               confirm a magic rollback job
+  cancel <id>                cancel a job
+  register <id>              register a flake with a device
+  unregister <id>            remove a device registration
+  deploy <id>                deploy a different flake to an installed device
+  update <id>                update from the registered flake
+  publish                    publish a no-commit device to a new remote
+  reset                      reset the registration to no-commit
+  targets [remove <id>]      list or forget managed devices
+  managers [remove <fp>]     list or remove accepted manager keys
+  build-iso [--output PATH]  build a deploytarget ISO out-link
+  pair start <id>            start a one-way pairing as the manager
+  pair pending               list pending pairing requests
+  pair confirm <id> <code>   confirm pairing on this device
+  key list                   list the management keys held here
+  key select <fingerprint>   choose the pairing and ISO key
+  key rotate                 create and select a new management key
+  key redeploy <id>...       install the selected key and drop the others
+  key share                  start a key share and print the one-time secret
+  key receive <host> <secret> import a shared management key
+  panic                      remove every manager key, keeping this device's own
 
 With no command, nixconnect opens the TUI.`)
 }
@@ -230,7 +238,7 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 	host := set.String("host", "", "nixosConfigurations host")
 	disk := set.String("disk", "", "target disk device for a live install")
 	account := set.String("account", "", "target account for a live install")
-	adminKey := set.String("admin-key", "", "administration SSH public key")
+	adminKey := set.String("admin-key", "", "management public key")
 	firmware := set.String("firmware", "efi", "target firmware: efi or bios")
 	password := set.String("password", "", "consent password")
 	passwordStdin := set.Bool("password-stdin", false, "read the consent password from stdin")
@@ -313,22 +321,34 @@ func publish(ctx context.Context, client *httpapi.Client, args []string) error {
 	return nil
 }
 
-func trustCommand(ctx context.Context, client *httpapi.Client, args []string) error {
+func targetsCommand(ctx context.Context, client *httpapi.Client, args []string) error {
 	if len(args) == 0 {
-		return errors.New("nixconnect: trust list|revoke <id>")
+		targets, err := client.Targets(ctx)
+		return printJSON(targets, err)
 	}
-	switch args[0] {
-	case "list":
-		records, err := client.TrustRecords(ctx)
-		return printJSON(records, err)
-	case "revoke":
-		if len(args) != 2 {
-			return errors.New("nixconnect: trust revoke <id>")
-		}
-		return client.RevokeTrust(ctx, args[1])
-	default:
-		return errors.New("nixconnect: trust list|revoke <id>")
+	if len(args) == 2 && args[0] == "remove" {
+		return client.RemoveTarget(ctx, args[1])
 	}
+	return errors.New("nixconnect: targets [remove <id>]")
+}
+
+func managersCommand(ctx context.Context, client *httpapi.Client, args []string) error {
+	if len(args) == 0 {
+		managers, err := client.Managers(ctx)
+		return printJSON(managers, err)
+	}
+	if len(args) == 2 && args[0] == "remove" {
+		return client.RemoveManager(ctx, args[1])
+	}
+	return errors.New("nixconnect: managers [remove <fingerprint>]")
+}
+
+func panicKeys(ctx context.Context, client *httpapi.Client) error {
+	if err := client.Panic(ctx); err != nil {
+		return err
+	}
+	fmt.Println("every manager key was removed; only this device's own keys remain")
+	return nil
 }
 
 func buildISO(ctx context.Context, client *httpapi.Client, args []string) error {
@@ -364,18 +384,14 @@ func pair(ctx context.Context, client *httpapi.Client, args []string) error {
 		return printJSON(pending)
 	}
 	if len(args) < 2 {
-		return errors.New("nixconnect: pair start <id> [key], pair pending or pair confirm <id> <code>")
+		return errors.New("nixconnect: pair start <id>, pair pending or pair confirm <id> <code>")
 	}
 	switch args[0] {
 	case "start":
-		if len(args) != 2 && len(args) != 3 {
-			return errors.New("nixconnect: pair start <id> [key]")
+		if len(args) != 2 {
+			return errors.New("nixconnect: pair start <id>")
 		}
-		key := ""
-		if len(args) == 3 {
-			key = args[2]
-		}
-		response, err := client.PairStart(ctx, httpapi.PairRequest{PeerID: args[1], PeerKey: key})
+		response, err := client.PairStart(ctx, httpapi.PairRequest{PeerID: args[1]})
 		if err != nil {
 			return err
 		}
@@ -391,28 +407,86 @@ func pair(ctx context.Context, client *httpapi.Client, args []string) error {
 }
 
 func key(ctx context.Context, client *httpapi.Client, args []string) error {
-	if len(args) == 1 && args[0] == "rotate" {
-		publicKey, err := client.RotateAdminKey(ctx)
+	if len(args) == 0 {
+		return errors.New("nixconnect: key list|select|rotate|redeploy|share|receive")
+	}
+	switch args[0] {
+	case "list":
+		keys, err := client.Keys(ctx)
+		return printJSON(keys, err)
+	case "select":
+		if len(args) != 2 {
+			return errors.New("nixconnect: key select <fingerprint>")
+		}
+		return client.SelectKey(ctx, args[1])
+	case "rotate":
+		if len(args) != 1 {
+			return errors.New("nixconnect: key rotate")
+		}
+		fingerprint, err := client.RotateKey(ctx)
 		if err != nil {
 			return err
 		}
-		fmt.Println(publicKey)
+		fmt.Println(fingerprint)
 		return nil
+	case "redeploy":
+		if len(args) < 2 {
+			return errors.New("nixconnect: key redeploy <id>...")
+		}
+		return redeployKeys(ctx, client, args[1:])
+	case "share":
+		if len(args) != 1 {
+			return errors.New("nixconnect: key share")
+		}
+		response, err := client.ShareStart(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println("secret:", response.Secret)
+		fmt.Println("code:", response.Code)
+		fmt.Println("expires:", response.Expires.Local().Format("15:04:05"))
+		fmt.Println("on the other device run: nixconnect key receive <this-host> " + response.Secret)
+		fmt.Println("compare the code on both devices before agreeing")
+		return nil
+	case "receive":
+		if len(args) != 3 {
+			return errors.New("nixconnect: key receive <host> <secret>")
+		}
+		response, err := client.ReceiveKey(ctx, httpapi.KeyReceiveRequest{Address: args[1], Secret: args[2]})
+		if err != nil {
+			return err
+		}
+		fmt.Println("imported key:", response.PublicKey)
+		fmt.Println("shared by:", fallbackText(response.Source, response.SourceID))
+		fmt.Println("code:", response.Code)
+		fmt.Println("compare this code with the sharing device before trusting the key")
+		return nil
+	default:
+		return errors.New("nixconnect: key list|select|rotate|redeploy|share|receive")
 	}
-	if len(args) != 2 || args[0] != "share" {
-		return errors.New("nixconnect: key share <id> or key rotate")
+}
+
+func redeployKeys(ctx context.Context, client *httpapi.Client, ids []string) error {
+	var failures []string
+	for _, id := range ids {
+		if err := client.RedeployKeys(ctx, id, httpapi.RedeployRequest{}); err != nil {
+			fmt.Printf("%s: %v\n", id, err)
+			failures = append(failures, id)
+			continue
+		}
+		fmt.Printf("%s: selected key installed, other manager keys removed\n", id)
 	}
-	status, err := client.Status(ctx)
-	if err != nil {
-		return err
+	if len(failures) > 0 {
+		return fmt.Errorf("nixconnect: re-deploy failed for %s", strings.Join(failures, ", "))
 	}
-	fmt.Println("key sharing code:", pairing.Code(status.ID, args[1]))
-	publicKey, err := client.ImportSharedKey(ctx, args[1])
-	if err != nil {
-		return err
-	}
-	fmt.Println(publicKey)
 	return nil
+}
+
+func fallbackText(value, fallbackValue string) string {
+	if value == "" {
+		return fallbackValue
+	}
+	return value
 }
 
 func parseDeviceCommand(set *flag.FlagSet, args []string, command string) (string, error) {

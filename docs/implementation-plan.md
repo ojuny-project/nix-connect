@@ -1,8 +1,10 @@
 # nix-connect implementation plan
 
-Status: every phase is implemented except the local-UID/service-user model and
-the user-execution item. The VM tests, the package builds and the deploytarget
-ISO boot check pass.
+Status: the asymmetric management model is implemented: one-way pairing,
+directional manager and target records, management request signatures,
+multi-key selection, non-destructive rotation, re-deploy and polkit-gated panic.
+The local-UID/service-user model and the user-execution item remain open. The VM
+tests, the package builds and the deploytarget ISO boot check pass.
 
 This plan turns `docs/design.md` into the implementation. It is ordered so every
 phase leaves a compiling repository. Each phase is one unit of work with its own
@@ -17,13 +19,14 @@ Deliver:
   git, openssh, pamtester, deploy-rs, disko and nixos-anywhere
 - the device identity, trust, registration and job state
 - the public info plane, discovery and the local control API
-- the control plane with mTLS and client-certificate pinning
-- pairing and administration key sharing
+- the control plane with pinned device certificates and management key
+  signatures
+- one-way pairing and management key sharing by one-time secret
 - the Ojuny preparation path, no-commit mode and publish
-- admin-to-target forwarding and remote job aggregation
+- manager-to-target forwarding and remote job aggregation
 - target-side deploy with disko and nixos-install
 - target-side update with deploy-rs activation
-- magic rollback with admin confirmation, SSH health check and the reboot
+- magic rollback with manager confirmation, SSH health check and the reboot
   fallback
 - registration transitions on successful deploy and update
 - a NixOS module and a deploytarget ISO expression
@@ -70,12 +73,13 @@ Files:
 
 Work:
 
-1. Generate and load Ed25519 device identities and the administration SSH key.
+1. Generate and load Ed25519 device identities and the management keys.
 2. Derive the fingerprint and short ID.
 3. Generate the self-signed TLS certificate from the identity.
 4. Implement atomic JSON state writes under `/var/lib/nix-connect`.
-5. Implement trust records and registration transitions, including `installMode`,
-   `updatesAllowed`, branch and host.
+5. Implement directional manager and target records, management key selection
+   and the managed authorized-keys file, plus registration transitions including
+   `installMode`, `updatesAllowed`, branch and host.
 
 Verification: unit tests for key permissions, fingerprints, atomic writes and
 registration transitions.
@@ -111,15 +115,17 @@ Files:
 
 Work:
 
-1. Serve the local API on `/run/nix-connect/control.sock` and the mTLS API on
+1. Serve the local API on `/run/nix-connect/control.sock` and the TLS API on
    port 5061.
-2. Pin client certificates to trusted fingerprints.
-3. Implement status, devices, register, unregister, deploy, update, ssh, jobs,
-   confirm, iso and publish endpoints.
-4. Implement the two-sided pairing code and the sealed administration key
-   transfer.
-5. Serve the administration key through an ssh-agent socket.
-6. Implement the consent gate: NOPASSWD detection and PAM through `pamtester`.
+2. Pin the peer certificate to the discovered identity and authorize each remote
+   request with management key signatures.
+3. Implement status, devices, register, unregister, deploy, update, ssh, keys,
+   managers, targets, panic, jobs, confirm, iso and publish endpoints.
+4. Implement one-way pairing, the self-key rejection and the sealed,
+   one-time-secret management key share.
+5. Serve every held management key through an ssh-agent socket.
+6. Implement the consent gate: NOPASSWD detection and PAM through `pamtester`,
+   plus the polkit check for panic.
 
 Verification: unit tests for the pairing code, certificate pinning, consent
 decisions and the API client.
@@ -182,8 +188,10 @@ Work:
 
 1. Implement the commands from section 6.1 of the design.
 2. Make no arguments open the TUI.
-3. Implement the device list, action menu, job progress and confirmation prompts.
-4. Add the `ncon` symlink in the Nix package.
+3. Implement the device list with multi-select, the action menu, job progress and
+   confirmation prompts.
+4. Add the key, manager, target, re-deploy and panic views.
+5. Add the `ncon` symlink in the Nix package.
 
 Verification: `go build` and a scripted client test against a fake API.
 
@@ -205,9 +213,13 @@ Work:
 3. Add typed dialogs for deploy, update, register, unregister and publish.
 4. Show jobs with phase, error and confirmation deadline, and refresh while the
    dialog is open.
-5. Show pending pairings and trusted devices with confirm and revoke.
-6. Build the deploytarget ISO from an output-link dialog.
-7. Reuse the same client package as the TUI.
+5. Support multi-select and run device actions in list order.
+6. Show pending pairings, accepted manager keys and managed devices with confirm
+   and remove.
+7. Add the management key dialog: list, select, rotate, share and receive.
+8. Add re-deploy keys and the panic action.
+9. Build the deploytarget ISO from an output-link dialog.
+10. Reuse the same client package as the TUI.
 
 Verification: cgo build succeeds in the devshell and `go test ./internal/gui`
 passes.
@@ -227,8 +239,9 @@ Work:
 2. Create the service user, group, state directory, socket and systemd unit.
 3. Add the PAM service and firewall rules.
 4. Build the deploytarget ISO expression with the daemon, SSH, DHCP,
-   NetworkManager, auto-login and the embedded administration keys.
-5. Wire the package outputs.
+   NetworkManager, auto-login and the selected management public key.
+5. Add the managed authorized-keys file and the polkit policy for panic.
+6. Wire the package outputs.
 
 Verification: `nix flake check` and a module evaluation for a fixture host.
 
@@ -247,22 +260,22 @@ Completed:
 
 - `flake.nix` with the devshell and the three package outputs.
 - Go module and the directory layout.
-- Device identity, administration key, TLS certificate and fingerprints.
-- Atomic config, registration and trust persistence.
+- Device identity, management keys, TLS certificate and fingerprints.
+- Atomic config, registration and directional trust persistence.
 - Signed public info payload and the info server.
 - CIDR and automatic subnet discovery with self-exclusion.
-- Local control socket and the mTLS control plane with peer fingerprinting.
-- Pairing codes, the two-sided request manager and the sealed administration
-  key envelope.
+- Local control socket and the TLS control plane with peer fingerprinting and
+  management request signatures.
+- One-way pairing and the sealed, one-time-secret management key share.
 - Consent gate with the NOPASSWD shortcut, wheel membership and PAM through
-  `pamtester`.
+  `pamtester`, and the polkit check for panic.
 - Job records, phases, logs, persistence and interruption on restart.
 - Ojuny module generation, backup refs, commit, push and publish.
 - Deploy-rs canary helpers, generic wrapper generation, install command helpers,
   activation helper and rollback script.
 - CLI commands, the bubbletea TUI and the GTK4 client source.
 - NixOS module with service, state and runtime directories, group membership,
-  PAM service, firewall and pre-pairing support.
+  managed authorized keys, polkit policy, PAM service, firewall and ISO seed.
 - Deploytarget ISO expression.
 - Nix package build with runtime tool wrappers, and a vendor hash.
 - Unit tests for identity, info, discovery, pairing, registration, state,
@@ -285,10 +298,11 @@ Completed after the first pass:
 
 - The GTK4 client builds with cgo in the devshell and carries the full action
   set; the TUI and GUI match the CLI for deploy, update, register, unregister,
-  publish, SSH, pairing, jobs, trust, reset, rotation and key sharing.
+  publish, SSH, pairing, keys, managers, targets, jobs, re-deploy, panic, reset
+  and key sharing.
 - The deploytarget ISO expression and the runtime ISO job build.
-- The two-node VM test passes, including two-sided pairing, mutual trust, key
-  sharing, rotation and bidirectional trust revocation.
+- The two-node VM test passes: one-way pairing, asymmetric records, rotation,
+  re-deploy and key removal.
 - Key rotation and the trust-record UI flows.
 - The handover-adjacent registration reset interface.
 - Remote registration and unregistration forwarding.
@@ -311,12 +325,11 @@ Deploy:
   into the target home at `repos/nix-flake`; otherwise the flake is deployed
   as-is
 - the target daemon builds a wrapper flake with disko and the bootloader, runs
-  disko and nixos-install locally, writes the administration public key to
-  `<root>/etc/ssh/authorized_keys.d/<account>` and
-  `<root>/var/lib/nix-connect/admin_ssh.pub`, stages the identity, trust, config,
-  registration, key file and job record into the new root, marks the job
-  succeeded and reboots
-- the installed system returns as the same device with the same registration
+  disko and nixos-install locally, stages the identity, management keys,
+  authorized-keys file, config, registration and job record into the new root,
+  marks the job succeeded and reboots
+- the installed system returns as the same device with the same registration and
+  the same management keys; sshd reads `<stateDir>/admin_authorized_keys`
 
 Update:
 
@@ -331,35 +344,43 @@ Update:
 
 ## Pairing, key rotation and trust
 
-Pairing is two-sided. The administration device forwards the request to the
-target over mTLS. The target lists the pending request with `nixconnect pair
-pending` or in the TUI trust view. Each side confirms locally with the same
-short code derived from both identity fingerprints; neither side can confirm on
-behalf of the other.
+Pairing is one-way. The manager forwards the request to the target over the
+control plane with its selected management public key. The target lists the
+pending request with `nixconnect pair pending` or in the TUI trust view and the
+operator confirms locally. The manager then confirms with the same short code.
+The target records the manager key; the manager records the target identity. The
+target gains no authority over the manager.
 
-Key rotation and sharing:
+Key management:
 
-- `nixconnect key rotate` generates a new administration key, replaces the
-  agent keyring and records the new public key in `config.json`.
-- `nixconnect key share <id>` generates an ephemeral X25519 key, obtains the
-  administration key sealed by a paired device, decrypts it with the pairing
-  code and installs it.
-- Existing deploytarget ISO images become invalid after either operation.
+- `nixconnect key rotate` creates a new management key, selects it and keeps the
+  old keys.
+- `nixconnect key select <fingerprint>` chooses the pairing and ISO key.
+- `nixconnect key redeploy <id>...` installs the selected public key on each
+  target and removes every other manager key, keeping the target's own keys. It
+  is non-interactive and runs in list order.
+- `nixconnect key share` starts a local push share and prints a single-use secret
+  and a comparison code. `nixconnect key receive <host> <secret>` imports the
+  sealed key without changing the local selection.
+- `nixconnect panic` removes every accepted manager key, keeps this device's own
+  keys, requires polkit and cannot be undone remotely.
 
-Trust records are listed in the TUI and GUI. Revoking a record removes it
-locally and notifies the peer over mTLS, so both stores drop the pair. The
-registration reset interface sets `installMode = no-commit` with updates
-disabled and is available in the CLI, TUI and GUI.
+The manager and target lists are shown in the TUI and GUI. Removing a manager key
+rewrites the authorized-keys file, so it removes SSH access as well. Removing a
+target record stops listing the device but does not change the target's keys; use
+re-deploy or the target's own panic for that.
 
 ## Deploytarget ISO job
 
 `nixconnect build-iso` runs the ISO build as a job. The ISO template is a
 configurable git flake URL, defaulting to `github:ojuny-project/nix-connect`; it
 must expose `nixosConfigurations.deploytarget`. The daemon writes a wrapper flake
-that imports the URL and extends `deploytarget` with the administration identity
-fingerprint, identity public key and SSH public key, then builds
+that imports the URL and extends `deploytarget` with the selected management
+public key, then builds
 `nixosConfigurations.deploytarget.config.system.build.isoImage`. The template
-revision and the daemon revision are independent.
+revision and the daemon revision are independent. The image carries no private
+material and does not prove provenance; it only prepares the target to accept the
+selected manager key.
 The build uses `nix build -o <out-link>`, so the result is a Nix out-link that
 points to the result directory containing `iso/deploytarget-<short-id>.iso`. The
 default out-link is `deploy-target-iso` in the caller's current directory;
@@ -372,16 +393,15 @@ combined with local jobs in the job list.
 The CLI deploy command now carries the target disk, account, administration key
 and firmware. The administration key is filled from the daemon when omitted.
 
-## Discovery freshness, pre-pairing and self-registration
+## Discovery freshness and self-registration
 
 - `Service.Status` and `Service.Devices` prune registry entries older than
   `DiscoveryTTL`. The daemon sets it from the discovery interval, timeout and a
   two-minute minimum. `discovery.Prober` prunes after each completed scan, except
   when the public-IP gate is closed or no targets exist.
-- The signed info payload carries `prepaired-with`. The target derives it from the
-  ISO trust record (`hostname = "administration"`, epoch `pairedAt`). An
-  administration device pins a discovered peer when the value equals its own
-  identity and saves the trust record.
+- Discovery is advisory. A discovered device is never added to the target list
+  automatically; the info payload no longer carries a pre-pairing claim, and the
+  manager's local target list is the only authority.
 - `services.nix-connect.registration` seeds `registration.json` on first start when
   `repository` and `host` are set. Ojuny sets it from `OJUNY_REPO_PATH`, branch
   `main` and the hostname. The GUI and TUI allow registering the self device for
@@ -417,8 +437,8 @@ Added:
 - `nix/tests/single-node.nix` and `nix/tests/two-node.nix`.
 
 The single-node and two-node NixOS VM tests pass. The two-node test exercises
-discovery, two-sided pairing, mutual trust records, key sharing, rotation and
-bidirectional trust revocation.
+discovery, one-way pairing, asymmetric manager and target records, non-destructive
+rotation, re-deploy to a target and key removal.
 
 The CLI now accepts flags after the device id for `register`, `unregister` and
 `deploy`.

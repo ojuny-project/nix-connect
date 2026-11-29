@@ -19,6 +19,9 @@ type Status struct {
 	ControlPort   int                       `json:"controlPort"`
 	Account       string                    `json:"account,omitempty"`
 	Peers         int                       `json:"peers"`
+	SelectedKey   string                    `json:"selectedKey,omitempty"`
+	Managers      int                       `json:"managers"`
+	Targets       int                       `json:"targets"`
 	Registration  registration.Record       `json:"registration"`
 	MagicRollback state.MagicRollbackConfig `json:"magicRollback"`
 }
@@ -32,7 +35,7 @@ type Device struct {
 	Job        string    `json:"job,omitempty"`
 	SSHPort    int       `json:"sshPort,omitempty"`
 	Registered bool      `json:"registered"`
-	Paired     bool      `json:"paired"`
+	Managed    bool      `json:"managed"`
 	Self       bool      `json:"self"`
 	Online     bool      `json:"online"`
 	LastSeen   time.Time `json:"lastSeen,omitempty"`
@@ -102,8 +105,10 @@ type TargetInfo struct {
 }
 
 type PairRequest struct {
-	PeerID  string `json:"peerId"`
-	PeerKey string `json:"peerKey"`
+	PeerID     string `json:"peerId"`
+	PeerKey    string `json:"peerKey"`
+	ManagerKey string `json:"managerKey"`
+	Hostname   string `json:"hostname,omitempty"`
 }
 
 type PairResponse struct {
@@ -117,14 +122,36 @@ type PairConfirmRequest struct {
 	Code string `json:"code"`
 }
 
-type KeyShareRequest struct {
-	PeerID        string `json:"peerId"`
-	PeerPublicKey string `json:"peerPublicKey"`
+type RedeployRequest struct {
+	PublicKey string `json:"publicKey,omitempty"`
 }
 
-type KeyImportRequest struct {
-	PeerID string `json:"peerId"`
+type KeyShareStartResponse struct {
+	ID      string    `json:"id"`
+	Secret  string    `json:"secret"`
+	Code    string    `json:"code"`
+	Expires time.Time `json:"expires"`
 }
+
+type KeyShareClaimRequest struct {
+	Secret    string `json:"secret"`
+	Ephemeral string `json:"ephemeral"`
+}
+
+type KeyReceiveRequest struct {
+	Address string `json:"address"`
+	Secret  string `json:"secret"`
+}
+
+type KeyShareClaimResponse struct {
+	Envelope  pairing.Envelope `json:"envelope"`
+	SourceID  string           `json:"sourceId"`
+	Source    string           `json:"source"`
+	PublicKey string           `json:"publicKey"`
+	Code      string           `json:"code"`
+}
+
+type KeyInfo = state.KeyInfo
 
 type ISORequest struct {
 	Output     string `json:"output,omitempty"`
@@ -137,6 +164,12 @@ type PublishRequest struct {
 	RemoteURL string `json:"remoteUrl"`
 	Branch    string `json:"branch,omitempty"`
 	Password  string `json:"password,omitempty"`
+}
+
+// ManagementSignature is one management key signature over a control request.
+type ManagementSignature struct {
+	Key       string `json:"key"`
+	Signature string `json:"signature"`
 }
 
 type Service interface {
@@ -155,12 +188,20 @@ type Service interface {
 	PairStart(ctx context.Context, request PairRequest) (PairResponse, error)
 	PairConfirm(ctx context.Context, request PairConfirmRequest) error
 	PairPending(ctx context.Context) []pairing.Request
-	ShareKey(ctx context.Context, request KeyShareRequest) (pairing.Envelope, error)
-	ImportSharedKey(ctx context.Context, peerID string) (string, error)
+	RedeployKeys(ctx context.Context, id string, request RedeployRequest) error
+	Panic(ctx context.Context) error
+	Keys(ctx context.Context) []KeyInfo
+	SelectKey(ctx context.Context, fingerprint string) error
+	RotateKey(ctx context.Context) (string, error)
+	ShareStart(ctx context.Context) (KeyShareStartResponse, error)
+	ShareClaim(ctx context.Context, request KeyShareClaimRequest) (KeyShareClaimResponse, error)
+	ShareReceive(ctx context.Context, request KeyReceiveRequest) (KeyShareClaimResponse, error)
+	Managers(ctx context.Context) []trust.Manager
+	Targets(ctx context.Context) []trust.Target
+	RemoveManager(ctx context.Context, fingerprint string) error
+	RemoveTarget(ctx context.Context, fingerprint string) error
 	ResetRegistration(ctx context.Context) error
-	TrustRecords(ctx context.Context) []trust.Record
-	RevokeTrust(ctx context.Context, fingerprint string) error
-	RotateAdminKey(ctx context.Context) (string, error)
 	BuildISO(ctx context.Context, request ISORequest) (string, error)
 	Publish(ctx context.Context, request PublishRequest) (string, error)
+	AuthenticateManagement(ctx context.Context, key string, payload, signature []byte) (string, error)
 }

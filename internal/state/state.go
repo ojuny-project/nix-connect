@@ -1,15 +1,19 @@
 package state
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -22,13 +26,17 @@ import (
 )
 
 const (
-	ConfigFile         = "config.json"
-	RegistrationFile   = "registration.json"
-	TrustFile          = "trust.json"
-	AdminKeyFile       = "admin_ssh.key"
-	AdminPublicKeyFile = "admin_ssh.pub"
-	JobsDir            = "jobs"
-	ISOdir             = "iso"
+	ConfigFile             = "config.json"
+	RegistrationFile       = "registration.json"
+	TrustFile              = "trust.json"
+	AdminKeyFile           = "admin_ssh.key"
+	AdminPublicKeyFile     = "admin_ssh.pub"
+	AuthorizedManagersFile = "admin_authorized_keys"
+	ManagementDir          = "management"
+	SelectedKeyFile        = "management/selected"
+	ManagementKeySuffix    = ".key"
+	JobsDir                = "jobs"
+	ISOdir                 = "iso"
 )
 
 type DiscoveryConfig struct {
@@ -57,7 +65,7 @@ type Config struct {
 	Account            string              `json:"account"`
 	SSHUser            string              `json:"sshUser"`
 	SSHPort            int                 `json:"sshPort"`
-	AdminAuthorizedKey string              `json:"adminAuthorizedKey,omitempty"`
+	AuthorizedKeysFile string              `json:"authorizedKeysFile,omitempty"`
 	MagicRollback      MagicRollbackConfig `json:"magicRollback"`
 }
 
@@ -128,13 +136,24 @@ func (c *Config) Normalize() {
 	}
 }
 
+// KeyInfo describes one management key held by this device.
+type KeyInfo struct {
+	Fingerprint string    `json:"fingerprint"`
+	PublicKey   string    `json:"publicKey"`
+	Selected    bool      `json:"selected"`
+	AddedAt     time.Time `json:"addedAt,omitempty"`
+}
+
 type Store struct {
 	Dir          string
 	Config       Config
 	Identity     *identity.Identity
-	AdminKey     ed25519.PrivateKey
 	Registration registration.Record
 	Trust        *trust.Store
+
+	keys     map[string]ed25519.PrivateKey
+	added    map[string]time.Time
+	selected string
 
 	mutex sync.Mutex
 }
@@ -153,32 +172,33 @@ func Open(dir string) (*Store, error) {
 	store := &Store{
 		Dir:   dir,
 		Trust: trust.New(),
+		keys:  make(map[string]ed25519.PrivateKey),
+		added: make(map[string]time.Time),
 	}
 	if err := store.loadConfig(); err != nil {
 		return nil, err
+	}
+	if store.Config.AuthorizedKeysFile == "" {
+		store.Config.AuthorizedKeysFile = filepath.Join(dir, AuthorizedManagersFile)
 	}
 	device, err := identity.LoadOrCreate(filepath.Join(dir, "identity"))
 	if err != nil {
 		return nil, err
 	}
 	store.Identity = device
-	if err := store.loadAdminKey(); err != nil {
+	if err := store.loadManagementKeys(); err != nil {
 		return nil, err
-	}
-	if store.Config.AdminAuthorizedKey == "" {
-		key, err := store.AdminAuthorizedKey()
-		if err != nil {
-			return nil, err
-		}
-		store.Config.AdminAuthorizedKey = key
-		if err := store.SaveConfig(); err != nil {
-			return nil, err
-		}
 	}
 	if err := store.loadRegistration(); err != nil {
 		return nil, err
 	}
 	if err := store.loadTrust(); err != nil {
+		return nil, err
+	}
+	if err := store.seedManagers(); err != nil {
+		return nil, err
+	}
+	if err := store.RewriteAuthorizedKeys(); err != nil {
 		return nil, err
 	}
 	return store, nil
@@ -204,120 +224,100 @@ func (s *Store) loadConfig() error {
 func (s *Store) SaveConfig() error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	if err := writeJSON(filepath.Join(s.Dir, ConfigFile), s.Config, 0o600); err != nil {
-		return err
-	}
-	if s.Config.AdminAuthorizedKey == "" {
-		return nil
-	}
-	publicKey := strings.TrimSpace(s.Config.AdminAuthorizedKey)
-	return writeFile(filepath.Join(s.Dir, AdminPublicKeyFile), []byte(publicKey+"\n"), 0o644)
+	return writeJSON(filepath.Join(s.Dir, ConfigFile), s.Config, 0o600)
 }
 
-func (s *Store) loadAdminKey() error {
-	path := filepath.Join(s.Dir, AdminKeyFile)
-	data, err := os.ReadFile(path)
-	if err == nil {
-		block, _ := pem.Decode(data)
-		if block == nil {
-			return errors.New("state: invalid administration key")
+func (s *Store) loadManagementKeys() error {
+	directory := filepath.Join(s.Dir, ManagementDir)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ManagementKeySuffix) {
+			continue
 		}
-		key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		path := filepath.Join(directory, entry.Name())
+		private, err := readPrivateKey(path)
 		if err != nil {
 			return err
 		}
-		privateKey, ok := key.(ed25519.PrivateKey)
-		if !ok {
-			return errors.New("state: administration key is not Ed25519")
+		s.keys[sshFingerprint(private.Public())] = private
+		if stat, err := entry.Info(); err == nil {
+			s.added[sshFingerprint(private.Public())] = stat.ModTime().UTC()
 		}
-		s.AdminKey = privateKey
-		return nil
 	}
-	if !errors.Is(err, os.ErrNotExist) {
+	if len(s.keys) == 0 {
+		if err := s.importLegacyKey(); err != nil {
+			return err
+		}
+	}
+	if len(s.keys) == 0 {
+		if _, err := s.GenerateManagementKey(true); err != nil {
+			return err
+		}
+	}
+	selected, err := os.ReadFile(filepath.Join(s.Dir, SelectedKeyFile))
+	if err == nil {
+		candidate := strings.TrimSpace(string(selected))
+		if _, ok := s.keys[candidate]; ok {
+			s.selected = candidate
+		}
+	}
+	if s.selected == "" {
+		fingerprints := make([]string, 0, len(s.keys))
+		for fingerprint := range s.keys {
+			fingerprints = append(fingerprints, fingerprint)
+		}
+		sort.Strings(fingerprints)
+		s.selected = fingerprints[0]
+		if err := s.writeSelected(); err != nil {
+			return err
+		}
+	}
+	return s.writeAdminPublicKey()
+}
+
+func (s *Store) importLegacyKey() error {
+	legacy := filepath.Join(s.Dir, AdminKeyFile)
+	if _, err := os.Stat(legacy); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
-
-	_, private, err := ed25519.GenerateKey(rand.Reader)
+	private, err := readPrivateKey(legacy)
 	if err != nil {
 		return err
 	}
-	return s.SetAdminKey(private)
-}
-
-func (s *Store) AdminSigner() (ssh.Signer, error) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	return ssh.NewSignerFromKey(s.AdminKey)
-}
-
-func (s *Store) AdminKeyPEM() ([]byte, error) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	return adminKeyPEM(s.AdminKey)
-}
-
-func (s *Store) AdminAuthorizedKey() (string, error) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	return adminAuthorizedKey(s.AdminKey)
-}
-
-func (s *Store) PrepairedWith() string {
-	for _, record := range s.Trust.List() {
-		if record.Hostname == "administration" && record.PairedAt.Equal(time.Unix(0, 0).UTC()) {
-			return record.Fingerprint
-		}
+	s.keys[sshFingerprint(private.Public())] = private
+	s.added[sshFingerprint(private.Public())] = time.Now().UTC()
+	if err := writeFile(filepath.Join(s.Dir, ManagementDir, keyFileName(private.Public())), encodePrivateKey(private), 0o400); err != nil {
+		return err
 	}
-	return ""
+	s.selected = sshFingerprint(private.Public())
+	if err := s.writeSelected(); err != nil {
+		return err
+	}
+	return os.Rename(legacy, filepath.Join(s.Dir, ManagementDir, keyFileName(private.Public())+".migrated"))
 }
 
-func (s *Store) RotateAdminKey() (ed25519.PrivateKey, error) {
-	_, private, err := ed25519.GenerateKey(rand.Reader)
+func readPrivateKey(path string) (ed25519.PrivateKey, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.SetAdminKey(private); err != nil {
-		return nil, err
-	}
-	return private, nil
+	return ParseManagementKeyPEM(data)
 }
 
-func (s *Store) AdminKeyCopy() ed25519.PrivateKey {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	return s.AdminKey
-}
-
-func (s *Store) SetAdminKey(private ed25519.PrivateKey) error {
-	der, err := x509.MarshalPKCS8PrivateKey(private)
-	if err != nil {
-		return err
-	}
-	block := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	if err := writeFile(filepath.Join(s.Dir, AdminKeyFile), block, 0o400); err != nil {
-		return err
-	}
-	if err := s.writeAdminPublicKey(private); err != nil {
-		return err
-	}
-	s.AdminKey = private
-	return nil
-}
-
-func (s *Store) writeAdminPublicKey(private ed25519.PrivateKey) error {
-	authorized, err := adminAuthorizedKey(private)
-	if err != nil {
-		return err
-	}
-	return writeFile(filepath.Join(s.Dir, AdminPublicKeyFile), []byte(authorized+"\n"), 0o644)
-}
-
-func ParseAdminKeyPEM(data []byte) (ed25519.PrivateKey, error) {
+// ParseManagementKeyPEM decodes a PKCS#8 Ed25519 private key in PEM form.
+func ParseManagementKeyPEM(data []byte) (ed25519.PrivateKey, error) {
 	block, _ := pem.Decode(data)
 	if block == nil {
-		return nil, errors.New("state: invalid administration key")
+		return nil, errors.New("state: invalid management key")
 	}
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
@@ -325,25 +325,383 @@ func ParseAdminKeyPEM(data []byte) (ed25519.PrivateKey, error) {
 	}
 	private, ok := key.(ed25519.PrivateKey)
 	if !ok {
-		return nil, errors.New("state: administration key is not Ed25519")
+		return nil, errors.New("state: management key is not Ed25519")
 	}
 	return private, nil
 }
 
-func adminKeyPEM(private ed25519.PrivateKey) ([]byte, error) {
+func encodePrivateKey(private ed25519.PrivateKey) []byte {
 	der, err := x509.MarshalPKCS8PrivateKey(private)
 	if err != nil {
-		return nil, err
+		return nil
 	}
-	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
 }
 
-func adminAuthorizedKey(private ed25519.PrivateKey) (string, error) {
+func keyFileName(public crypto.PublicKey) string {
+	ed, ok := public.(ed25519.PublicKey)
+	if !ok {
+		return ""
+	}
+	sum := sha256.Sum256(ed)
+	return hex.EncodeToString(sum[:]) + ManagementKeySuffix
+}
+
+func sshFingerprint(public crypto.PublicKey) string {
+	key, err := ssh.NewPublicKey(public)
+	if err != nil {
+		return ""
+	}
+	return ssh.FingerprintSHA256(key)
+}
+
+func authorizedKey(private ed25519.PrivateKey) (string, error) {
 	public, err := ssh.NewPublicKey(private.Public())
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))), nil
+}
+
+func (s *Store) writeSelected() error {
+	return writeFile(filepath.Join(s.Dir, SelectedKeyFile), []byte(s.selected+"\n"), 0o600)
+}
+
+func (s *Store) writeAdminPublicKey() error {
+	key, ok := s.keys[s.selected]
+	if !ok {
+		return errors.New("state: selected management key is missing")
+	}
+	line, err := authorizedKey(key)
+	if err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(s.Dir, AdminPublicKeyFile), []byte(line+"\n"), 0o644)
+}
+
+func (s *Store) ManagementKeys() []KeyInfo {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	result := make([]KeyInfo, 0, len(s.keys))
+	for fingerprint, private := range s.keys {
+		line, err := authorizedKey(private)
+		if err != nil {
+			continue
+		}
+		result = append(result, KeyInfo{
+			Fingerprint: fingerprint,
+			PublicKey:   line,
+			Selected:    fingerprint == s.selected,
+			AddedAt:     s.added[fingerprint],
+		})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Selected != result[j].Selected {
+			return result[i].Selected
+		}
+		return result[i].Fingerprint < result[j].Fingerprint
+	})
+	return result
+}
+
+func (s *Store) SelectedFingerprint() string {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return s.selected
+}
+
+func (s *Store) SelectedKey() (ed25519.PrivateKey, bool) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	key, ok := s.keys[s.selected]
+	return key, ok
+}
+
+func (s *Store) SelectedAuthorizedKey() (string, error) {
+	key, ok := s.SelectedKey()
+	if !ok {
+		return "", errors.New("state: selected management key is missing")
+	}
+	return authorizedKey(key)
+}
+
+func (s *Store) SelectedSigner() (ssh.Signer, error) {
+	key, ok := s.SelectedKey()
+	if !ok {
+		return nil, errors.New("state: selected management key is missing")
+	}
+	return ssh.NewSignerFromKey(key)
+}
+
+func (s *Store) ManagementSigners() ([]ssh.Signer, error) {
+	privateKeys := s.ManagementPrivateKeys()
+	result := make([]ssh.Signer, 0, len(privateKeys))
+	for _, private := range privateKeys {
+		signer, err := ssh.NewSignerFromKey(private)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, signer)
+	}
+	return result, nil
+}
+
+func (s *Store) ManagementPrivateKeys() []ed25519.PrivateKey {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	result := make([]ed25519.PrivateKey, 0, len(s.keys))
+	fingerprints := make([]string, 0, len(s.keys))
+	for fingerprint := range s.keys {
+		fingerprints = append(fingerprints, fingerprint)
+	}
+	sort.Strings(fingerprints)
+	for _, fingerprint := range fingerprints {
+		result = append(result, s.keys[fingerprint])
+	}
+	return result
+}
+
+func (s *Store) HasManagementKey(fingerprint string) bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	_, ok := s.keys[fingerprint]
+	return ok
+}
+
+func (s *Store) ManagementKeyPEM(fingerprint string) ([]byte, error) {
+	private, ok := s.ManagementPrivateKey(fingerprint)
+	if !ok {
+		return nil, errors.New("state: unknown management key")
+	}
+	return encodePrivateKey(private), nil
+}
+
+func (s *Store) ManagementPrivateKey(fingerprint string) (ed25519.PrivateKey, bool) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	key, ok := s.keys[fingerprint]
+	return key, ok
+}
+
+// AddManagementKey stores a management private key. Selecting it also makes it
+// the key used for pairing and ISO builds. Existing keys are never removed.
+func (s *Store) AddManagementKey(private ed25519.PrivateKey, selectKey bool) (string, error) {
+	if len(private) != ed25519.PrivateKeySize {
+		return "", errors.New("state: invalid management key")
+	}
+	fingerprint := sshFingerprint(private.Public())
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	path := filepath.Join(s.Dir, ManagementDir, keyFileName(private.Public()))
+	if err := writeFile(path, encodePrivateKey(private), 0o400); err != nil {
+		return "", err
+	}
+	if _, existed := s.keys[fingerprint]; !existed {
+		s.added[fingerprint] = time.Now().UTC()
+	}
+	s.keys[fingerprint] = private
+	if selectKey {
+		s.selected = fingerprint
+		if err := s.writeSelected(); err != nil {
+			return "", err
+		}
+		if err := s.writeAdminPublicKey(); err != nil {
+			return "", err
+		}
+	}
+	return fingerprint, nil
+}
+
+func (s *Store) GenerateManagementKey(selectKey bool) (string, error) {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	return s.AddManagementKey(private, selectKey)
+}
+
+func (s *Store) SelectManagementKey(fingerprint string) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if _, ok := s.keys[fingerprint]; !ok {
+		return errors.New("state: unknown management key")
+	}
+	s.selected = fingerprint
+	if err := s.writeSelected(); err != nil {
+		return err
+	}
+	return s.writeAdminPublicKey()
+}
+
+// OwnAuthorizedKeys returns the authorized_keys lines for every management key
+// held by this device. They are always authorized for local SSH.
+func (s *Store) OwnAuthorizedKeys() []string {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	result := make([]string, 0, len(s.keys))
+	for _, private := range s.keys {
+		line, err := authorizedKey(private)
+		if err != nil {
+			continue
+		}
+		result = append(result, line)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func (s *Store) AuthorizedKeysFile() string {
+	path := strings.TrimSpace(s.Config.AuthorizedKeysFile)
+	if path == "" {
+		return filepath.Join(s.Dir, AuthorizedManagersFile)
+	}
+	return path
+}
+
+// SetAuthorizedKeysFile points the daemon at the file sshd reads. The module
+// passes the same path it adds to services.openssh.authorizedKeysFiles.
+func (s *Store) SetAuthorizedKeysFile(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil
+	}
+	s.Config.AuthorizedKeysFile = path
+	if len(s.Trust.ListManagers()) == 0 {
+		if err := s.seedManagers(); err != nil {
+			return err
+		}
+	}
+	return s.RewriteAuthorizedKeys()
+}
+
+// RewriteAuthorizedKeys writes the sshd authorized_keys file from the accepted
+// manager keys plus this device's own keys. Panic leaves only the own keys.
+func (s *Store) RewriteAuthorizedKeys() error {
+	lines := make([]string, 0, 8)
+	seen := make(map[string]bool)
+	for _, manager := range s.Trust.ListManagers() {
+		line := strings.TrimSpace(manager.PublicKey)
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		lines = append(lines, line)
+	}
+	for _, line := range s.OwnAuthorizedKeys() {
+		if seen[line] {
+			continue
+		}
+		seen[line] = true
+		lines = append(lines, line)
+	}
+	data := ""
+	if len(lines) > 0 {
+		data = strings.Join(lines, "\n") + "\n"
+	}
+	return writeFile(s.AuthorizedKeysFile(), []byte(data), 0o644)
+}
+
+// seedManagers imports accepted manager keys from the ISO seed files when no
+// manager key is recorded yet. Keys held by this device are never imported.
+// systemAuthorizedKeysDir is overridden in tests.
+var systemAuthorizedKeysDir = filepath.Join("/etc", "ssh", "authorized_keys.d")
+
+// RemoveSystemAuthorizedKeys drops the given management key lines from the
+// per-account sshd file. Templates may have written the same key there, and
+// panic must remove every path that still authorizes it.
+func (s *Store) RemoveSystemAuthorizedKeys(lines []string) error {
+	if len(lines) == 0 {
+		return nil
+	}
+	account := strings.TrimSpace(s.Config.Account)
+	if account == "" {
+		return nil
+	}
+	path := filepath.Join(systemAuthorizedKeysDir, account)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	remove := make(map[string]bool, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		remove[line] = true
+		if fingerprint := sshKeyLineFingerprint(line); fingerprint != "" {
+			remove[fingerprint] = true
+		}
+	}
+	kept := make([]string, 0, 8)
+	changed := false
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if remove[trimmed] || remove[sshKeyLineFingerprint(trimmed)] {
+			changed = true
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if !changed {
+		return nil
+	}
+	content := ""
+	if len(kept) > 0 {
+		content = strings.Join(kept, "\n") + "\n"
+	}
+	return writeFile(path, []byte(content), 0o644)
+}
+
+func (s *Store) seedManagers() error {
+	if len(s.Trust.ListManagers()) > 0 {
+		return nil
+	}
+	own := make(map[string]bool)
+	for _, line := range s.OwnAuthorizedKeys() {
+		own[sshKeyLineFingerprint(line)] = true
+	}
+	changed := false
+	for _, path := range []string{s.AuthorizedKeysFile(), filepath.Join(s.Dir, AdminPublicKeyFile)} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			fingerprint := sshKeyLineFingerprint(line)
+			if fingerprint == "" || own[fingerprint] || s.Trust.HasManager(fingerprint) {
+				continue
+			}
+			s.Trust.AddManager(trust.Manager{
+				Fingerprint: fingerprint,
+				PublicKey:   line,
+				Source:      "iso",
+			})
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return s.SaveTrust()
+}
+
+func sshKeyLineFingerprint(line string) string {
+	public, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	if err != nil {
+		return ""
+	}
+	return ssh.FingerprintSHA256(public)
 }
 
 func (s *Store) loadRegistration() error {
@@ -364,6 +722,14 @@ func (s *Store) SaveRegistration() error {
 	return writeJSON(filepath.Join(s.Dir, RegistrationFile), s.Registration, 0o600)
 }
 
+type legacyTrustRecord struct {
+	Fingerprint string    `json:"fingerprint"`
+	PublicKey   string    `json:"publicKey"`
+	Hostname    string    `json:"hostname"`
+	Address     string    `json:"address"`
+	PairedAt    time.Time `json:"pairedAt"`
+}
+
 func (s *Store) loadTrust() error {
 	path := filepath.Join(s.Dir, TrustFile)
 	data, err := os.ReadFile(path)
@@ -373,12 +739,31 @@ func (s *Store) loadTrust() error {
 	if err != nil {
 		return err
 	}
-	records := make(map[string]trust.Record)
-	if err := json.Unmarshal(data, &records); err != nil {
-		return err
+	var snapshot trust.Snapshot
+	if err := json.Unmarshal(data, &snapshot); err == nil && snapshot.Version >= trust.Version {
+		s.Trust.Replace(snapshot)
+		return nil
 	}
-	s.Trust.Replace(records)
-	return nil
+	var legacy map[string]legacyTrustRecord
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		return fmt.Errorf("state: parse %s: %w", TrustFile, err)
+	}
+	migrated := trust.Snapshot{
+		Version:  trust.Version,
+		Managers: make(map[string]trust.Manager),
+		Targets:  make(map[string]trust.Target),
+	}
+	for fingerprint, record := range legacy {
+		migrated.Targets[fingerprint] = trust.Target{
+			Fingerprint: fingerprint,
+			PublicKey:   record.PublicKey,
+			Hostname:    record.Hostname,
+			Address:     record.Address,
+			AddedAt:     record.PairedAt,
+		}
+	}
+	s.Trust.Replace(migrated)
+	return s.SaveTrust()
 }
 
 func (s *Store) SaveTrust() error {

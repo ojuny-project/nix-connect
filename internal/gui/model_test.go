@@ -16,13 +16,13 @@ func TestDeviceStateAndShortID(t *testing.T) {
 	if deviceState(self) != "self" {
 		t.Fatalf("unexpected self state %q", deviceState(self))
 	}
-	paired := httpapi.Device{Paired: true}
-	if deviceState(paired) != "paired" {
-		t.Fatalf("unexpected paired state %q", deviceState(paired))
+	managed := httpapi.Device{Managed: true}
+	if deviceState(managed) != "managed" {
+		t.Fatalf("unexpected managed state %q", deviceState(managed))
 	}
-	unpaired := httpapi.Device{}
-	if deviceState(unpaired) != "unpaired" {
-		t.Fatalf("unexpected unpaired state %q", deviceState(unpaired))
+	unmanaged := httpapi.Device{}
+	if deviceState(unmanaged) != "unmanaged" {
+		t.Fatalf("unexpected unmanaged state %q", deviceState(unmanaged))
 	}
 	if deviceShortID(httpapi.Device{ID: "ABCDEFGHIJ"}) != "ABCDEFGH" {
 		t.Fatal("short ID was not derived from the identity")
@@ -38,8 +38,8 @@ func TestModelActionAvailability(t *testing.T) {
 		t.Fatal("deploy was enabled without a selection")
 	}
 	value.Devices = []httpapi.Device{
-		{ID: "self", Self: true, Paired: true, Registered: true},
-		{ID: "peer", Paired: true, Registered: true},
+		{ID: "self", Self: true, Managed: true, Registered: true},
+		{ID: "peer", Managed: true, Registered: true},
 		{ID: "live", Kind: "live"},
 	}
 	value.Select(0)
@@ -47,11 +47,11 @@ func TestModelActionAvailability(t *testing.T) {
 		t.Fatalf("unexpected self action availability")
 	}
 	value.Select(1)
-	if !value.actionAvailable("share") || !value.actionAvailable("ssh") || !value.actionAvailable("update") {
-		t.Fatalf("unexpected paired action availability")
+	if !value.actionAvailable("redeploy") || !value.actionAvailable("ssh") || !value.actionAvailable("update") {
+		t.Fatalf("unexpected managed action availability")
 	}
 	value.Select(2)
-	if value.actionAvailable("ssh") || value.actionAvailable("share") || value.actionAvailable("update") {
+	if value.actionAvailable("ssh") || value.actionAvailable("redeploy") || value.actionAvailable("update") {
 		t.Fatalf("unexpected live action availability")
 	}
 	if !value.actionAvailable("deploy") || !value.actionAvailable("register") {

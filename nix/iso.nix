@@ -18,10 +18,7 @@ in
     kind = "live";
     discovery.auto = true;
     openFirewall = true;
-    prepairedFingerprint = prepaired.fingerprint or "";
-    prepairedPublicKey = prepaired.publicKey or "";
     adminAuthorizedKey = prepaired.adminAuthorizedKey or "";
-    adminAuthorizedKeyFile = "";
   };
 
   services.openssh = {

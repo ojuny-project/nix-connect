@@ -16,19 +16,18 @@ func TestPayloadRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := Payload{
-		ID:            identity.Fingerprint(public),
-		Version:       Version,
-		Hostname:      "target",
-		Kind:          "installed",
-		Addresses:     []string{"10.0.0.10", "10.0.0.11"},
-		SSHPort:       22,
-		Registered:    true,
-		Capabilities:  []string{"ssh", "update"},
-		Job:           "activating",
-		Daemon:        "0.1.0",
-		Timestamp:     time.Now().Unix(),
-		PublicKey:     public,
-		PrepairedWith: "admin-fingerprint",
+		ID:           identity.Fingerprint(public),
+		Version:      Version,
+		Hostname:     "target",
+		Kind:         "installed",
+		Addresses:    []string{"10.0.0.10", "10.0.0.11"},
+		SSHPort:      22,
+		Registered:   true,
+		Capabilities: []string{"ssh", "update"},
+		Job:          "activating",
+		Daemon:       "0.1.0",
+		Timestamp:    time.Now().Unix(),
+		PublicKey:    public,
 	}
 	data, err := payload.Encode(private)
 	if err != nil {
@@ -43,9 +42,6 @@ func TestPayloadRoundTrip(t *testing.T) {
 	}
 	if !decoded.Registered || decoded.SSHPort != 22 || len(decoded.Addresses) != 2 {
 		t.Fatalf("unexpected fields: %+v", decoded)
-	}
-	if decoded.PrepairedWith != payload.PrepairedWith {
-		t.Fatalf("prepaired identity was not decoded: %+v", decoded)
 	}
 }
 

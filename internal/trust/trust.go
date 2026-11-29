@@ -1,63 +1,106 @@
 package trust
 
 import (
-	"errors"
 	"sort"
 	"sync"
 	"time"
 )
 
-type Record struct {
+const Version = 2
+
+// Manager is a management public key accepted by this device. Holders of the
+// matching private key may manage this device.
+type Manager struct {
 	Fingerprint string    `json:"fingerprint"`
 	PublicKey   string    `json:"publicKey"`
-	Hostname    string    `json:"hostname,omitempty"`
-	Address     string    `json:"address,omitempty"`
-	PairedAt    time.Time `json:"pairedAt"`
+	Label       string    `json:"label,omitempty"`
+	Source      string    `json:"source,omitempty"`
+	AddedAt     time.Time `json:"addedAt"`
 }
 
-var ErrNotTrusted = errors.New("peer is not trusted")
+// Target is a device this device manages. It records the target identity, used
+// to pin the target certificate, and never grants the target any authority.
+type Target struct {
+	Fingerprint string    `json:"fingerprint"`
+	PublicKey   string    `json:"publicKey,omitempty"`
+	Hostname    string    `json:"hostname,omitempty"`
+	Address     string    `json:"address,omitempty"`
+	AddedAt     time.Time `json:"addedAt"`
+}
+
+type Snapshot struct {
+	Version  int                `json:"version"`
+	Managers map[string]Manager `json:"managers"`
+	Targets  map[string]Target  `json:"targets"`
+}
 
 type Store struct {
-	mutex   sync.RWMutex
-	records map[string]Record
+	mutex    sync.RWMutex
+	managers map[string]Manager
+	targets  map[string]Target
 }
 
 func New() *Store {
-	return &Store{records: make(map[string]Record)}
-}
-
-func (s *Store) Add(record Record) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	if record.PairedAt.IsZero() {
-		record.PairedAt = time.Now().UTC()
+	return &Store{
+		managers: make(map[string]Manager),
+		targets:  make(map[string]Target),
 	}
-	s.records[record.Fingerprint] = record
 }
 
-func (s *Store) Remove(fingerprint string) {
+func (s *Store) AddManager(record Manager) Manager {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	delete(s.records, fingerprint)
+	if record.AddedAt.IsZero() {
+		if existing, ok := s.managers[record.Fingerprint]; ok && !existing.AddedAt.IsZero() {
+			record.AddedAt = existing.AddedAt
+		} else {
+			record.AddedAt = time.Now().UTC()
+		}
+	}
+	s.managers[record.Fingerprint] = record
+	return record
 }
 
-func (s *Store) Get(fingerprint string) (Record, bool) {
+func (s *Store) SetManagers(records []Manager) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	next := make(map[string]Manager, len(records))
+	for _, record := range records {
+		if record.AddedAt.IsZero() {
+			if existing, ok := s.managers[record.Fingerprint]; ok && !existing.AddedAt.IsZero() {
+				record.AddedAt = existing.AddedAt
+			} else {
+				record.AddedAt = time.Now().UTC()
+			}
+		}
+		next[record.Fingerprint] = record
+	}
+	s.managers = next
+}
+
+func (s *Store) RemoveManager(fingerprint string) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	delete(s.managers, fingerprint)
+}
+
+func (s *Store) Manager(fingerprint string) (Manager, bool) {
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
-	record, ok := s.records[fingerprint]
+	record, ok := s.managers[fingerprint]
 	return record, ok
 }
 
-func (s *Store) Has(fingerprint string) bool {
-	_, ok := s.Get(fingerprint)
+func (s *Store) HasManager(fingerprint string) bool {
+	_, ok := s.Manager(fingerprint)
 	return ok
 }
 
-func (s *Store) List() []Record {
+func (s *Store) ListManagers() []Manager {
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
-	result := make([]Record, 0, len(s.records))
-	for _, record := range s.records {
+	result := make([]Manager, 0, len(s.managers))
+	for _, record := range s.managers {
 		result = append(result, record)
 	}
 	sort.Slice(result, func(i, j int) bool {
@@ -66,21 +109,77 @@ func (s *Store) List() []Record {
 	return result
 }
 
-func (s *Store) Snapshot() map[string]Record {
+func (s *Store) AddTarget(record Target) Target {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if record.AddedAt.IsZero() {
+		if existing, ok := s.targets[record.Fingerprint]; ok && !existing.AddedAt.IsZero() {
+			record.AddedAt = existing.AddedAt
+		} else {
+			record.AddedAt = time.Now().UTC()
+		}
+	}
+	s.targets[record.Fingerprint] = record
+	return record
+}
+
+func (s *Store) RemoveTarget(fingerprint string) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	delete(s.targets, fingerprint)
+}
+
+func (s *Store) Target(fingerprint string) (Target, bool) {
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
-	result := make(map[string]Record, len(s.records))
-	for key, value := range s.records {
-		result[key] = value
+	record, ok := s.targets[fingerprint]
+	return record, ok
+}
+
+func (s *Store) HasTarget(fingerprint string) bool {
+	_, ok := s.Target(fingerprint)
+	return ok
+}
+
+func (s *Store) ListTargets() []Target {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	result := make([]Target, 0, len(s.targets))
+	for _, record := range s.targets {
+		result = append(result, record)
 	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Fingerprint < result[j].Fingerprint
+	})
 	return result
 }
 
-func (s *Store) Replace(records map[string]Record) {
+func (s *Store) Snapshot() Snapshot {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	snapshot := Snapshot{
+		Version:  Version,
+		Managers: make(map[string]Manager, len(s.managers)),
+		Targets:  make(map[string]Target, len(s.targets)),
+	}
+	for key, value := range s.managers {
+		snapshot.Managers[key] = value
+	}
+	for key, value := range s.targets {
+		snapshot.Targets[key] = value
+	}
+	return snapshot
+}
+
+func (s *Store) Replace(snapshot Snapshot) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	s.records = make(map[string]Record, len(records))
-	for key, value := range records {
-		s.records[key] = value
+	s.managers = make(map[string]Manager, len(snapshot.Managers))
+	for key, value := range snapshot.Managers {
+		s.managers[key] = value
+	}
+	s.targets = make(map[string]Target, len(snapshot.Targets))
+	for key, value := range snapshot.Targets {
+		s.targets[key] = value
 	}
 }

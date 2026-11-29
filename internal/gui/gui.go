@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	gdk "github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -14,7 +15,6 @@ import (
 	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
-	"github.com/ojuny-project/nix-connect/internal/pairing"
 )
 
 type App struct {
@@ -108,6 +108,9 @@ func (a *App) build() {
 			case gdk.KEY_t:
 				a.openTrust()
 				return true
+			case gdk.KEY_k:
+				a.openKeys()
+				return true
 			case gdk.KEY_j:
 				a.openJobs()
 				return true
@@ -150,7 +153,7 @@ func (a *App) buildHeader() *gtk.HeaderBar {
 
 	refresh := gtk.NewButton()
 	refresh.SetIconName("view-refresh-symbolic")
-	refresh.SetTooltipText("Rescan the LAN and reload devices, status, jobs and trust (Ctrl+R)")
+	refresh.SetTooltipText("Rescan the LAN and reload devices, status, jobs and keys (Ctrl+R)")
 	refresh.ConnectClicked(a.rescan)
 	bar.PackEnd(refresh)
 
@@ -198,19 +201,15 @@ func (a *App) buildDevicePanel() gtk.Widgetter {
 	box.Append(gtk.NewSeparator(gtk.OrientationHorizontal))
 
 	a.deviceList = gtk.NewListBox()
-	a.deviceList.SetSelectionMode(gtk.SelectionSingle)
-	a.deviceList.SetTooltipText("Discovered devices. Use the arrow keys to select and Enter for details.")
+	a.deviceList.SetSelectionMode(gtk.SelectionMultiple)
+	a.deviceList.SetTooltipText("Devices. Ctrl+click or Shift+click selects several; actions then run on each selected device in list order.")
 	placeholder := gtk.NewLabel("No devices discovered yet.\nPress Refresh or Ctrl+R to scan.")
 	placeholder.AddCSSClass("nc-muted")
 	placeholder.SetMarginTop(24)
 	placeholder.SetMarginBottom(24)
 	a.deviceList.SetPlaceholder(placeholder)
 	a.deviceList.ConnectRowSelected(func(row *gtk.ListBoxRow) {
-		if row == nil {
-			a.model.Selected = -1
-			a.model.Detail = false
-			a.refreshStatus()
-			a.updateActions()
+		if row == nil || row.Index() < 0 {
 			return
 		}
 		a.model.Select(row.Index())
@@ -261,22 +260,26 @@ func (a *App) buildActions() gtk.Widgetter {
 	groups.SetMarginEnd(8)
 
 	groups.Append(a.actionGroup("Manage", []actionEntry{
-		{"deploy", "document-send-symbolic", "_Deploy", "Deploy a flake to the selected device (Ctrl+D)", a.deploy},
-		{"update", "software-update-available-symbolic", "_Update", "Update the selected registered device (Ctrl+U)", a.update},
-		{"register", "document-new-symbolic", "Re_gister", "Register a flake with the selected device (Ctrl+G)", a.register},
-		{"unregister", "edit-delete-symbolic", "U_nregister", "Remove the selected device registration (Ctrl+N)", a.unregister},
+		{"deploy", "document-send-symbolic", "_Deploy", "Deploy a flake to the selected devices (Ctrl+D)", a.deploy},
+		{"update", "software-update-available-symbolic", "_Update", "Update every selected registered device (Ctrl+U)", a.update},
+		{"register", "document-new-symbolic", "Re_gister", "Register a flake with the selected devices (Ctrl+G)", a.register},
+		{"unregister", "edit-delete-symbolic", "U_nregister", "Remove the selected device registrations (Ctrl+N)", a.unregister},
 		{"publish", "send-to-symbolic", "_Publish", "Publish this device to a new remote (Ctrl+P)", a.publish},
 	}))
 	groups.Append(a.actionGroup("Connect", []actionEntry{
-		{"pair", "emblem-synchronizing-symbolic", "P_air", "Start or confirm pairing with the selected device (Ctrl+A)", a.pair},
-		{"share", "dialog-password-symbolic", "Share _key", "Import the administration key from the selected device", a.share},
-		{"ssh", "utilities-terminal-symbolic", "_SSH", "Open an SSH session to the selected device (Ctrl+S)", a.ssh},
-		{"trust", "security-high-symbolic", "_Trust", "Review pending pairings and trusted devices (Ctrl+T)", a.openTrust},
+		{"pair", "emblem-synchronizing-symbolic", "P_air", "Pair a device as its manager (Ctrl+A)", a.pair},
+		{"share", "dialog-password-symbolic", "Share _key", "Start a push share of the selected management key", a.share},
+		{"receive", "document-save-symbolic", "Recei_ve key", "Import a shared management key", a.receive},
+		{"ssh", "utilities-terminal-symbolic", "_SSH", "Open an SSH session to the selected devices (Ctrl+S)", a.ssh},
+		{"keys", "dialog-password-symbolic", "_Keys", "Manage the management keys held here (Ctrl+K)", a.openKeys},
+		{"trust", "security-high-symbolic", "_Trust", "Review pending pairings, manager keys and managed devices (Ctrl+T)", a.openTrust},
 	}))
 	groups.Append(a.actionGroup("System", []actionEntry{
 		{"jobs", "view-list-symbolic", "_Jobs", "Show jobs, phases and confirmation deadlines (Ctrl+J)", a.openJobs},
 		{"iso", "media-optical-symbolic", "Build _ISO", "Build the deploytarget ISO out-link (Ctrl+I)", a.buildISO},
-		{"rotate", "emblem-system-symbolic", "R_otate key", "Rotate the administration key", a.rotate},
+		{"redeploy", "emblem-system-symbolic", "Re-deploy _keys", "Install the selected key on every selected device and remove the others", a.redeployKeys},
+		{"rotate", "emblem-system-symbolic", "R_otate key", "Create and select a new management key; old keys are kept", a.rotate},
+		{"panic", "process-stop-symbolic", "_Panic", "Remove every manager key from this device", a.panic},
 		{"reset", "edit-undo-symbolic", "R_eset", "Reset the registration to no-commit", a.reset},
 		{"refresh", "view-refresh-symbolic", "_Refresh", "Rescan the LAN and reload the daemon state (Ctrl+R)", a.rescan},
 	}))
@@ -417,20 +420,20 @@ func (a *App) deviceRow(device httpapi.Device) *gtk.ListBoxRow {
 	}
 	row.SetChild(grid)
 	row.SetTooltipText(fmt.Sprintf(
-		"%s\nID: %s\nAddress: %s\nKind: %s\nRegistered: %t\nPaired: %t",
+		"%s\nID: %s\nAddress: %s\nKind: %s\nRegistered: %t\nManaged: %t",
 		fallback(device.Hostname, "-"),
 		device.ID,
 		deviceAddress(device),
 		deviceKind(device),
 		device.Registered,
-		device.Paired,
+		device.Managed,
 	))
 	return row
 }
 
 func stateClass(state string) string {
 	switch state {
-	case "paired", "self":
+	case "managed", "self":
 		return "nc-state-ok"
 	default:
 		return "nc-state-warn"
@@ -464,7 +467,7 @@ func (a *App) refreshStatus() {
 		field(a.statusBox, "Kind", deviceKind(device), "")
 		field(a.statusBox, "SSH port", fmt.Sprintf("%d", device.SSHPort), "")
 		field(a.statusBox, "Registered", fmt.Sprintf("%t", device.Registered), "")
-		field(a.statusBox, "Paired", fmt.Sprintf("%t", device.Paired), "")
+		field(a.statusBox, "Managed", fmt.Sprintf("%t", device.Managed), "")
 		field(a.statusBox, "Online", fmt.Sprintf("%t", device.Online), "")
 		field(a.statusBox, "Last seen", formatTimestamp(device.LastSeen), "")
 		field(a.statusBox, "Job", fallback(device.Job, "-"), "")
@@ -490,6 +493,16 @@ func (a *App) refreshStatus() {
 	field(a.statusBox, "Peers", fmt.Sprintf("%d", a.model.Status.Peers), "")
 	field(a.statusBox, "Devices", fmt.Sprintf("%d", len(a.model.Devices)), "")
 
+	section(a.statusBox, "Management keys")
+	field(a.statusBox, "Keys", fmt.Sprintf("%d", len(a.model.Keys)), "")
+	if key, ok := a.model.SelectedKey(); ok {
+		field(a.statusBox, "Selected", key.Fingerprint, "nc-mono")
+	} else {
+		muted(a.statusBox, "No management key.")
+	}
+	field(a.statusBox, "Manager keys", fmt.Sprintf("%d", len(a.model.Managers)), "")
+	field(a.statusBox, "Managed devices", fmt.Sprintf("%d", len(a.model.Targets)), "")
+
 	section(a.statusBox, "Registration")
 	record := a.model.Status.Registration
 	if record.Registered() {
@@ -514,7 +527,6 @@ func (a *App) refreshStatus() {
 	if latest != nil {
 		field(a.statusBox, "Latest job", string(latest.State)+" "+string(latest.Kind), jobStateClass(latest.State))
 	}
-	field(a.statusBox, "Trusted", fmt.Sprintf("%d", len(a.model.Trust)), "")
 	field(a.statusBox, "Pending", fmt.Sprintf("%d", len(a.model.Pending)), "")
 }
 
@@ -553,68 +565,116 @@ func (a *App) hideBanner() {
 }
 
 func (a *App) selectedDevice() (httpapi.Device, bool) {
-	device, ok := a.model.SelectedDevice()
-	if !ok {
-		a.showBanner("Select a device first.", true)
+	devices := a.selectedDevices()
+	if len(devices) > 0 {
+		return devices[0], true
 	}
-	return device, ok
+	a.showBanner("Select a device first.", true)
+	return httpapi.Device{}, false
+}
+
+// selectedDevices returns every selected row in list order.
+func (a *App) selectedDevices() []httpapi.Device {
+	rows := a.deviceList.SelectedRows()
+	if len(rows) == 0 {
+		if device, ok := a.model.SelectedDevice(); ok {
+			return []httpapi.Device{device}
+		}
+		return nil
+	}
+	result := make([]httpapi.Device, 0, len(rows))
+	for _, row := range rows {
+		index := row.Index()
+		if index < 0 || index >= len(a.model.Devices) {
+			continue
+		}
+		result = append(result, a.model.Devices[index])
+	}
+	return result
 }
 
 func (a *App) withTimeout(seconds int) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
 }
 
-func (a *App) deploy() {
-	device, ok := a.selectedDevice()
-	if !ok {
+func (a *App) forEachSelected(run func(httpapi.Device) error, done string) {
+	devices := a.selectedDevices()
+	if len(devices) == 0 {
+		a.showBanner("Select a device first.", true)
 		return
 	}
-	diskRequired := device.Kind == "live"
-	a.formDialog("Deploy", "Deploy evaluates the selected flake and activates it on the target. A live device is repartitioned and installed; an installed device is switched with deploy-rs. The consent password is the target account's sudo password and is never stored.", []formField{
+	go func() {
+		var failures []string
+		for _, device := range devices {
+			if err := run(device); err != nil {
+				failures = append(failures, fallback(device.Hostname, device.ID)+": "+err.Error())
+			}
+		}
+		glib.IdleAdd(func() {
+			a.refresh()
+			if len(failures) > 0 {
+				a.showBanner(strings.Join(failures, "\n"), true)
+				return
+			}
+			a.setMessage(fmt.Sprintf("%s for %d devices", done, len(devices)))
+		})
+	}()
+}
+
+func (a *App) deploy() {
+	devices := a.selectedDevices()
+	if len(devices) == 0 {
+		a.showBanner("Select a device first.", true)
+		return
+	}
+	diskRequired := false
+	for _, device := range devices {
+		if device.Kind == "live" {
+			diskRequired = true
+		}
+	}
+	a.formDialog("Deploy", "Deploy evaluates the selected flake and activates it on every selected device. A live device is repartitioned and installed; an installed device is switched with deploy-rs. The same values are used for every selected device.", []formField{
 		{"Flake URL", "", false, true, "Git URL of the flake, or a path: URL for a local flake."},
 		{"Branch", "main", false, true, "Git branch to evaluate."},
 		{"Host", "host", false, true, "nixosConfigurations.<host> in the flake."},
-		{"Disk", "", false, diskRequired, "Target disk for a live install. Leave empty for an installed device."},
-		{"Account", "", false, false, "Login account on the target. Empty uses the flake's configured account."},
+		{"Disk", "", false, diskRequired, "Target disk for live installs. Leave empty for installed devices."},
+		{"Account", "", false, false, "Login account on the target. Empty uses the configured account."},
 		{"Password", "", true, false, "Sudo password for the target account, used only for the consent gate."},
-		{"Firmware", "efi", false, false, "Boot firmware for a live install: efi or bios."},
+		{"Firmware", "efi", false, false, "Boot firmware for live installs: efi or bios."},
 	}, func(values []string) error {
-		ctx, cancel := a.withTimeout(30)
-		defer cancel()
-		job, err := a.client.Deploy(ctx, device.ID, httpapi.DeployRequest{
-			Repository: values[0],
-			Branch:     values[1],
-			Host:       values[2],
-			Disk:       values[3],
-			Account:    values[4],
-			Password:   values[5],
-			Firmware:   values[6],
-		})
-		if err != nil {
+		a.forEachSelected(func(device httpapi.Device) error {
+			ctx, cancel := a.withTimeout(30)
+			defer cancel()
+			_, err := a.client.Deploy(ctx, device.ID, httpapi.DeployRequest{
+				Repository: values[0],
+				Branch:     values[1],
+				Host:       values[2],
+				Disk:       values[3],
+				Account:    values[4],
+				Password:   values[5],
+				Firmware:   values[6],
+			})
 			return err
-		}
-		a.refresh()
-		a.setMessage("job " + job)
+		}, "deploy accepted")
 		return nil
 	})
 }
 
 func (a *App) update() {
-	device, ok := a.selectedDevice()
-	if !ok {
+	devices := a.selectedDevices()
+	if len(devices) == 0 {
+		a.showBanner("Select a device first.", true)
 		return
 	}
-	a.formDialog("Update", "Update evaluates the registered flake and activates the new generation on "+fallback(device.Hostname, device.ID)+". Magic rollback applies. The consent password is the target account's sudo password and is never stored.", []formField{
+	a.formDialog("Update", "Update evaluates the registered flake and activates the new generation on every selected device. Magic rollback applies. The consent password is the target account's sudo password and is never stored.", []formField{
 		{"Password", "", true, false, "Sudo password for the registered target account, used only for the consent gate."},
 	}, func(values []string) error {
-		ctx, cancel := a.withTimeout(30)
-		defer cancel()
-		job, err := a.client.Update(ctx, device.ID, httpapi.UpdateRequest{Password: values[0]})
-		if err != nil {
+		a.forEachSelected(func(device httpapi.Device) error {
+			ctx, cancel := a.withTimeout(30)
+			defer cancel()
+			_, err := a.client.Update(ctx, device.ID, httpapi.UpdateRequest{Password: values[0]})
 			return err
-		}
-		a.refresh()
-		a.setMessage("job " + job)
+		}, "update accepted")
 		return nil
 	})
 }
@@ -625,46 +685,42 @@ func (a *App) register() {
 		return
 	}
 	repository, branch, host, account := registrationDefaults(device, a.model.Status)
-	a.formDialog("Register", "Registering tells nix-connect which flake, branch and host attribute manage this device. Account is the login account on the target. Password is that account's sudo password, used only for the consent gate and never stored.", []formField{
+	a.formDialog("Register", "Registering tells nix-connect which flake, branch and host attribute manage the selected devices. Account is the login account on the target. Password is that account's sudo password, used only for the consent gate and never stored.", []formField{
 		{"Flake URL", repository, false, true, "Git URL of the flake, or path:/home/den/repos/nix-flake for a local Ojuny flake."},
 		{"Branch", branch, false, true, "Git branch to evaluate."},
 		{"Host", host, false, true, "nixosConfigurations.<host> in the flake."},
 		{"Account", account, false, false, "Login account on the target, used for SSH and consent."},
 		{"Password", "", true, false, "Sudo password for that account. Used only for this consent check."},
 	}, func(values []string) error {
-		ctx, cancel := a.withTimeout(30)
-		defer cancel()
-		err := a.client.Register(ctx, device.ID, httpapi.RegisterRequest{
-			Repository: values[0],
-			Branch:     values[1],
-			Host:       values[2],
-			Account:    values[3],
-			Password:   values[4],
-		})
-		if err != nil {
-			return err
-		}
-		a.refresh()
-		a.setMessage("registration accepted")
+		a.forEachSelected(func(device httpapi.Device) error {
+			ctx, cancel := a.withTimeout(30)
+			defer cancel()
+			return a.client.Register(ctx, device.ID, httpapi.RegisterRequest{
+				Repository: values[0],
+				Branch:     values[1],
+				Host:       values[2],
+				Account:    values[3],
+				Password:   values[4],
+			})
+		}, "registration accepted")
 		return nil
 	})
 }
 
 func (a *App) unregister() {
-	device, ok := a.selectedDevice()
-	if !ok {
+	devices := a.selectedDevices()
+	if len(devices) == 0 {
+		a.showBanner("Select a device first.", true)
 		return
 	}
-	a.formDialog("Unregister", "Unregister removes the registration record from "+fallback(device.Hostname, device.ID)+". The device keeps running its current system but can no longer be updated until it is registered again.", []formField{
+	a.formDialog("Unregister", "Unregister removes the registration record from every selected device. Each device keeps running its current system but can no longer be updated until it is registered again.", []formField{
 		{"Password", "", true, false, "Sudo password for the target account, used only for the consent gate."},
 	}, func(values []string) error {
-		ctx, cancel := a.withTimeout(30)
-		defer cancel()
-		if err := a.client.Unregister(ctx, device.ID, values[0]); err != nil {
-			return err
-		}
-		a.refresh()
-		a.setMessage("registration removed")
+		a.forEachSelected(func(device httpapi.Device) error {
+			ctx, cancel := a.withTimeout(30)
+			defer cancel()
+			return a.client.Unregister(ctx, device.ID, values[0])
+		}, "registration removed")
 		return nil
 	})
 }
@@ -692,15 +748,18 @@ func (a *App) publish() {
 }
 
 func (a *App) ssh() {
-	device, ok := a.selectedDevice()
-	if !ok {
+	devices := a.selectedDevices()
+	if len(devices) == 0 {
+		a.showBanner("Select a device first.", true)
 		return
 	}
-	if err := openTerminal("nixconnect", "ssh", device.ID); err != nil {
-		a.setError(err)
-		return
+	for _, device := range devices {
+		if err := openTerminal("nixconnect", "ssh", device.ID); err != nil {
+			a.setError(err)
+			return
+		}
 	}
-	a.setMessage("SSH opened for " + fallback(device.Hostname, device.ID))
+	a.setMessage(fmt.Sprintf("SSH opened for %d devices", len(devices)))
 }
 
 func (a *App) pair() {
@@ -718,7 +777,7 @@ func (a *App) pair() {
 		a.pairResponse = nil
 		a.pairTarget = ""
 		a.refresh()
-		a.setMessage("pairing confirmed with " + fallback(device.Hostname, device.ID))
+		a.setMessage("pairing confirmed; this device now manages " + fallback(device.Hostname, device.ID))
 		return
 	}
 	response, err := a.client.PairStart(ctx, httpapi.PairRequest{PeerID: device.ID})
@@ -728,46 +787,86 @@ func (a *App) pair() {
 	}
 	a.pairResponse = &response
 	a.pairTarget = device.ID
-	a.messageDialog("Pairing", fmt.Sprintf("Code %s for %s.\n\nConfirm on the target, then choose Pair again.", response.Code, fallback(device.Hostname, device.ID)))
+	a.messageDialog("Pairing", fmt.Sprintf("Code %s for %s.\n\nThis device becomes the manager. On the target, open Trust and confirm the pending pairing with this code, then choose Pair again here.\n\nThe target gains no authority over this device.", response.Code, fallback(device.Hostname, device.ID)))
 }
 
 func (a *App) share() {
-	device, ok := a.selectedDevice()
-	if !ok {
-		return
-	}
 	ctx, cancel := a.withTimeout(10)
 	defer cancel()
-	current, err := a.client.Status(ctx)
+	response, err := a.client.ShareStart(ctx)
 	if err != nil {
 		a.setError(err)
 		return
 	}
-	code := pairing.Code(current.ID, device.ID)
-	a.confirmDialog("Share administration key", "Key sharing code "+code+".\n\nImport the administration key from "+fallback(device.Hostname, device.ID)+"? The local key is replaced and existing ISOs become invalid.", func() {
+	a.messageDialog("Share management key", fmt.Sprintf(
+		"Secret: %s\nCode: %s\nExpires: %s\n\nOn the other device run:\nnixconnect key receive <this-host> %s\n\nCompare code %s on both devices before trusting the key. The secret is single use.",
+		response.Secret,
+		response.Code,
+		response.Expires.Local().Format("15:04:05"),
+		response.Secret,
+		response.Code,
+	))
+}
+
+func (a *App) receive() {
+	a.formDialog("Receive management key", "Import a management key shared by another device. The one-time secret is printed by that device. Compare the code shown on both devices before trusting the imported key.", []formField{
+		{"Sharing device", "", false, true, "Hostname or address of the device that runs key share."},
+		{"Secret", "", true, true, "The one-time sharing secret."},
+	}, func(values []string) error {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
-		publicKey, err := a.client.ImportSharedKey(ctx, device.ID)
+		response, err := a.client.ReceiveKey(ctx, httpapi.KeyReceiveRequest{Address: values[0], Secret: values[1]})
 		if err != nil {
-			a.setError(err)
-			return
+			return err
 		}
 		a.refresh()
-		a.setMessage("administration key imported: " + publicKey)
+		a.setMessage(fmt.Sprintf("imported %s from %s; compare code %s", response.PublicKey, fallback(response.Source, response.SourceID), response.Code))
+		return nil
+	})
+}
+
+func (a *App) redeployKeys() {
+	devices := a.selectedDevices()
+	if len(devices) == 0 {
+		a.showBanner("Select at least one device first.", true)
+		return
+	}
+	a.confirmDialog("Re-deploy keys", fmt.Sprintf(
+		"Install this device's selected management key on %d devices and remove every other manager key? Each device keeps its own key. This is non-interactive and runs in list order.",
+		len(devices),
+	), func() {
+		a.forEachSelected(func(device httpapi.Device) error {
+			ctx, cancel := a.withTimeout(30)
+			defer cancel()
+			return a.client.RedeployKeys(ctx, device.ID, httpapi.RedeployRequest{})
+		}, "selected key installed")
 	})
 }
 
 func (a *App) rotate() {
-	a.confirmDialog("Rotate administration key", "Rotate the administration key? Existing deploytarget ISOs become invalid and every target must be redeployed.", func() {
+	a.confirmDialog("Rotate management key", "Create a new management key and select it? The old key is kept, so targets keep working until you re-deploy keys. Existing ISOs remain valid only with the old key until you build a new one.", func() {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
-		publicKey, err := a.client.RotateAdminKey(ctx)
+		fingerprint, err := a.client.RotateKey(ctx)
 		if err != nil {
 			a.setError(err)
 			return
 		}
 		a.refresh()
-		a.setMessage("administration key rotated: " + publicKey)
+		a.setMessage("created and selected " + fingerprint + "; run Re-deploy keys to install it")
+	})
+}
+
+func (a *App) panic() {
+	a.confirmDialog("Panic: stop being managed", "Remove every manager key from this device, keeping only this device's own keys? Polkit asks for authorization. This cannot be undone remotely: the device must be paired again from a management key.", func() {
+		ctx, cancel := a.withTimeout(60)
+		defer cancel()
+		if err := a.client.Panic(ctx); err != nil {
+			a.setError(err)
+			return
+		}
+		a.refresh()
+		a.setMessage("every manager key was removed; only this device's own keys remain")
 	})
 }
 
@@ -785,7 +884,7 @@ func (a *App) reset() {
 }
 
 func (a *App) buildISO() {
-	a.formDialog("Build deploytarget ISO", "Build the deploytarget ISO from this administration device. The out-link points to a directory containing iso/<image>.iso; the daemon does not copy the image. A leading ~ is expanded to your home directory.", []formField{
+	a.formDialog("Build deploytarget ISO", "Build the deploytarget ISO from this device. The selected management public key is compiled into the image. The out-link points to a directory containing iso/<image>.iso; the daemon does not copy the image. A leading ~ is expanded to your home directory.", []formField{
 		{"Output link", "deploy-target-iso", false, true, "Path of the Nix out-link, for example /home/den/deploy-target-iso or ~/deploy-target-iso."},
 	}, func(values []string) error {
 		destination, err := isoOutputPath(values[0])

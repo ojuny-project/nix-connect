@@ -17,20 +17,20 @@ func TestISOWrapperUsesTheConfiguredURL(t *testing.T) {
 	}
 }
 
-func TestISOPrepairedModuleUsesForce(t *testing.T) {
+func TestISOPrepairedModuleEmbedsOnlyTheManagementKey(t *testing.T) {
 	module := ISOPrepairedModule(ISOSpec{
-		Fingerprint:        "fingerprint",
-		PublicKey:          "public-key",
 		AdminAuthorizedKey: "ssh-ed25519 AAAA",
 	})
 	for _, expected := range []string{
-		`prepairedFingerprint = lib.mkForce "fingerprint"`,
-		`prepairedPublicKey = lib.mkForce "public-key"`,
 		`adminAuthorizedKey = lib.mkForce "ssh-ed25519 AAAA"`,
-		`adminAuthorizedKeyFile = lib.mkForce ""`,
 	} {
 		if !strings.Contains(module, expected) {
 			t.Fatalf("module is missing %q:\n%s", expected, module)
+		}
+	}
+	for _, unexpected := range []string{"prepairedFingerprint", "prepairedPublicKey", "adminAuthorizedKeyFile"} {
+		if strings.Contains(module, unexpected) {
+			t.Fatalf("module still sets %q:\n%s", unexpected, module)
 		}
 	}
 }

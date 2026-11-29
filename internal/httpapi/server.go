@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,9 +14,19 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/ojuny-project/nix-connect/internal/identity"
+)
+
+const (
+	SignatureHeader = "X-Nix-Connect-Signatures"
+	TimestampHeader = "X-Nix-Connect-Timestamp"
+	NonceHeader     = "X-Nix-Connect-Nonce"
+	SignatureScope  = "nix-connect-management-v1"
+	SignatureWindow = 2 * time.Minute
 )
 
 type peerKey struct{}
@@ -29,25 +40,40 @@ func Peer(ctx context.Context) string {
 	return value
 }
 
+type managerKey struct{}
+
+func WithManager(ctx context.Context, fingerprint string) context.Context {
+	return context.WithValue(ctx, managerKey{}, fingerprint)
+}
+
+func Manager(ctx context.Context) string {
+	value, _ := ctx.Value(managerKey{}).(string)
+	return value
+}
+
 type owner struct {
 	uid int
 	gid int
+	pid int
 }
 
 type ownerKey struct{}
 
-func WithOwner(ctx context.Context, uid, gid int) context.Context {
-	return context.WithValue(ctx, ownerKey{}, owner{uid: uid, gid: gid})
+func WithOwner(ctx context.Context, uid, gid, pid int) context.Context {
+	return context.WithValue(ctx, ownerKey{}, owner{uid: uid, gid: gid, pid: pid})
 }
 
-func Owner(ctx context.Context) (int, int, bool) {
+func Owner(ctx context.Context) (int, int, int, bool) {
 	value, ok := ctx.Value(ownerKey{}).(owner)
-	return value.uid, value.gid, ok
+	return value.uid, value.gid, value.pid, ok
 }
 
 type Server struct {
 	service Service
 	logger  *slog.Logger
+
+	mutex  sync.Mutex
+	nonces map[string]time.Time
 }
 
 type discoveryScanner interface {
@@ -58,7 +84,7 @@ func NewServer(service Service, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{service: service, logger: logger}
+	return &Server{service: service, logger: logger, nonces: make(map[string]time.Time)}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -140,42 +166,100 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, info)
 	})
+	mux.HandleFunc("POST /v1/devices/{id}/keys", func(w http.ResponseWriter, r *http.Request) {
+		var request RedeployRequest
+		if !decodeOptional(w, r, &request) {
+			return
+		}
+		if err := s.service.RedeployKeys(r.Context(), r.PathValue("id"), request); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /v1/panic", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.service.Panic(r.Context()); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("GET /v1/keys", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.service.Keys(r.Context()))
+	})
+	mux.HandleFunc("POST /v1/keys/{id}/select", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.service.SelectKey(r.Context(), r.PathValue("id")); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /v1/keys/rotate", func(w http.ResponseWriter, r *http.Request) {
+		fingerprint, err := s.service.RotateKey(r.Context())
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"fingerprint": fingerprint})
+	})
+	mux.HandleFunc("POST /v1/keys/share/start", func(w http.ResponseWriter, r *http.Request) {
+		response, err := s.service.ShareStart(r.Context())
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, response)
+	})
+	mux.HandleFunc("POST /v1/keys/share/claim", func(w http.ResponseWriter, r *http.Request) {
+		var request KeyShareClaimRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		response, err := s.service.ShareClaim(r.Context(), request)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, response)
+	})
+	mux.HandleFunc("POST /v1/keys/receive", func(w http.ResponseWriter, r *http.Request) {
+		var request KeyReceiveRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		response, err := s.service.ShareReceive(r.Context(), request)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, response)
+	})
+	mux.HandleFunc("GET /v1/managers", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.service.Managers(r.Context()))
+	})
+	mux.HandleFunc("GET /v1/targets", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.service.Targets(r.Context()))
+	})
+	mux.HandleFunc("POST /v1/managers/{id}/remove", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.service.RemoveManager(r.Context(), r.PathValue("id")); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /v1/targets/{id}/remove", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.service.RemoveTarget(r.Context(), r.PathValue("id")); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /v1/registration/reset", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.service.ResetRegistration(r.Context()); err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-	})
-	mux.HandleFunc("GET /v1/trust", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, s.service.TrustRecords(r.Context()))
-	})
-	mux.HandleFunc("POST /v1/trust/{id}/revoke", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.service.RevokeTrust(r.Context(), r.PathValue("id")); err != nil {
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-	})
-	mux.HandleFunc("POST /v1/key/rotate", func(w http.ResponseWriter, r *http.Request) {
-		publicKey, err := s.service.RotateAdminKey(r.Context())
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"publicKey": publicKey})
-	})
-	mux.HandleFunc("POST /v1/key/import", func(w http.ResponseWriter, r *http.Request) {
-		var request KeyImportRequest
-		if !decode(w, r, &request) {
-			return
-		}
-		publicKey, err := s.service.ImportSharedKey(r.Context(), request.PeerID)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"publicKey": publicKey})
 	})
 	mux.HandleFunc("GET /v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.service.Jobs(r.Context()))
@@ -197,7 +281,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /v1/jobs/{id}/confirm", func(w http.ResponseWriter, r *http.Request) {
-		confirmer := Peer(r.Context())
+		confirmer := Manager(r.Context())
 		if confirmer == "" {
 			confirmer = "local"
 		}
@@ -233,18 +317,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/pair/pending", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.service.PairPending(r.Context()))
 	})
-	mux.HandleFunc("POST /v1/key/share", func(w http.ResponseWriter, r *http.Request) {
-		var request KeyShareRequest
-		if !decode(w, r, &request) {
-			return
-		}
-		envelope, err := s.service.ShareKey(r.Context(), request)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, envelope)
-	})
 	mux.HandleFunc("POST /v1/iso/deploytarget", func(w http.ResponseWriter, r *http.Request) {
 		var request ISORequest
 		if !decode(w, r, &request) {
@@ -270,7 +342,92 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusAccepted, map[string]string{"job": job})
 	})
 
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if Peer(r.Context()) != "local" && !publicRequest(r) {
+			fingerprint, err := s.authenticate(r)
+			if err != nil {
+				writeError(w, http.StatusUnauthorized, err)
+				return
+			}
+			r = r.WithContext(WithManager(r.Context(), fingerprint))
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func publicRequest(r *http.Request) bool {
+	switch r.Method + " " + r.URL.Path {
+	case "GET /v1/status", "GET /v1/devices", "POST /v1/pair/start", "POST /v1/keys/share/claim":
+		return true
+	}
+	return false
+}
+
+func (s *Server) authenticate(r *http.Request) (string, error) {
+	timestampText := r.Header.Get(TimestampHeader)
+	nonce := r.Header.Get(NonceHeader)
+	encoded := r.Header.Get(SignatureHeader)
+	if timestampText == "" || nonce == "" || encoded == "" {
+		return "", errors.New("httpapi: management signature is missing")
+	}
+	seconds, err := strconv.ParseInt(timestampText, 10, 64)
+	if err != nil {
+		return "", errors.New("httpapi: invalid request timestamp")
+	}
+	issued := time.Unix(seconds, 0)
+	if drift := time.Since(issued); drift > SignatureWindow || drift < -SignatureWindow {
+		return "", errors.New("httpapi: request timestamp is outside the accepted window")
+	}
+	if len(nonce) < 16 {
+		return "", errors.New("httpapi: request nonce is too short")
+	}
+	if !s.consumeNonce(nonce, issued) {
+		return "", errors.New("httpapi: request nonce was already used")
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", errors.New("httpapi: invalid signature header")
+	}
+	var signatures []ManagementSignature
+	if err := json.Unmarshal(raw, &signatures); err != nil {
+		return "", errors.New("httpapi: invalid signature header")
+	}
+	if len(signatures) == 0 {
+		return "", errors.New("httpapi: no management signature was supplied")
+	}
+	base := signatureBase(r.Method, r.URL.Path, seconds, nonce)
+	for _, signature := range signatures {
+		decoded, err := base64.StdEncoding.DecodeString(signature.Signature)
+		if err != nil {
+			continue
+		}
+		payload := base + "\n" + signature.Key
+		fingerprint, err := s.service.AuthenticateManagement(r.Context(), signature.Key, []byte(payload), decoded)
+		if err == nil {
+			return fingerprint, nil
+		}
+	}
+	return "", errors.New("httpapi: no authorized management key signed the request")
+}
+
+func signatureBase(method, path string, timestamp int64, nonce string) string {
+	return fmt.Sprintf("%s\n%s\n%s\n%d\n%s", SignatureScope, method, path, timestamp, nonce)
+}
+
+func (s *Server) consumeNonce(nonce string, issued time.Time) bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	cutoff := time.Now().Add(-4 * SignatureWindow)
+	for key, seen := range s.nonces {
+		if seen.Before(cutoff) {
+			delete(s.nonces, key)
+		}
+	}
+	if _, ok := s.nonces[nonce]; ok {
+		return false
+	}
+	s.nonces[nonce] = issued
+	return true
 }
 
 func (s *Server) ServeLocal(ctx context.Context, socketPath string) error {
@@ -288,8 +445,8 @@ func (s *Server) ServeLocal(ctx context.Context, socketPath string) error {
 	}
 	server := &http.Server{
 		ConnContext: func(ctx context.Context, connection net.Conn) context.Context {
-			if uid, gid, ok := peerOwner(connection); ok {
-				return WithOwner(ctx, uid, gid)
+			if uid, gid, pid, ok := peerOwner(connection); ok {
+				return WithOwner(ctx, uid, gid, pid)
 			}
 			return ctx
 		},

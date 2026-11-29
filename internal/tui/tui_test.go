@@ -17,8 +17,8 @@ import (
 func sampleModel() model {
 	return model{
 		devices: []httpapi.Device{
-			{ID: "self-fingerprint", ShortID: "self-fin", Hostname: "self", Self: true, Paired: true},
-			{ID: "peer-fingerprint", ShortID: "peer-fin", Hostname: "peer", Address: "10.0.0.2", Kind: "live", Paired: false},
+			{ID: "self-fingerprint", ShortID: "self-fin", Hostname: "self", Self: true, Managed: true},
+			{ID: "peer-fingerprint", ShortID: "peer-fin", Hostname: "peer", Address: "10.0.0.2", Kind: "live", Managed: false},
 		},
 		status: httpapi.Status{Hostname: "self", ShortID: "self-fin"},
 	}
@@ -39,7 +39,7 @@ func TestViewEmpty(t *testing.T) {
 
 func TestViewListsDevices(t *testing.T) {
 	view := sampleModel().View()
-	for _, expected := range []string{"self", "peer", "10.0.0.2", "live", "paired"} {
+	for _, expected := range []string{"self", "peer", "10.0.0.2", "live", "unmanaged"} {
 		if !strings.Contains(view, expected) {
 			t.Fatalf("view missing %q:\n%s", expected, view)
 		}
@@ -51,7 +51,7 @@ func TestViewShowsDetails(t *testing.T) {
 	value.detail = true
 	value.cursor = 1
 	view := value.View()
-	if !strings.Contains(view, "Device") || !strings.Contains(view, "peer-fingerprint") || !strings.Contains(view, "registered:") {
+	if !strings.Contains(view, "Device") || !strings.Contains(view, "peer-fingerprint") || !strings.Contains(view, "Registered") {
 		t.Fatalf("details missing:\n%s", view)
 	}
 }
@@ -155,27 +155,35 @@ func TestFormSubmitWithoutDevice(t *testing.T) {
 	}
 }
 
-func TestTrustViewAndRevokeConfirmation(t *testing.T) {
+func TestTrustViewAndTargetRemovalConfirmation(t *testing.T) {
 	value := sampleModel()
 	updated, command := value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("t")})
 	value = updated.(model)
 	if !value.trustView || command == nil {
 		t.Fatal("trust view was not opened")
 	}
-	value.trust = []trust.Record{{Fingerprint: "peer-fingerprint", Hostname: "peer", Address: "10.0.0.2"}}
+	value.targets = []trust.Target{{Fingerprint: "peer-fingerprint", Hostname: "peer", Address: "10.0.0.2"}}
+	value.managers = []trust.Manager{{Fingerprint: "SHA256:manager", PublicKey: "ssh-ed25519 AAAA"}}
 	view := value.View()
-	if !strings.Contains(view, "Trusted devices") || !strings.Contains(view, "peer-fingerprint") {
+	if !strings.Contains(view, "Managed devices") || !strings.Contains(view, "peer-fingerprint") || !strings.Contains(view, "Accepted manager keys") {
 		t.Fatalf("trust view is missing records:\n%s", view)
 	}
 	updated, _ = value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	value = updated.(model)
-	if value.confirm != "revoke:peer-fingerprint" {
-		t.Fatalf("revoke was not armed: %q", value.confirm)
+	if value.confirm != "manager:SHA256:manager" {
+		t.Fatalf("manager removal was not armed: %q", value.confirm)
 	}
 	updated, command = value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	value = updated.(model)
 	if value.confirm != "" || command == nil {
-		t.Fatal("revoke was not submitted")
+		t.Fatal("manager removal was not submitted")
+	}
+	updated, _ = value.Update(tea.KeyMsg{Type: tea.KeyDown})
+	value = updated.(model)
+	updated, _ = value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	value = updated.(model)
+	if value.confirm != "target:peer-fingerprint" {
+		t.Fatalf("target removal was not armed: %q", value.confirm)
 	}
 	updated, _ = value.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	value = updated.(model)
@@ -209,8 +217,13 @@ func TestResetAndRotateConfirmation(t *testing.T) {
 	}
 	updated, command = value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("S")})
 	value = updated.(model)
-	if value.confirm != "share:peer-fingerprint" || command != nil {
-		t.Fatalf("key sharing was not armed: %q", value.confirm)
+	if command == nil {
+		t.Fatal("key sharing did not start")
+	}
+	updated, command = value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
+	value = updated.(model)
+	if command == nil {
+		t.Fatal("re-deploy did not start for the selected device")
 	}
 }
 
@@ -223,23 +236,23 @@ func TestTrustViewListsPendingPairings(t *testing.T) {
 		Code:    "123456",
 		Expires: time.Now().Add(time.Minute),
 	}}
-	value.trust = []trust.Record{{Fingerprint: "peer-fingerprint", Hostname: "peer"}}
+	value.targets = []trust.Target{{Fingerprint: "peer-fingerprint", Hostname: "peer"}}
 	view := value.View()
 	if !strings.Contains(view, "pair-id") || !strings.Contains(view, "123456") || !strings.Contains(view, "confirm pending") {
 		t.Fatalf("pending pairing is missing:\n%s", view)
 	}
-	if !strings.Contains(view, "nothing pops up") {
+	if !strings.Contains(view, "manager key") {
 		t.Fatalf("pairing explanation is missing:\n%s", view)
 	}
 	updated, _ := value.Update(tea.KeyMsg{Type: tea.KeyDown})
 	value = updated.(model)
 	if value.trustCursor != 1 {
-		t.Fatalf("cursor did not reach the trust record: %d", value.trustCursor)
+		t.Fatalf("cursor did not reach the target record: %d", value.trustCursor)
 	}
 	updated, command := value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
 	value = updated.(model)
 	if command != nil {
-		t.Fatal("confirm on a trust record returned a command")
+		t.Fatal("confirm on a target record returned a command")
 	}
 	updated, _ = value.Update(tea.KeyMsg{Type: tea.KeyUp})
 	value = updated.(model)
@@ -316,13 +329,14 @@ func TestDashboardCountsAndEmptyPeers(t *testing.T) {
 		Target:  "peer",
 		Updated: time.Now(),
 	}}
-	value.trust = []trust.Record{{Fingerprint: "peer-fingerprint"}}
+	value.managers = []trust.Manager{{Fingerprint: "SHA256:manager"}}
+	value.targets = []trust.Target{{Fingerprint: "peer-fingerprint"}}
 	value.pending = []pairing.Request{{ID: "pair-1", Code: "123456"}}
 	view := value.View()
 	if !strings.Contains(view, "No peers discovered yet. This device only.") {
 		t.Fatalf("empty peer state is missing:\n%s", view)
 	}
-	if !strings.Contains(view, "1 (1 active)") || !strings.Contains(view, "Trusted") {
+	if !strings.Contains(view, "1 (1 active)") || !strings.Contains(view, "Managers") {
 		t.Fatalf("dashboard counts are missing:\n%s", view)
 	}
 }
@@ -458,6 +472,64 @@ func TestRegisterFormForSelf(t *testing.T) {
 	}
 	if value.form.values[0] != "https://example.invalid/flake" || value.form.values[2] != "self" || value.form.values[3] != "den" {
 		t.Fatalf("unexpected self register defaults: %+v", value.form.values)
+	}
+}
+
+func TestMarkedDevicesAndKeysView(t *testing.T) {
+	value := sampleModel()
+	value.cursor = 1
+	updated, _ := value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(" ")})
+	value = updated.(model)
+	if !value.marked["peer-fingerprint"] {
+		t.Fatal("space did not mark the device")
+	}
+	updated, command := value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
+	value = updated.(model)
+	if command == nil {
+		t.Fatal("re-deploy was not started for the marked device")
+	}
+	if len(value.marked) != 0 {
+		t.Fatal("the marked set was not cleared")
+	}
+
+	updated, command = value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("L")})
+	value = updated.(model)
+	if !value.keysView || command == nil {
+		t.Fatal("keys view was not opened")
+	}
+	value.keys = []httpapi.KeyInfo{
+		{Fingerprint: "SHA256:one", PublicKey: "ssh-ed25519 ONE", Selected: true},
+		{Fingerprint: "SHA256:two", PublicKey: "ssh-ed25519 TWO"},
+	}
+	view := value.View()
+	if !strings.Contains(view, "Management keys") || !strings.Contains(view, "SHA256:one") || !strings.Contains(view, "active") {
+		t.Fatalf("keys view is missing keys:\n%s", view)
+	}
+	updated, _ = value.Update(tea.KeyMsg{Type: tea.KeyDown})
+	value = updated.(model)
+	updated, command = value.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	value = updated.(model)
+	if command == nil {
+		t.Fatal("selecting a key did not call the daemon")
+	}
+	updated, _ = value.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	value = updated.(model)
+	if value.keysView {
+		t.Fatal("escape did not close the keys view")
+	}
+}
+
+func TestPanicRequiresTwoPresses(t *testing.T) {
+	value := sampleModel()
+	updated, command := value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("!")})
+	value = updated.(model)
+	if value.confirm != "panic" || command != nil {
+		t.Fatal("panic was not armed")
+	}
+	updated, command = value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("!")})
+	value = updated.(model)
+	if value.confirm != "" || command == nil {
+		t.Fatal("panic was not submitted")
 	}
 }
 

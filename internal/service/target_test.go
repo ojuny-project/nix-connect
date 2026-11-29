@@ -69,7 +69,7 @@ func TestTargetRejectsMalformedBlockDevices(t *testing.T) {
 
 func TestTargetIsLocalOnlyForUnknownCallers(t *testing.T) {
 	service, _ := newTestService(t)
-	if _, err := service.Target(peerContext("unpaired"), "peer"); err == nil || err.Error() != "service: peer is not paired" {
+	if _, err := service.Target(peerContext("unpaired"), "peer"); err == nil || err.Error() != "service: a management key is required" {
 		t.Fatalf("unexpected error %v", err)
 	}
 }

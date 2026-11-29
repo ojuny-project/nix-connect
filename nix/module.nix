@@ -3,15 +3,6 @@ let
   cfg = config.services.nix-connect;
   packages = import ./packages.nix { inherit pkgs; };
 
-  trustRecord = lib.optionalAttrs (cfg.prepairedFingerprint != "") {
-    ${cfg.prepairedFingerprint} = {
-      fingerprint = cfg.prepairedFingerprint;
-      publicKey = cfg.prepairedPublicKey;
-      hostname = "administration";
-      pairedAt = "1970-01-01T00:00:00Z";
-    };
-  };
-
   registrationRecord = lib.optionalAttrs (cfg.registration.repository != "") {
     repository = cfg.registration.repository;
     branch = cfg.registration.branch;
@@ -34,6 +25,7 @@ let
     "--account" cfg.initialAccount
     "--ssh-user" cfg.sshUser
     "--ssh-port" (toString cfg.sshPort)
+    "--authorized-keys-file" cfg.adminAuthorizedKeyFile
     "--pam-service" cfg.pamService
     "--discovery-auto=${lib.boolToString cfg.discovery.auto}"
     "--discovery-interval" (toString cfg.discovery.interval)
@@ -196,27 +188,16 @@ in
       default = true;
     };
 
-    prepairedFingerprint = lib.mkOption {
-      type = lib.types.str;
-      default = "";
-      description = "Administration device identity paired at image build time.";
-    };
-
-    prepairedPublicKey = lib.mkOption {
-      type = lib.types.str;
-      default = "";
-    };
-
     adminAuthorizedKey = lib.mkOption {
       type = lib.types.str;
       default = "";
-      description = "Administration SSH public key installed for the initial account.";
+      description = "Management SSH public key seeded into the manager key file on first start.";
     };
 
     adminAuthorizedKeyFile = lib.mkOption {
       type = lib.types.str;
-      default = "${cfg.stateDir}/admin_ssh.pub";
-      description = "File containing the administration SSH public key authorized for the initial account.";
+      default = "${cfg.stateDir}/admin_authorized_keys";
+      description = "File that sshd reads for accepted management keys. The daemon rewrites it on pairing, re-deploy and panic.";
     };
 
     registration = {
@@ -242,25 +223,46 @@ in
   config = lib.mkIf cfg.enable {
     users.groups.nix-connect = { };
 
+    security.polkit.enable = true;
+
+    environment.etc."polkit-1/actions/org.ojuny.nixconnect.panic.policy".text = ''
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+       "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+      <policyconfig>
+        <vendor>nix-connect</vendor>
+        <action id="org.ojuny.nixconnect.panic">
+          <description>Remove every manager key from this device</description>
+          <message>Authentication is required to stop this device from being managed</message>
+          <defaults>
+            <allow_any>no</allow_any>
+            <allow_inactive>no</allow_inactive>
+            <allow_active>auth_admin_keep</allow_active>
+          </defaults>
+        </action>
+      </policyconfig>
+    '';
+
     systemd.services.nix-connect = {
       description = "nix-connect daemon";
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
+      path = [ pkgs.polkit ];
       preStart = lib.concatStringsSep "\n" (
-        lib.optional (cfg.prepairedFingerprint != "") ''
-          if [ ! -e ${cfg.stateDir}/trust.json ]; then
-            cat > ${cfg.stateDir}/trust.json <<'EOF'
-${builtins.toJSON trustRecord}
-EOF
-            chmod 0600 ${cfg.stateDir}/trust.json
+        lib.optional (cfg.adminAuthorizedKey != "") ''
+          if [ ! -e ${cfg.adminAuthorizedKeyFile} ]; then
+            install -m 0644 /dev/null ${cfg.adminAuthorizedKeyFile}
+            cat > ${cfg.adminAuthorizedKeyFile} <<'EOF'
+          ${cfg.adminAuthorizedKey}
+          EOF
           fi
         ''
         ++ lib.optional (cfg.registration.repository != "" && cfg.registration.host != "") ''
           if [ ! -e ${cfg.stateDir}/registration.json ]; then
             cat > ${cfg.stateDir}/registration.json <<'EOF'
-${builtins.toJSON registrationRecord}
-EOF
+          ${builtins.toJSON registrationRecord}
+          EOF
             chmod 0600 ${cfg.stateDir}/registration.json
           fi
         ''
@@ -277,19 +279,9 @@ EOF
 
     users.users = lib.genAttrs (lib.unique (cfg.members ++ [ cfg.initialAccount ])) (name: {
       extraGroups = [ "nix-connect" ];
-      openssh.authorizedKeys.keys = lib.filter (key: key != "") (
-        lib.unique (
-          lib.optional (name == cfg.initialAccount && cfg.adminAuthorizedKey != "") cfg.adminAuthorizedKey
-          ++ lib.optional
-            (
-              name == cfg.initialAccount
-              && cfg.adminAuthorizedKeyFile != ""
-              && builtins.pathExists cfg.adminAuthorizedKeyFile
-            )
-            (lib.trim (builtins.readFile cfg.adminAuthorizedKeyFile))
-        )
-      );
     });
+
+    services.openssh.authorizedKeysFiles = lib.optional (cfg.adminAuthorizedKeyFile != "") cfg.adminAuthorizedKeyFile;
 
     networking.firewall = lib.mkIf cfg.openFirewall {
       allowedTCPPorts = [ cfg.infoPort cfg.controlPort ];

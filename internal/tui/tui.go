@@ -36,12 +36,18 @@ type model struct {
 	form        *form
 	message     string
 	trustView   bool
-	trust       []trust.Record
+	keysView    bool
+	managers    []trust.Manager
+	targets     []trust.Target
+	keys        []httpapi.KeyInfo
 	pending     []pairing.Request
 	trustCursor int
+	keyCursor   int
+	marked      map[string]bool
 	confirm     string
 	pairTarget  string
 	pair        *httpapi.PairResponse
+	share       *httpapi.KeyShareStartResponse
 	jobsView    bool
 	jobList     []jobs.Job
 	jobCursor   int
@@ -66,12 +72,14 @@ type form struct {
 }
 
 type loadedMsg struct {
-	devices []httpapi.Device
-	status  httpapi.Status
-	jobs    []jobs.Job
-	trust   []trust.Record
-	pending []pairing.Request
-	err     error
+	devices  []httpapi.Device
+	status   httpapi.Status
+	jobs     []jobs.Job
+	managers []trust.Manager
+	targets  []trust.Target
+	keys     []httpapi.KeyInfo
+	pending  []pairing.Request
+	err      error
 }
 
 type actionMsg struct {
@@ -80,9 +88,15 @@ type actionMsg struct {
 }
 
 type trustMsg struct {
-	records []trust.Record
-	pending []pairing.Request
-	err     error
+	managers []trust.Manager
+	targets  []trust.Target
+	pending  []pairing.Request
+	err      error
+}
+
+type keysMsg struct {
+	keys []httpapi.KeyInfo
+	err  error
 }
 
 type jobsMsg struct {
@@ -97,7 +111,7 @@ type targetMsg struct {
 }
 
 func Run(client *httpapi.Client) error {
-	program := tea.NewProgram(model{client: client}, tea.WithAltScreen())
+	program := tea.NewProgram(model{client: client, marked: make(map[string]bool)}, tea.WithAltScreen())
 	_, err := program.Run()
 	return err
 }
@@ -139,7 +153,15 @@ func loadNow(client *httpapi.Client, timeout time.Duration) tea.Msg {
 	if err != nil {
 		return loadedMsg{err: err}
 	}
-	records, err := client.TrustRecords(ctx)
+	managers, err := client.Managers(ctx)
+	if err != nil {
+		return loadedMsg{err: err}
+	}
+	targets, err := client.Targets(ctx)
+	if err != nil {
+		return loadedMsg{err: err}
+	}
+	keys, err := client.Keys(ctx)
 	if err != nil {
 		return loadedMsg{err: err}
 	}
@@ -148,11 +170,13 @@ func loadNow(client *httpapi.Client, timeout time.Duration) tea.Msg {
 		return loadedMsg{err: err}
 	}
 	return loadedMsg{
-		devices: devices,
-		status:  status,
-		jobs:    jobList,
-		trust:   records,
-		pending: pending,
+		devices:  devices,
+		status:   status,
+		jobs:     jobList,
+		managers: managers,
+		targets:  targets,
+		keys:     keys,
+		pending:  pending,
 	}
 }
 
@@ -160,29 +184,63 @@ func loadTrust(client *httpapi.Client) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		records, err := client.TrustRecords(ctx)
+		managers, err := client.Managers(ctx)
+		if err != nil {
+			return trustMsg{err: err}
+		}
+		targets, err := client.Targets(ctx)
 		if err != nil {
 			return trustMsg{err: err}
 		}
 		pending, err := client.PairPending(ctx)
-		return trustMsg{records: records, pending: pending, err: err}
+		return trustMsg{managers: managers, targets: targets, pending: pending, err: err}
 	}
 }
 
-func revokeTrust(client *httpapi.Client, fingerprint string) tea.Cmd {
+func loadKeys(client *httpapi.Client) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		keys, err := client.Keys(ctx)
+		return keysMsg{keys: keys, err: err}
+	}
+}
+
+func removeManager(client *httpapi.Client, fingerprint string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := client.RevokeTrust(ctx, fingerprint); err != nil {
+		if err := client.RemoveManager(ctx, fingerprint); err != nil {
 			return trustMsg{err: err}
 		}
-		records, err := client.TrustRecords(ctx)
-		if err != nil {
-			return trustMsg{err: err}
-		}
-		pending, err := client.PairPending(ctx)
-		return trustMsg{records: records, pending: pending, err: err}
+		return loadTrustNow(client)
 	}
+}
+
+func removeTarget(client *httpapi.Client, fingerprint string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := client.RemoveTarget(ctx, fingerprint); err != nil {
+			return trustMsg{err: err}
+		}
+		return loadTrustNow(client)
+	}
+}
+
+func loadTrustNow(client *httpapi.Client) trustMsg {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	managers, err := client.Managers(ctx)
+	if err != nil {
+		return trustMsg{err: err}
+	}
+	targets, err := client.Targets(ctx)
+	if err != nil {
+		return trustMsg{err: err}
+	}
+	pending, err := client.PairPending(ctx)
+	return trustMsg{managers: managers, targets: targets, pending: pending, err: err}
 }
 
 func confirmPair(client *httpapi.Client, request pairing.Request) tea.Cmd {
@@ -192,12 +250,18 @@ func confirmPair(client *httpapi.Client, request pairing.Request) tea.Cmd {
 		if err := client.PairConfirm(ctx, httpapi.PairConfirmRequest{ID: request.ID, Code: request.Code}); err != nil {
 			return trustMsg{err: err}
 		}
-		records, err := client.TrustRecords(ctx)
-		if err != nil {
-			return trustMsg{err: err}
+		return loadTrustNow(client)
+	}
+}
+
+func selectKey(client *httpapi.Client, fingerprint string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := client.SelectKey(ctx, fingerprint); err != nil {
+			return actionMsg{err: err}
 		}
-		pending, err := client.PairPending(ctx)
-		return trustMsg{records: records, pending: pending, err: err}
+		return actionMsg{message: "selected key " + fingerprint}
 	}
 }
 
@@ -254,15 +318,59 @@ func resetRegistration(client *httpapi.Client) tea.Cmd {
 	}
 }
 
-func rotateAdminKey(client *httpapi.Client) tea.Cmd {
+func rotateKey(client *httpapi.Client) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		publicKey, err := client.RotateAdminKey(ctx)
+		fingerprint, err := client.RotateKey(ctx)
 		if err != nil {
 			return actionMsg{err: err}
 		}
-		return actionMsg{message: "administration key rotated: " + truncate(publicKey, 40)}
+		return actionMsg{message: "created and selected " + fingerprint + "; old keys are kept, run key redeploy to install it"}
+	}
+}
+
+func panicKeys(client *httpapi.Client) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := client.Panic(ctx); err != nil {
+			return actionMsg{err: err}
+		}
+		return actionMsg{message: "every manager key was removed; only this device's own keys remain"}
+	}
+}
+
+func shareStart(client *httpapi.Client) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		response, err := client.ShareStart(ctx)
+		if err != nil {
+			return actionMsg{err: err}
+		}
+		return actionMsg{message: fmt.Sprintf(
+			"share secret %s, code %s; on the other device run: nixconnect key receive <this-host> %s",
+			response.Secret, response.Code, response.Secret,
+		)}
+	}
+}
+
+func redeployKeys(client *httpapi.Client, ids []string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		failures := []string{}
+		for _, id := range ids {
+			if err := client.RedeployKeys(ctx, id, httpapi.RedeployRequest{}); err != nil {
+				failures = append(failures, id+": "+err.Error())
+				continue
+			}
+		}
+		if len(failures) > 0 {
+			return actionMsg{err: fmt.Errorf("re-deploy failed for %s", strings.Join(failures, "; "))}
+		}
+		return actionMsg{message: fmt.Sprintf("selected key installed on %d devices", len(ids))}
 	}
 }
 
@@ -284,6 +392,7 @@ func newForm(kind string) *form {
 		"unregister": {"consent password"},
 		"publish":    {"new remote", "branch", "consent password"},
 		"iso":        {"output link"},
+		"receive":    {"sharing device", "share secret"},
 	}[kind]
 	value := &form{
 		kind:    kind,
@@ -300,6 +409,10 @@ func newForm(kind string) *form {
 	if kind == "deploy" || kind == "register" {
 		value.values[1] = "main"
 		value.values[2] = "host"
+	}
+	if kind == "receive" {
+		value.hints[0] = "hostname or address of the device that runs key share"
+		value.hints[1] = "the one-time secret printed there"
 	}
 	return value
 }
@@ -365,7 +478,7 @@ func newRegisterForm(device httpapi.Device, status httpapi.Status) *form {
 
 func (f *form) displayValue(index int) string {
 	value := f.values[index]
-	if strings.Contains(strings.ToLower(f.labels[index]), "password") {
+	if strings.Contains(strings.ToLower(f.labels[index]), "password") || strings.Contains(strings.ToLower(f.labels[index]), "secret") {
 		if value == "" {
 			return ""
 		}
@@ -447,6 +560,23 @@ func (m model) selected() (httpapi.Device, bool) {
 	return m.devices[m.cursor], true
 }
 
+// selectedTargets returns the marked devices in list order, or the cursor device.
+func (m model) selectedTargets() []httpapi.Device {
+	if len(m.marked) > 0 {
+		result := make([]httpapi.Device, 0, len(m.marked))
+		for _, device := range m.devices {
+			if m.marked[device.ID] {
+				result = append(result, device)
+			}
+		}
+		return result
+	}
+	if device, ok := m.selected(); ok {
+		return []httpapi.Device{device}
+	}
+	return nil
+}
+
 func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
 	case tea.KeyMsg:
@@ -456,6 +586,9 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if m.trustView {
 			return m.updateTrust(message)
 		}
+		if m.keysView {
+			return m.updateKeys(message)
+		}
 		if m.form != nil {
 			return m.updateForm(message)
 		}
@@ -464,7 +597,9 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.devices = message.devices
 		m.status = message.status
 		m.jobList = message.jobs
-		m.trust = message.trust
+		m.managers = message.managers
+		m.targets = message.targets
+		m.keys = message.keys
 		m.pending = message.pending
 		m.err = message.err
 		if m.cursor >= len(m.devices) && len(m.devices) > 0 {
@@ -473,18 +608,29 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if m.jobCursor >= len(m.jobList) && len(m.jobList) > 0 {
 			m.jobCursor = len(m.jobList) - 1
 		}
-		if m.trustCursor >= len(m.pending)+len(m.trust) && len(m.pending)+len(m.trust) > 0 {
-			m.trustCursor = len(m.pending) + len(m.trust) - 1
+		if m.trustCursor >= len(m.pending)+len(m.managers)+len(m.targets) && len(m.pending)+len(m.managers)+len(m.targets) > 0 {
+			m.trustCursor = len(m.pending) + len(m.managers) + len(m.targets) - 1
+		}
+		if m.keyCursor >= len(m.keys) && len(m.keys) > 0 {
+			m.keyCursor = len(m.keys) - 1
 		}
 	case tea.WindowSizeMsg:
 		m.width = message.Width
 		m.height = message.Height
 	case trustMsg:
-		m.trust = message.records
+		m.managers = message.managers
+		m.targets = message.targets
 		m.pending = message.pending
 		m.err = message.err
-		if m.trustCursor >= len(m.pending)+len(m.trust) && len(m.pending)+len(m.trust) > 0 {
-			m.trustCursor = len(m.pending) + len(m.trust) - 1
+		total := len(m.pending) + len(m.managers) + len(m.targets)
+		if m.trustCursor >= total && total > 0 {
+			m.trustCursor = total - 1
+		}
+	case keysMsg:
+		m.keys = message.keys
+		m.err = message.err
+		if m.keyCursor >= len(m.keys) && len(m.keys) > 0 {
+			m.keyCursor = len(m.keys) - 1
 		}
 	case jobsMsg:
 		m.jobList = message.list
@@ -525,11 +671,51 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.confirm = ""
 		m.message = ""
 		return m, loadTrust(m.client)
+	case "L":
+		m.keysView = true
+		m.confirm = ""
+		m.message = ""
+		return m, loadKeys(m.client)
 	case "J":
 		m.jobsView = true
 		m.confirm = ""
 		m.message = ""
 		return m, loadJobs(m.client)
+	case " ":
+		m.confirm = ""
+		if device, ok := m.selected(); ok && !device.Self {
+			if m.marked == nil {
+				m.marked = make(map[string]bool)
+			}
+			if m.marked[device.ID] {
+				delete(m.marked, device.ID)
+			} else {
+				m.marked[device.ID] = true
+			}
+			if m.cursor < len(m.devices)-1 {
+				m.cursor++
+			}
+		}
+	case "e":
+		m.confirm = ""
+		devices := m.selectedTargets()
+		if len(devices) == 0 {
+			return m, nil
+		}
+		ids := make([]string, 0, len(devices))
+		for _, device := range devices {
+			ids = append(ids, device.ID)
+		}
+		m.marked = make(map[string]bool)
+		return m, redeployKeys(m.client, ids)
+	case "!":
+		if m.confirm != "panic" {
+			m.confirm = "panic"
+			m.message = "press ! again to remove every manager key from this device; this cannot be undone remotely"
+			return m, nil
+		}
+		m.confirm = ""
+		return m, panicKeys(m.client)
 	case "R":
 		if m.confirm != "reset" {
 			m.confirm = "reset"
@@ -541,32 +727,17 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "K":
 		if m.confirm != "rotate" {
 			m.confirm = "rotate"
-			m.message = "press K again to rotate the administration key; existing ISOs become invalid"
+			m.message = "press K again to create and select a new management key; old keys are kept"
 			return m, nil
 		}
 		m.confirm = ""
-		return m, rotateAdminKey(m.client)
+		return m, rotateKey(m.client)
 	case "S":
-		device, ok := m.selected()
-		if !ok {
-			return m, nil
-		}
-		if m.confirm != "share:"+device.ID {
-			m.confirm = "share:" + device.ID
-			m.message = fmt.Sprintf("key sharing code %s; press S again to import the administration key from %s",
-				pairing.Code(m.status.ID, device.ID), device.Hostname)
-			return m, nil
-		}
 		m.confirm = ""
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		publicKey, err := m.client.ImportSharedKey(ctx, device.ID)
-		if err != nil {
-			m.err = err
-			return m, nil
-		}
-		m.err = nil
-		m.message = "administration key imported: " + truncate(publicKey, 40)
+		return m, shareStart(m.client)
+	case "V":
+		m.confirm = ""
+		m.form = newForm("receive")
 	case "up", "k":
 		m.confirm = ""
 		if m.cursor > 0 {
@@ -625,7 +796,7 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.message = "pairing confirmed for " + device.Hostname
 			m.pair = nil
 			m.pairTarget = ""
-			return m, nil
+			return m, load(m.client)
 		}
 		response, err := m.client.PairStart(ctx, httpapi.PairRequest{PeerID: device.ID})
 		if err != nil {
@@ -636,7 +807,7 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.pair = &response
 		m.pairTarget = device.ID
 		m.message = fmt.Sprintf(
-			"pairing code %s for %s\nNothing pops up on the other device. There, open the trust view (t) or run `nixconnect pair pending`, then confirm with this code.\nHere, press P again to confirm.",
+			"pairing code %s for %s\nThis device becomes the manager. On the target, open the trust view (t) and press c, then press P here again.",
 			response.Code,
 			fallback(device.Hostname, device.ID),
 		)
@@ -683,7 +854,7 @@ func (m model) updateTrust(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "down", "j":
 		m.confirm = ""
-		if m.trustCursor < len(m.pending)+len(m.trust)-1 {
+		if m.trustCursor < len(m.pending)+len(m.managers)+len(m.targets)-1 {
 			m.trustCursor++
 		}
 	case "c":
@@ -694,17 +865,75 @@ func (m model) updateTrust(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, confirmPair(m.client, m.pending[m.trustCursor])
 	case "x", "delete":
 		index := m.trustCursor - len(m.pending)
-		if index < 0 || index >= len(m.trust) {
+		if index < 0 {
 			return m, nil
 		}
-		fingerprint := m.trust[index].Fingerprint
-		if m.confirm != "revoke:"+fingerprint {
-			m.confirm = "revoke:" + fingerprint
-			m.message = "press x again to revoke " + fingerprint
+		if index < len(m.managers) {
+			fingerprint := m.managers[index].Fingerprint
+			if m.confirm != "manager:"+fingerprint {
+				m.confirm = "manager:" + fingerprint
+				m.message = "press x again to remove the manager key " + fingerprint
+				return m, nil
+			}
+			m.confirm = ""
+			return m, removeManager(m.client, fingerprint)
+		}
+		index -= len(m.managers)
+		if index >= len(m.targets) {
+			return m, nil
+		}
+		fingerprint := m.targets[index].Fingerprint
+		if m.confirm != "target:"+fingerprint {
+			m.confirm = "target:" + fingerprint
+			m.message = "press x again to forget the managed device " + fingerprint
 			return m, nil
 		}
 		m.confirm = ""
-		return m, revokeTrust(m.client, fingerprint)
+		return m, removeTarget(m.client, fingerprint)
+	}
+	return m, nil
+}
+
+func (m model) updateKeys(message tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch message.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "esc", "L":
+		m.keysView = false
+		m.confirm = ""
+		return m, nil
+	case "r":
+		m.confirm = ""
+		return m, loadKeys(m.client)
+	case "up", "k":
+		m.confirm = ""
+		if m.keyCursor > 0 {
+			m.keyCursor--
+		}
+	case "down", "j":
+		m.confirm = ""
+		if m.keyCursor < len(m.keys)-1 {
+			m.keyCursor++
+		}
+	case "enter", "s":
+		if len(m.keys) == 0 || m.keyCursor < 0 || m.keyCursor >= len(m.keys) {
+			return m, nil
+		}
+		return m, selectKey(m.client, m.keys[m.keyCursor].Fingerprint)
+	case "K":
+		if m.confirm != "rotate" {
+			m.confirm = "rotate"
+			m.message = "press K again to create and select a new management key; old keys are kept"
+			return m, nil
+		}
+		m.confirm = ""
+		return m, rotateKey(m.client)
+	case "S":
+		m.confirm = ""
+		return m, shareStart(m.client)
+	case "V":
+		m.confirm = ""
+		m.form = newForm("receive")
 	}
 	return m, nil
 }
@@ -826,8 +1055,23 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 			return actionMsg{message: "job " + job + " -> " + destination}
 		}
 	}
-	device, ok := m.selected()
-	if !ok {
+	if m.form.kind == "receive" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		response, err := m.client.ReceiveKey(ctx, httpapi.KeyReceiveRequest{
+			Address: m.form.values[0],
+			Secret:  m.form.values[1],
+		})
+		m.form = nil
+		if err != nil {
+			return m, func() tea.Msg { return actionMsg{err: err} }
+		}
+		return m, func() tea.Msg {
+			return actionMsg{message: fmt.Sprintf("imported %s from %s; compare code %s", response.PublicKey, response.Source, response.Code)}
+		}
+	}
+	devices := m.selectedTargets()
+	if len(devices) == 0 {
 		m.err = fmt.Errorf("select a device first")
 		m.form = nil
 		return m, nil
@@ -835,44 +1079,56 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	values := m.form.values
-	var err error
-	var job string
-	switch m.form.kind {
-	case "deploy":
-		job, err = m.client.Deploy(ctx, device.ID, httpapi.DeployRequest{
-			Repository: values[deployRepository],
-			Branch:     values[deployBranch],
-			Host:       values[deployHost],
-			Disk:       values[deployDisk],
-			Account:    values[deployAccount],
-			Password:   values[deployPassword],
-			Firmware:   values[deployFirmware],
-		})
-	case "update":
-		job, err = m.client.Update(ctx, device.ID, httpapi.UpdateRequest{Password: values[0]})
-	case "register":
-		err = m.client.Register(ctx, device.ID, httpapi.RegisterRequest{
-			Repository: values[0],
-			Branch:     values[1],
-			Host:       values[2],
-			Account:    values[3],
-			Password:   values[4],
-		})
-	case "unregister":
-		err = m.client.Unregister(ctx, device.ID, values[0])
-	case "publish":
-		job, err = m.client.Publish(ctx, httpapi.PublishRequest{
-			RemoteURL: values[0],
-			Branch:    values[1],
-			Password:  values[2],
-		})
-	}
+	kind := m.form.kind
 	m.form = nil
-	if err != nil {
-		return m, func() tea.Msg { return actionMsg{err: err} }
+	var failures []string
+	var lastJob string
+	for _, device := range devices {
+		var err error
+		var job string
+		switch kind {
+		case "deploy":
+			job, err = m.client.Deploy(ctx, device.ID, httpapi.DeployRequest{
+				Repository: values[deployRepository],
+				Branch:     values[deployBranch],
+				Host:       values[deployHost],
+				Disk:       values[deployDisk],
+				Account:    values[deployAccount],
+				Password:   values[deployPassword],
+				Firmware:   values[deployFirmware],
+			})
+		case "update":
+			job, err = m.client.Update(ctx, device.ID, httpapi.UpdateRequest{Password: values[0]})
+		case "register":
+			err = m.client.Register(ctx, device.ID, httpapi.RegisterRequest{
+				Repository: values[0],
+				Branch:     values[1],
+				Host:       values[2],
+				Account:    values[3],
+				Password:   values[4],
+			})
+		case "unregister":
+			err = m.client.Unregister(ctx, device.ID, values[0])
+		case "publish":
+			job, err = m.client.Publish(ctx, httpapi.PublishRequest{
+				RemoteURL: values[0],
+				Branch:    values[1],
+				Password:  values[2],
+			})
+		}
+		if err != nil {
+			failures = append(failures, device.ID+": "+err.Error())
+			continue
+		}
+		if job != "" {
+			lastJob = job
+		}
 	}
-	if job != "" {
-		return m, func() tea.Msg { return actionMsg{message: "job " + job} }
+	if len(failures) > 0 {
+		return m, func() tea.Msg { return actionMsg{err: fmt.Errorf("%s", strings.Join(failures, "; "))} }
+	}
+	if lastJob != "" {
+		return m, func() tea.Msg { return actionMsg{message: "job " + lastJob} }
 	}
 	return m, func() tea.Msg { return actionMsg{message: "request accepted"} }
 }
@@ -883,142 +1139,13 @@ func (m model) View() string {
 		return m.viewFormScreen()
 	case m.trustView:
 		return m.viewTrustScreen()
+	case m.keysView:
+		return m.viewKeysScreen()
 	case m.jobsView:
 		return m.viewJobsScreen()
 	default:
 		return m.viewHome()
 	}
-}
-
-func (m model) viewJobs() string {
-	var builder strings.Builder
-	builder.WriteString(titleStyle.Render("Jobs"))
-	builder.WriteString("\n\n")
-	if m.err != nil {
-		builder.WriteString(errorStyle.Render(m.err.Error()))
-		builder.WriteString("\n\n")
-	}
-	if m.message != "" {
-		builder.WriteString(activeStyle.Render(m.message))
-		builder.WriteString("\n\n")
-	}
-	if len(m.jobList) == 0 {
-		builder.WriteString(dimStyle.Render("No jobs."))
-		builder.WriteString("\n")
-	}
-	for index, job := range m.jobList {
-		cursor := "  "
-		if index == m.jobCursor {
-			cursor = "> "
-		}
-		state := string(job.State)
-		if job.State == jobs.StateAwaitingConfirmation {
-			state = activeStyle.Render(state)
-		}
-		builder.WriteString(fmt.Sprintf("%s%-12s %-8s %-22s %-22s %s\n",
-			cursor,
-			truncate(job.ID, 12),
-			job.Kind,
-			truncate(job.Target, 22),
-			state,
-			job.Updated.Format("15:04:05"),
-		))
-	}
-	if len(m.jobList) > 0 {
-		job := m.jobList[m.jobCursor]
-		builder.WriteString("\n")
-		builder.WriteString(fmt.Sprintf("phase:  %s\n", job.Phase))
-		if job.Error != "" {
-			builder.WriteString(fmt.Sprintf("error:  %s\n", job.Error))
-		}
-		if !job.ConfirmDeadline.IsZero() {
-			builder.WriteString(fmt.Sprintf("confirm by: %s\n", job.ConfirmDeadline.Format("15:04:05")))
-		}
-	}
-	builder.WriteString("\n")
-	builder.WriteString(dimStyle.Render("c confirm   x cancel   r refresh   esc back   q quit"))
-	builder.WriteString("\n")
-	return builder.String()
-}
-
-func (m model) viewTrust() string {
-	var builder strings.Builder
-	builder.WriteString(titleStyle.Render("Trusted devices"))
-	builder.WriteString("\n\n")
-	if m.err != nil {
-		builder.WriteString(errorStyle.Render(m.err.Error()))
-		builder.WriteString("\n\n")
-	}
-	if m.message != "" {
-		builder.WriteString(activeStyle.Render(m.message))
-		builder.WriteString("\n\n")
-	}
-	if len(m.pending) == 0 && len(m.trust) == 0 {
-		builder.WriteString(dimStyle.Render("No pending pairings or paired devices."))
-		builder.WriteString("\n")
-	}
-	for index, request := range m.pending {
-		cursor := "  "
-		if index == m.trustCursor {
-			cursor = "> "
-		}
-		builder.WriteString(fmt.Sprintf("%s%-22s %-20s code %s  %s\n",
-			cursor,
-			truncate(request.ID, 22),
-			truncate(request.PeerID, 20),
-			request.Code,
-			request.Expires.Format("15:04"),
-		))
-	}
-	for offset, record := range m.trust {
-		index := len(m.pending) + offset
-		cursor := "  "
-		if index == m.trustCursor {
-			cursor = "> "
-		}
-		hostname := record.Hostname
-		if hostname == "" {
-			hostname = "-"
-		}
-		address := record.Address
-		if address == "" {
-			address = "-"
-		}
-		builder.WriteString(fmt.Sprintf("%s%-24s %-18s %-14s %s\n",
-			cursor,
-			truncate(record.Fingerprint, 24),
-			truncate(hostname, 18),
-			truncate(address, 14),
-			record.PairedAt.Format("2006-01-02 15:04"),
-		))
-	}
-	builder.WriteString("\n")
-	builder.WriteString(dimStyle.Render("c confirm pending   x revoke   r refresh   esc back   q quit"))
-	builder.WriteString("\n")
-	return builder.String()
-}
-
-func (m model) viewForm() string {
-	var builder strings.Builder
-	builder.WriteString(titleStyle.Render(strings.Title(m.form.kind)))
-	builder.WriteString("\n\n")
-	for index, label := range m.form.labels {
-		cursor := "  "
-		if index == m.form.index {
-			cursor = "> "
-		}
-		value := m.form.values[index]
-		if strings.Contains(strings.ToLower(label), "password") {
-			if value != "" {
-				value = strings.Repeat("*", len(value))
-			}
-		}
-		builder.WriteString(fmt.Sprintf("%s%-12s %s\n", cursor, label, value))
-	}
-	builder.WriteString("\n")
-	builder.WriteString(dimStyle.Render("tab next   enter next or submit   ctrl+s submit   esc cancel"))
-	builder.WriteString("\n")
-	return builder.String()
 }
 
 func truncate(value string, length int) string {

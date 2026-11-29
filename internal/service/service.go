@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,6 +17,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +33,12 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/registry"
 	"github.com/ojuny-project/nix-connect/internal/state"
 	"github.com/ojuny-project/nix-connect/internal/trust"
+)
+
+const (
+	// PanicAction is the polkit action required to remove every manager key.
+	PanicAction  = "org.ojuny.nixconnect.panic"
+	shareTimeout = 5 * time.Minute
 )
 
 type Service struct {
@@ -54,11 +63,14 @@ type Service struct {
 	PublishFunc func(ctx context.Context, jobID string, request httpapi.PublishRequest) error
 	ConfirmFunc func(ctx context.Context, job jobs.Job) error
 	ScanFunc    func(ctx context.Context) int
-	RotateAgent func(key ed25519.PrivateKey) error
+	SyncAgent   func(keys []ed25519.PrivateKey) error
 
 	remoteMutex sync.Mutex
 	remoteJobs  map[string]remoteJob
 	remotePairs map[string]remotePair
+
+	shareMutex sync.Mutex
+	shares     map[string]shareSession
 }
 
 type remoteJob struct {
@@ -72,11 +84,19 @@ type remotePair struct {
 	Expires  time.Time
 }
 
+type shareSession struct {
+	ID          string
+	Fingerprint string
+	PublicKey   string
+	Code        string
+	Expires     time.Time
+}
+
 func (s *Service) Status(ctx context.Context) httpapi.Status {
-	trusted := s.requireTrusted(ctx) == nil
+	managed := s.requireManager(ctx) == nil
 	s.pruneDiscovery()
 	record := s.Store.Registration
-	if !trusted {
+	if !managed {
 		record = registration.Record{}
 	}
 	return httpapi.Status{
@@ -87,17 +107,16 @@ func (s *Service) Status(ctx context.Context) httpapi.Status {
 		ControlPort:   s.Store.Config.ControlPort,
 		Account:       s.Store.Config.Account,
 		Peers:         s.Registry.Count(),
+		SelectedKey:   s.Store.SelectedFingerprint(),
+		Managers:      len(s.Store.Trust.ListManagers()),
+		Targets:       len(s.Store.Trust.ListTargets()),
 		Registration:  record,
 		MagicRollback: s.Store.Config.MagicRollback,
 	}
 }
 
 func (s *Service) Devices(ctx context.Context) []httpapi.Device {
-	trusted := s.requireTrusted(ctx) == nil
 	s.pruneDiscovery()
-	if trusted {
-		s.pinPrepaired()
-	}
 	result := []httpapi.Device{{
 		ID:         s.Store.Identity.Fingerprint(),
 		ShortID:    s.Store.Identity.ShortID(),
@@ -106,7 +125,7 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 		Kind:       s.Store.Config.Kind,
 		SSHPort:    s.Store.Config.SSHPort,
 		Registered: s.Store.Registration.Registered(),
-		Paired:     true,
+		Managed:    true,
 		Self:       true,
 		Online:     true,
 	}}
@@ -122,21 +141,21 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 			Job:        peer.Payload.Job,
 			SSHPort:    peer.Payload.SSHPort,
 			Registered: peer.Payload.Registered,
-			Paired:     s.Store.Trust.Has(peer.Payload.ID),
+			Managed:    s.Store.Trust.HasTarget(peer.Payload.ID),
 			Online:     true,
 			LastSeen:   peer.LastSeen,
 		})
 	}
-	for _, record := range s.Store.Trust.List() {
-		if seen[record.Fingerprint] {
+	for _, target := range s.Store.Trust.ListTargets() {
+		if seen[target.Fingerprint] {
 			continue
 		}
 		result = append(result, httpapi.Device{
-			ID:       record.Fingerprint,
-			ShortID:  shortID(record.Fingerprint),
-			Hostname: record.Hostname,
-			Address:  record.Address,
-			Paired:   true,
+			ID:       target.Fingerprint,
+			ShortID:  shortID(target.Fingerprint),
+			Hostname: target.Hostname,
+			Address:  target.Address,
+			Managed:  true,
 			Online:   false,
 		})
 	}
@@ -167,33 +186,8 @@ func (s *Service) ScanDiscovery(ctx context.Context) int {
 	return count
 }
 
-func (s *Service) pinPrepaired() {
-	self := s.Store.Identity.Fingerprint()
-	changed := false
-	for _, peer := range s.Registry.List() {
-		if peer.Payload.PrepairedWith != self || s.Store.Trust.Has(peer.Payload.ID) {
-			continue
-		}
-		if len(peer.Payload.PublicKey) != ed25519.PublicKeySize {
-			continue
-		}
-		s.Store.Trust.Add(trust.Record{
-			Fingerprint: peer.Payload.ID,
-			PublicKey:   identity.PublicKeyText(peer.Payload.PublicKey),
-			Hostname:    peer.Payload.Hostname,
-			Address:     peer.Address,
-		})
-		changed = true
-	}
-	if changed {
-		if err := s.Store.SaveTrust(); err != nil && s.Logger != nil {
-			s.Logger.Warn("could not persist prepaired trust", "error", err)
-		}
-	}
-}
-
 func (s *Service) Register(ctx context.Context, id string, request httpapi.RegisterRequest) error {
-	if err := s.requireTrusted(ctx); err != nil {
+	if err := s.requireManager(ctx); err != nil {
 		return err
 	}
 	if id != s.Store.Identity.Fingerprint() {
@@ -201,11 +195,7 @@ func (s *Service) Register(ctx context.Context, id string, request httpapi.Regis
 		if err != nil {
 			return err
 		}
-		if err := client.Register(ctx, id, request); err != nil {
-			return err
-		}
-		s.rememberPeerTrust(id)
-		return nil
+		return client.Register(ctx, id, request)
 	}
 	account := request.Account
 	if account == "" {
@@ -232,7 +222,7 @@ func (s *Service) Register(ctx context.Context, id string, request httpapi.Regis
 }
 
 func (s *Service) Unregister(ctx context.Context, id string, password string) error {
-	if err := s.requireTrusted(ctx); err != nil {
+	if err := s.requireManager(ctx); err != nil {
 		return err
 	}
 	if id != s.Store.Identity.Fingerprint() {
@@ -240,11 +230,7 @@ func (s *Service) Unregister(ctx context.Context, id string, password string) er
 		if err != nil {
 			return err
 		}
-		if err := client.Unregister(ctx, id, password); err != nil {
-			return err
-		}
-		s.rememberPeerTrust(id)
-		return nil
+		return client.Unregister(ctx, id, password)
 	}
 	if err := s.authorize(ctx, s.Store.Config.Account, password); err != nil {
 		return err
@@ -264,133 +250,338 @@ func (s *Service) ResetRegistration(ctx context.Context) error {
 	return s.Store.SaveRegistration()
 }
 
-func (s *Service) RotateAdminKey(ctx context.Context) (string, error) {
+func (s *Service) Keys(ctx context.Context) []httpapi.KeyInfo {
 	if err := s.requireLocal(ctx); err != nil {
-		return "", err
-	}
-	previous := s.Store.AdminKeyCopy()
-	key, err := s.Store.RotateAdminKey()
-	if err != nil {
-		return "", err
-	}
-	if s.RotateAgent != nil {
-		if err := s.RotateAgent(key); err != nil {
-			if restore := s.Store.SetAdminKey(previous); restore != nil {
-				return "", fmt.Errorf("service: restore administration key: %w", restore)
-			}
-			return "", err
-		}
-	}
-	publicKey, err := s.Store.AdminAuthorizedKey()
-	if err != nil {
-		return "", err
-	}
-	s.Store.Config.AdminAuthorizedKey = publicKey
-	if err := s.Store.SaveConfig(); err != nil {
-		return "", err
-	}
-	return publicKey, nil
-}
-
-func (s *Service) ImportSharedKey(ctx context.Context, peerID string) (string, error) {
-	if err := s.requireLocal(ctx); err != nil {
-		return "", err
-	}
-	if peerID == "" || peerID == s.Store.Identity.Fingerprint() {
-		return "", errors.New("service: a peer id is required")
-	}
-	if !s.Store.Trust.Has(peerID) {
-		return "", errors.New("service: peer is not paired")
-	}
-	client, err := s.remoteClient(peerID)
-	if err != nil {
-		return "", err
-	}
-	ephemeral, publicKey, err := pairing.NewEphemeral()
-	if err != nil {
-		return "", err
-	}
-	fingerprint := s.Store.Identity.Fingerprint()
-	envelope, err := client.ShareKey(ctx, httpapi.KeyShareRequest{PeerID: fingerprint, PeerPublicKey: publicKey})
-	if err != nil {
-		return "", err
-	}
-	pem, err := pairing.Open(ephemeral, envelope, pairing.Code(fingerprint, peerID))
-	if err != nil {
-		return "", err
-	}
-	private, err := state.ParseAdminKeyPEM(pem)
-	if err != nil {
-		return "", err
-	}
-	previous := s.Store.AdminKeyCopy()
-	if err := s.Store.SetAdminKey(private); err != nil {
-		return "", err
-	}
-	if s.RotateAgent != nil {
-		if err := s.RotateAgent(private); err != nil {
-			if restore := s.Store.SetAdminKey(previous); restore != nil {
-				return "", fmt.Errorf("service: restore administration key: %w", restore)
-			}
-			return "", err
-		}
-	}
-	public, err := s.Store.AdminAuthorizedKey()
-	if err != nil {
-		return "", err
-	}
-	s.Store.Config.AdminAuthorizedKey = public
-	if err := s.Store.SaveConfig(); err != nil {
-		return "", err
-	}
-	return public, nil
-}
-
-func (s *Service) TrustRecords(ctx context.Context) []trust.Record {
-	if err := s.requireTrusted(ctx); err != nil {
 		return nil
 	}
-	return s.Store.Trust.List()
+	return s.Store.ManagementKeys()
 }
 
-func (s *Service) RevokeTrust(ctx context.Context, fingerprint string) error {
-	if err := s.requireTrusted(ctx); err != nil {
+func (s *Service) SelectKey(ctx context.Context, fingerprint string) error {
+	if err := s.requireLocal(ctx); err != nil {
 		return err
 	}
-	if fingerprint == "" {
-		return errors.New("service: fingerprint is required")
+	if err := s.Store.SelectManagementKey(fingerprint); err != nil {
+		return err
 	}
-	caller := httpapi.Peer(ctx)
-	if caller != "" && caller != "local" && caller != fingerprint {
-		return errors.New("service: a peer can only revoke its own trust record")
+	if err := s.syncAgent(); err != nil {
+		return err
 	}
-	var notifyErr error
-	if caller == "local" && fingerprint != s.Store.Identity.Fingerprint() {
-		if _, ok := s.Registry.Get(fingerprint); ok {
-			client, err := s.remoteClient(fingerprint)
-			if err != nil {
-				notifyErr = err
-			} else if err := client.RevokeTrust(ctx, s.Store.Identity.Fingerprint()); err != nil {
-				notifyErr = err
-			}
+	return s.Store.RewriteAuthorizedKeys()
+}
+
+// RotateKey creates a new management key and selects it. The previous keys are
+// kept, so rotation alone never removes authority from a target.
+func (s *Service) RotateKey(ctx context.Context) (string, error) {
+	if err := s.requireLocal(ctx); err != nil {
+		return "", err
+	}
+	fingerprint, err := s.Store.GenerateManagementKey(true)
+	if err != nil {
+		return "", err
+	}
+	if err := s.syncAgent(); err != nil {
+		return "", err
+	}
+	if err := s.Store.RewriteAuthorizedKeys(); err != nil {
+		return "", err
+	}
+	return fingerprint, nil
+}
+
+// RedeployKeys installs the selected management public key on a target and
+// removes every other accepted manager key, keeping the target's own keys.
+func (s *Service) RedeployKeys(ctx context.Context, id string, request httpapi.RedeployRequest) error {
+	if err := s.requireManager(ctx); err != nil {
+		return err
+	}
+	key := strings.TrimSpace(request.PublicKey)
+	if key == "" {
+		selected, err := s.Store.SelectedAuthorizedKey()
+		if err != nil {
+			return err
 		}
+		key = selected
 	}
-	s.Store.Trust.Remove(fingerprint)
+	fingerprint, err := managementKeyFingerprint(key)
+	if err != nil {
+		return err
+	}
+	if id != s.Store.Identity.Fingerprint() {
+		client, err := s.remoteClient(id)
+		if err != nil {
+			return err
+		}
+		return client.RedeployKeys(ctx, id, httpapi.RedeployRequest{PublicKey: key})
+	}
+	removed := s.managerKeyLines()
+	s.Store.Trust.SetManagers([]trust.Manager{{
+		Fingerprint: fingerprint,
+		PublicKey:   key,
+		Source:      "redeploy",
+	}})
+	if err := s.Store.RewriteAuthorizedKeys(); err != nil {
+		return err
+	}
 	if err := s.Store.SaveTrust(); err != nil {
 		return err
 	}
-	if notifyErr != nil {
-		return fmt.Errorf("service: revoked locally but the peer was not notified: %w", notifyErr)
+	return s.Store.RemoveSystemAuthorizedKeys(s.staleManagerLines(removed, key))
+}
+
+// Panic removes every accepted manager key, leaving only this device's own
+// keys. It requires a local caller and a polkit authorization. It cannot be
+// undone remotely: the device must be paired again from a management key.
+func (s *Service) Panic(ctx context.Context) error {
+	if err := s.requireLocal(ctx); err != nil {
+		return err
 	}
-	return nil
+	if s.Gate != nil {
+		_, _, pid, ok := httpapi.Owner(ctx)
+		if !ok {
+			return errors.New("service: the calling process is unknown")
+		}
+		if err := s.Gate.AuthorizePolkit(ctx, PanicAction, pid); err != nil {
+			return err
+		}
+	}
+	removed := s.managerKeyLines()
+	s.Store.Trust.SetManagers(nil)
+	if err := s.Store.RewriteAuthorizedKeys(); err != nil {
+		return err
+	}
+	if err := s.Store.SaveTrust(); err != nil {
+		return err
+	}
+	return s.Store.RemoveSystemAuthorizedKeys(removed)
+}
+
+func (s *Service) managerKeyLines() []string {
+	managers := s.Store.Trust.ListManagers()
+	lines := make([]string, 0, len(managers))
+	for _, manager := range managers {
+		lines = append(lines, manager.PublicKey)
+	}
+	return lines
+}
+
+// staleManagerLines filters out lines that are still authorized after a change.
+func (s *Service) staleManagerLines(previous []string, keep ...string) []string {
+	kept := make(map[string]bool, len(keep))
+	for _, line := range keep {
+		kept[strings.TrimSpace(line)] = true
+	}
+	for _, line := range s.Store.OwnAuthorizedKeys() {
+		kept[line] = true
+	}
+	result := make([]string, 0, len(previous))
+	for _, line := range previous {
+		if !kept[strings.TrimSpace(line)] {
+			result = append(result, line)
+		}
+	}
+	return result
+}
+
+func (s *Service) ShareStart(ctx context.Context) (httpapi.KeyShareStartResponse, error) {
+	if err := s.requireLocal(ctx); err != nil {
+		return httpapi.KeyShareStartResponse{}, err
+	}
+	fingerprint := s.Store.SelectedFingerprint()
+	publicKey, err := s.Store.SelectedAuthorizedKey()
+	if err != nil {
+		return httpapi.KeyShareStartResponse{}, err
+	}
+	idBytes := make([]byte, 8)
+	if _, err := rand.Read(idBytes); err != nil {
+		return httpapi.KeyShareStartResponse{}, err
+	}
+	secretBytes := make([]byte, 20)
+	if _, err := rand.Read(secretBytes); err != nil {
+		return httpapi.KeyShareStartResponse{}, err
+	}
+	secret := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secretBytes))
+	session := shareSession{
+		ID:          fmt.Sprintf("%x", idBytes),
+		Fingerprint: fingerprint,
+		PublicKey:   publicKey,
+		Code:        pairing.Code(s.Store.Identity.Fingerprint(), fingerprint),
+		Expires:     time.Now().Add(shareTimeout),
+	}
+	s.shareMutex.Lock()
+	if s.shares == nil {
+		s.shares = make(map[string]shareSession)
+	}
+	s.shares[secret] = session
+	s.shareMutex.Unlock()
+	return httpapi.KeyShareStartResponse{
+		ID:      session.ID,
+		Secret:  secret,
+		Code:    session.Code,
+		Expires: session.Expires,
+	}, nil
+}
+
+// ShareClaim serves one pending share session. It is reachable without trust:
+// the one-time secret in the request is the only authenticator, and the sealed
+// key can only be opened by the holder of the matching ephemeral private key.
+func (s *Service) ShareClaim(ctx context.Context, request httpapi.KeyShareClaimRequest) (httpapi.KeyShareClaimResponse, error) {
+	secret := strings.TrimSpace(request.Secret)
+	if secret == "" || request.Ephemeral == "" {
+		return httpapi.KeyShareClaimResponse{}, errors.New("service: secret and ephemeral key are required")
+	}
+	session, ok := s.takeShare(secret)
+	if !ok {
+		return httpapi.KeyShareClaimResponse{}, errors.New("service: unknown or expired sharing secret")
+	}
+	recipient, err := base64.StdEncoding.DecodeString(request.Ephemeral)
+	if err != nil {
+		return httpapi.KeyShareClaimResponse{}, errors.New("service: invalid ephemeral key")
+	}
+	pem, err := s.Store.ManagementKeyPEM(session.Fingerprint)
+	if err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	envelope, err := pairing.Seal(recipient, pem, secret)
+	if err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	return httpapi.KeyShareClaimResponse{
+		Envelope:  envelope,
+		SourceID:  s.Store.Identity.Fingerprint(),
+		Source:    s.hostname(),
+		PublicKey: session.PublicKey,
+		Code:      session.Code,
+	}, nil
+}
+
+// ShareReceive claims a share session from another device, imports the key into
+// the local key set and leaves the selection unchanged.
+func (s *Service) ShareReceive(ctx context.Context, request httpapi.KeyReceiveRequest) (httpapi.KeyShareClaimResponse, error) {
+	if err := s.requireLocal(ctx); err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	address := strings.TrimSpace(request.Address)
+	secret := strings.TrimSpace(request.Secret)
+	if address == "" || secret == "" {
+		return httpapi.KeyShareClaimResponse{}, errors.New("service: an address and a sharing secret are required")
+	}
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		address = net.JoinHostPort(address, "5061")
+	}
+	ephemeral, publicKey, err := pairing.NewEphemeral()
+	if err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	certificate, err := s.Store.Identity.TLSCertificate()
+	if err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	config := &tls.Config{
+		Certificates:       []tls.Certificate{certificate},
+		InsecureSkipVerify: true,
+		MinVersion:         tls.VersionTLS13,
+	}
+	client := httpapi.NewRemote(address, config, nil)
+	response, err := client.ShareClaim(ctx, httpapi.KeyShareClaimRequest{Secret: secret, Ephemeral: publicKey})
+	if err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	pem, err := pairing.Open(ephemeral, response.Envelope, secret)
+	if err != nil {
+		return httpapi.KeyShareClaimResponse{}, errors.New("service: the shared key could not be opened")
+	}
+	private, err := state.ParseManagementKeyPEM(pem)
+	if err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	line, err := authorizedKeyLine(private)
+	if err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	if response.PublicKey != "" && line != response.PublicKey {
+		return httpapi.KeyShareClaimResponse{}, errors.New("service: the shared key does not match the advertised public key")
+	}
+	if _, err := s.Store.AddManagementKey(private, false); err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	if err := s.syncAgent(); err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	if err := s.Store.RewriteAuthorizedKeys(); err != nil {
+		return httpapi.KeyShareClaimResponse{}, err
+	}
+	response.PublicKey = line
+	response.Code = pairing.Code(response.SourceID, sshKeyFingerprint(line))
+	return response, nil
+}
+
+func (s *Service) takeShare(secret string) (shareSession, bool) {
+	s.shareMutex.Lock()
+	defer s.shareMutex.Unlock()
+	session, ok := s.shares[secret]
+	if !ok {
+		return shareSession{}, false
+	}
+	delete(s.shares, secret)
+	if time.Now().After(session.Expires) {
+		return shareSession{}, false
+	}
+	return session, true
+}
+
+func (s *Service) Managers(ctx context.Context) []trust.Manager {
+	if err := s.requireLocal(ctx); err != nil {
+		return nil
+	}
+	return s.Store.Trust.ListManagers()
+}
+
+func (s *Service) Targets(ctx context.Context) []trust.Target {
+	if err := s.requireLocal(ctx); err != nil {
+		return nil
+	}
+	return s.Store.Trust.ListTargets()
+}
+
+func (s *Service) RemoveManager(ctx context.Context, fingerprint string) error {
+	if err := s.requireLocal(ctx); err != nil {
+		return err
+	}
+	if fingerprint == "" {
+		return errors.New("service: a key fingerprint is required")
+	}
+	removed := ""
+	if manager, ok := s.Store.Trust.Manager(fingerprint); ok {
+		removed = manager.PublicKey
+	}
+	s.Store.Trust.RemoveManager(fingerprint)
+	if err := s.Store.RewriteAuthorizedKeys(); err != nil {
+		return err
+	}
+	if err := s.Store.SaveTrust(); err != nil {
+		return err
+	}
+	return s.Store.RemoveSystemAuthorizedKeys(s.staleManagerLines([]string{removed}))
+}
+
+func (s *Service) RemoveTarget(ctx context.Context, fingerprint string) error {
+	if err := s.requireLocal(ctx); err != nil {
+		return err
+	}
+	if fingerprint == "" {
+		return errors.New("service: a device fingerprint is required")
+	}
+	s.Store.Trust.RemoveTarget(fingerprint)
+	return s.Store.SaveTrust()
 }
 
 func (s *Service) Deploy(ctx context.Context, id string, request httpapi.DeployRequest) (string, error) {
-	if err := s.requireTrusted(ctx); err != nil {
+	if err := s.requireManager(ctx); err != nil {
 		return "", err
 	}
 	if request.AdminKey == "" {
-		if key, err := s.Store.AdminAuthorizedKey(); err == nil {
+		if key, err := s.Store.SelectedAuthorizedKey(); err == nil {
 			request.AdminKey = key
 		}
 	}
@@ -403,7 +594,6 @@ func (s *Service) Deploy(ctx context.Context, id string, request httpapi.DeployR
 		if err != nil {
 			return "", err
 		}
-		s.rememberPeerTrust(id)
 		s.rememberRemoteJob(id, jobID)
 		if peer, ok := s.Registry.Get(id); !ok || peer.Payload.Kind != "live" {
 			s.startAutoConfirm(id, jobID, client, request.Mode, request.Timeout, request.MagicRollback)
@@ -427,11 +617,11 @@ func (s *Service) Deploy(ctx context.Context, id string, request httpapi.DeployR
 }
 
 func (s *Service) Update(ctx context.Context, id string, request httpapi.UpdateRequest) (string, error) {
-	if err := s.requireTrusted(ctx); err != nil {
+	if err := s.requireManager(ctx); err != nil {
 		return "", err
 	}
 	if request.AdminKey == "" {
-		if key, err := s.Store.AdminAuthorizedKey(); err == nil {
+		if key, err := s.Store.SelectedAuthorizedKey(); err == nil {
 			request.AdminKey = key
 		}
 	}
@@ -444,7 +634,6 @@ func (s *Service) Update(ctx context.Context, id string, request httpapi.UpdateR
 		if err != nil {
 			return "", err
 		}
-		s.rememberPeerTrust(id)
 		s.rememberRemoteJob(id, jobID)
 		s.startAutoConfirm(id, jobID, client, request.Mode, request.Timeout, request.MagicRollback)
 		return jobID, nil
@@ -466,7 +655,7 @@ func (s *Service) Update(ctx context.Context, id string, request httpapi.UpdateR
 }
 
 func (s *Service) SSH(ctx context.Context, id string) (httpapi.SSHInfo, error) {
-	if err := s.requireTrusted(ctx); err != nil {
+	if err := s.requireManager(ctx); err != nil {
 		return httpapi.SSHInfo{}, err
 	}
 	if id == s.Store.Identity.Fingerprint() {
@@ -476,6 +665,9 @@ func (s *Service) SSH(ctx context.Context, id string) (httpapi.SSHInfo, error) {
 			Port:        s.Store.Config.SSHPort,
 			AgentSocket: s.AgentSocket,
 		}, nil
+	}
+	if !s.Store.Trust.HasTarget(id) {
+		return httpapi.SSHInfo{}, fmt.Errorf("service: device %q is not managed", id)
 	}
 	peer, ok := s.Registry.Get(id)
 	if !ok {
@@ -494,7 +686,7 @@ func (s *Service) SSH(ctx context.Context, id string) (httpapi.SSHInfo, error) {
 }
 
 func (s *Service) Jobs(ctx context.Context) []jobs.Job {
-	if err := s.requireTrusted(ctx); err != nil {
+	if err := s.requireManager(ctx); err != nil {
 		return nil
 	}
 	result := s.JobManager.List()
@@ -512,7 +704,7 @@ func (s *Service) Jobs(ctx context.Context) []jobs.Job {
 }
 
 func (s *Service) Job(ctx context.Context, id string) (jobs.Job, error) {
-	if err := s.requireTrusted(ctx); err != nil {
+	if err := s.requireManager(ctx); err != nil {
 		return jobs.Job{}, err
 	}
 	if job, ok := s.JobManager.Get(id); ok {
@@ -530,7 +722,7 @@ func (s *Service) Job(ctx context.Context, id string) (jobs.Job, error) {
 }
 
 func (s *Service) Confirm(ctx context.Context, id, confirmer string) error {
-	if err := s.requireTrusted(ctx); err != nil {
+	if err := s.requireManager(ctx); err != nil {
 		return err
 	}
 	if remote, ok := s.remoteJob(id); ok {
@@ -541,7 +733,7 @@ func (s *Service) Confirm(ctx context.Context, id, confirmer string) error {
 		return client.Confirm(ctx, remote.JobID)
 	}
 	if confirmer == "" {
-		return errors.New("service: confirmation requires a paired administration device")
+		return errors.New("service: confirmation requires a management key")
 	}
 	job, ok := s.JobManager.Get(id)
 	if !ok {
@@ -567,6 +759,9 @@ func (s *Service) Confirm(ctx context.Context, id, confirmer string) error {
 }
 
 func (s *Service) Cancel(ctx context.Context, id string) error {
+	if err := s.requireManager(ctx); err != nil {
+		return err
+	}
 	if remote, ok := s.remoteJob(id); ok {
 		client, err := s.remoteClient(remote.TargetID)
 		if err != nil {
@@ -596,28 +791,50 @@ func (s *Service) PairStart(ctx context.Context, request httpapi.PairRequest) (h
 		if caller != peerID {
 			return httpapi.PairResponse{}, errors.New("service: pairing identity does not match the request")
 		}
-	} else if peerID != s.Store.Identity.Fingerprint() {
-		client, err := s.remoteClient(peerID)
+		managerKey := strings.TrimSpace(request.ManagerKey)
+		if managerKey == "" {
+			return httpapi.PairResponse{}, errors.New("service: a management public key is required")
+		}
+		fingerprint, err := managementKeyFingerprint(managerKey)
 		if err != nil {
 			return httpapi.PairResponse{}, err
 		}
-		response, err := client.PairStart(ctx, httpapi.PairRequest{
-			PeerID:  s.Store.Identity.Fingerprint(),
-			PeerKey: identity.PublicKeyText(s.Store.Identity.Public),
-		})
+		if s.Store.HasManagementKey(fingerprint) {
+			return httpapi.PairResponse{}, errors.New("service: a device cannot be managed by its own key")
+		}
+		pending, err := s.Pairing.Start(peerID, request.PeerKey, managerKey, request.Hostname)
 		if err != nil {
 			return httpapi.PairResponse{}, err
 		}
-		s.rememberRemotePair(response.ID, peerID, response.Code, response.Expires)
-		return response, nil
+		return httpapi.PairResponse{ID: pending.ID, Code: pending.Code, Expires: pending.Expires}, nil
 	}
-	pending, err := s.Pairing.Start(peerID, request.PeerKey)
+	if peerID == s.Store.Identity.Fingerprint() {
+		return httpapi.PairResponse{}, errors.New("service: a device cannot pair with itself")
+	}
+	managerKey, err := s.Store.SelectedAuthorizedKey()
 	if err != nil {
 		return httpapi.PairResponse{}, err
 	}
-	return httpapi.PairResponse{ID: pending.ID, Code: pending.Code, Expires: pending.Expires}, nil
+	client, err := s.remoteClient(peerID)
+	if err != nil {
+		return httpapi.PairResponse{}, err
+	}
+	response, err := client.PairStart(ctx, httpapi.PairRequest{
+		PeerID:     s.Store.Identity.Fingerprint(),
+		PeerKey:    identity.PublicKeyText(s.Store.Identity.Public),
+		ManagerKey: managerKey,
+		Hostname:   s.hostname(),
+	})
+	if err != nil {
+		return httpapi.PairResponse{}, err
+	}
+	s.rememberRemotePair(response.ID, peerID, response.Code, response.Expires)
+	return response, nil
 }
 
+// PairConfirm completes the side that the local operator drives. A target
+// records the manager key it will accept; a manager records the target identity
+// it will manage. Neither side grants authority to the other.
 func (s *Service) PairConfirm(ctx context.Context, request httpapi.PairConfirmRequest) error {
 	if err := s.requireLocal(ctx); err != nil {
 		return err
@@ -626,15 +843,13 @@ func (s *Service) PairConfirm(ctx context.Context, request httpapi.PairConfirmRe
 		if request.Code != remote.Code {
 			return errors.New("service: pairing code mismatch")
 		}
-		peer, ok := s.Registry.Get(remote.TargetID)
-		if !ok {
-			return fmt.Errorf("service: unknown device %q", remote.TargetID)
+		record := trust.Target{Fingerprint: remote.TargetID}
+		if peer, ok := s.Registry.Get(remote.TargetID); ok {
+			record.PublicKey = identity.PublicKeyText(peer.Payload.PublicKey)
+			record.Hostname = peer.Payload.Hostname
+			record.Address = peer.Address
 		}
-		s.Store.Trust.Add(trust.Record{
-			Fingerprint: peer.Payload.ID,
-			PublicKey:   identity.PublicKeyText(peer.Payload.PublicKey),
-			PairedAt:    time.Now().UTC(),
-		})
+		s.Store.Trust.AddTarget(record)
 		if err := s.Store.SaveTrust(); err != nil {
 			return err
 		}
@@ -645,31 +860,23 @@ func (s *Service) PairConfirm(ctx context.Context, request httpapi.PairConfirmRe
 	if err != nil {
 		return err
 	}
-	s.Store.Trust.Add(trust.Record{
-		Fingerprint: pending.PeerID,
-		PublicKey:   pending.PeerKey,
-		PairedAt:    time.Now().UTC(),
+	fingerprint, err := managementKeyFingerprint(pending.ManagerKey)
+	if err != nil {
+		return err
+	}
+	if s.Store.HasManagementKey(fingerprint) {
+		return errors.New("service: a device cannot be managed by its own key")
+	}
+	s.Store.Trust.AddManager(trust.Manager{
+		Fingerprint: fingerprint,
+		PublicKey:   pending.ManagerKey,
+		Label:       pending.Hostname,
+		Source:      "pair",
 	})
+	if err := s.Store.RewriteAuthorizedKeys(); err != nil {
+		return err
+	}
 	return s.Store.SaveTrust()
-}
-
-func (s *Service) rememberPeerTrust(targetID string) {
-	if targetID == "" || targetID == s.Store.Identity.Fingerprint() || s.Store.Trust.Has(targetID) {
-		return
-	}
-	peer, ok := s.Registry.Get(targetID)
-	if !ok {
-		return
-	}
-	s.Store.Trust.Add(trust.Record{
-		Fingerprint: peer.Payload.ID,
-		PublicKey:   identity.PublicKeyText(peer.Payload.PublicKey),
-		Hostname:    peer.Payload.Hostname,
-		Address:     peer.Address,
-	})
-	if err := s.Store.SaveTrust(); err != nil && s.Logger != nil {
-		s.Logger.Warn("could not persist peer trust", "peer", targetID, "error", err)
-	}
 }
 
 func (s *Service) rememberRemotePair(id, targetID, code string, expires time.Time) {
@@ -701,30 +908,32 @@ func (s *Service) forgetRemotePair(id string) {
 	delete(s.remotePairs, id)
 }
 
-func (s *Service) ShareKey(ctx context.Context, request httpapi.KeyShareRequest) (pairing.Envelope, error) {
-	if err := s.requireTrusted(ctx); err != nil {
-		return pairing.Envelope{}, err
-	}
-	if request.PeerID == "" || request.PeerPublicKey == "" {
-		return pairing.Envelope{}, errors.New("service: peer id and public key are required")
-	}
-	publicKey, err := base64.StdEncoding.DecodeString(request.PeerPublicKey)
+// AuthenticateManagement verifies one management key signature over a control
+// request and confirms the key is accepted by this device.
+func (s *Service) AuthenticateManagement(ctx context.Context, key string, payload, signature []byte) (string, error) {
+	public, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key))
 	if err != nil {
-		return pairing.Envelope{}, err
+		return "", errors.New("service: invalid management key")
 	}
-	pem, err := s.Store.AdminKeyPEM()
-	if err != nil {
-		return pairing.Envelope{}, err
+	fingerprint := ssh.FingerprintSHA256(public)
+	if !s.Store.Trust.HasManager(fingerprint) {
+		return "", errors.New("service: management key is not authorized")
 	}
-	code := pairing.Code(s.Store.Identity.Fingerprint(), request.PeerID)
-	return pairing.Seal(publicKey, pem, code)
+	var parsed ssh.Signature
+	if err := ssh.Unmarshal(signature, &parsed); err != nil {
+		return "", errors.New("service: invalid management signature")
+	}
+	if err := public.Verify(payload, &parsed); err != nil {
+		return "", errors.New("service: management signature is invalid")
+	}
+	return fingerprint, nil
 }
 
 func (s *Service) BuildISO(ctx context.Context, request httpapi.ISORequest) (string, error) {
 	if err := s.requireLocal(ctx); err != nil {
 		return "", err
 	}
-	request.OwnerUID, request.OwnerGID, request.OwnerKnown = httpapi.Owner(ctx)
+	request.OwnerUID, request.OwnerGID, _, request.OwnerKnown = httpapi.Owner(ctx)
 	job, err := s.JobManager.Create(jobs.KindISO, s.Store.Identity.Fingerprint(), s.Store.Identity.Fingerprint())
 	if err != nil {
 		return "", err
@@ -777,12 +986,23 @@ func (s *Service) runner() deploy.Runner {
 	return deploy.ExecRunner{}
 }
 
+func (s *Service) syncAgent() error {
+	if s.SyncAgent == nil {
+		return nil
+	}
+	return s.SyncAgent(s.Store.ManagementPrivateKeys())
+}
+
 func (s *Service) remoteClient(targetID string) (*httpapi.Client, error) {
 	peer, ok := s.Registry.Get(targetID)
 	if !ok {
 		return nil, fmt.Errorf("service: unknown device %q", targetID)
 	}
 	certificate, err := s.Store.Identity.TLSCertificate()
+	if err != nil {
+		return nil, err
+	}
+	signers, err := s.Store.ManagementSigners()
 	if err != nil {
 		return nil, err
 	}
@@ -813,7 +1033,7 @@ func (s *Service) remoteClient(targetID string) (*httpapi.Client, error) {
 	if port == 0 {
 		port = 5061
 	}
-	return httpapi.NewRemote(net.JoinHostPort(peer.Address, strconv.Itoa(port)), config), nil
+	return httpapi.NewRemote(net.JoinHostPort(peer.Address, strconv.Itoa(port)), config, signers), nil
 }
 
 func (s *Service) remoteJobsPath() string {
@@ -929,13 +1149,13 @@ func (s *Service) checkTargetSSH(targetID string, status httpapi.Status) error {
 	if port == 0 {
 		port = s.Store.Config.SSHPort
 	}
-	signer, err := s.Store.AdminSigner()
+	signers, err := s.Store.ManagementSigners()
 	if err != nil {
 		return err
 	}
 	config := &ssh.ClientConfig{
 		User:            account,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signers...)},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         10 * time.Second,
 	}
@@ -952,7 +1172,9 @@ func (s *Service) checkTargetSSH(targetID string, status httpapi.Status) error {
 	return session.Run("true")
 }
 
-func (s *Service) requireTrusted(ctx context.Context) error {
+// requireManager accepts a local caller or a remote caller whose management key
+// signature was verified and accepted by this device.
+func (s *Service) requireManager(ctx context.Context) error {
 	peer := httpapi.Peer(ctx)
 	if peer == "local" {
 		return nil
@@ -960,8 +1182,8 @@ func (s *Service) requireTrusted(ctx context.Context) error {
 	if peer == "" {
 		return errors.New("service: authenticated peer is required")
 	}
-	if !s.Store.Trust.Has(peer) {
-		return errors.New("service: peer is not paired")
+	if httpapi.Manager(ctx) == "" {
+		return errors.New("service: a management key is required")
 	}
 	return nil
 }
@@ -985,6 +1207,30 @@ func (s *Service) authorize(ctx context.Context, account, password string) error
 		return errors.New("service: consent denied")
 	}
 	return nil
+}
+
+func managementKeyFingerprint(key string) (string, error) {
+	public, _, _, _, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(key)))
+	if err != nil {
+		return "", errors.New("service: invalid management public key")
+	}
+	return ssh.FingerprintSHA256(public), nil
+}
+
+func sshKeyFingerprint(key string) string {
+	fingerprint, err := managementKeyFingerprint(key)
+	if err != nil {
+		return ""
+	}
+	return fingerprint
+}
+
+func authorizedKeyLine(private ed25519.PrivateKey) (string, error) {
+	public, err := ssh.NewPublicKey(private.Public())
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))), nil
 }
 
 func (s *Service) hostname() string {

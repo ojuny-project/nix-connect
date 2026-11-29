@@ -59,6 +59,13 @@ pkgs.testers.nixosTest {
         "nixconnect devices | ${pkgs.jq}/bin/jq -r '.[] | select(.hostname == \"target\") | .id'"
     ).strip()
     admin_id = admin.succeed("nixconnect status | ${pkgs.jq}/bin/jq -r .id").strip()
+    admin_key = admin.succeed(
+        "nixconnect key list | ${pkgs.jq}/bin/jq -r '.[] | select(.selected) | .fingerprint'"
+    ).strip()
+    target_key = target.succeed(
+        "nixconnect key list | ${pkgs.jq}/bin/jq -r '.[] | select(.selected) | .fingerprint'"
+    ).strip()
+
     response = admin.succeed(f"nixconnect pair start {target_id}")
     pair_id = admin.succeed(
         f"echo '{response}' | ${pkgs.jq}/bin/jq -r .id"
@@ -66,21 +73,32 @@ pkgs.testers.nixosTest {
     code = admin.succeed(
         f"echo '{response}' | ${pkgs.jq}/bin/jq -r .code"
     ).strip()
-    admin.succeed(f"nixconnect pair confirm {pair_id} {code}")
     target.succeed(
         f"nixconnect pair pending | ${pkgs.jq}/bin/jq -e '.[] | select(.id == \"{pair_id}\")'"
     )
     target.succeed(f"nixconnect pair confirm {pair_id} {code}")
+    admin.succeed(f"nixconnect pair confirm {pair_id} {code}")
+
     admin.succeed(
-        f"nixconnect trust list | ${pkgs.jq}/bin/jq -e '.[] | select(.fingerprint == \"{target_id}\")'"
+        f"nixconnect targets | ${pkgs.jq}/bin/jq -e '.[] | select(.fingerprint == \"{target_id}\")'"
     )
     target.succeed(
-        f"nixconnect trust list | ${pkgs.jq}/bin/jq -e '.[] | select(.fingerprint == \"{admin_id}\")'"
+        f"nixconnect managers | ${pkgs.jq}/bin/jq -e '.[] | select(.fingerprint == \"{admin_key}\")'"
     )
-    admin.succeed(f"nixconnect key share {target_id}")
-    admin.succeed("nixconnect key rotate | grep -q ssh-ed25519")
-    admin.succeed(f"nixconnect trust revoke {target_id}")
-    admin.succeed("nixconnect trust list | ${pkgs.jq}/bin/jq -e 'length == 0'")
-    target.succeed("nixconnect trust list | ${pkgs.jq}/bin/jq -e 'length == 0'")
+    admin.succeed("nixconnect managers | ${pkgs.jq}/bin/jq -e 'length == 0'")
+    target.succeed("nixconnect targets | ${pkgs.jq}/bin/jq -e 'length == 0'")
+    admin.succeed(
+        f"nixconnect managers | ${pkgs.jq}/bin/jq -e 'all(.fingerprint != \"{target_key}\")'"
+    )
+
+    rotated = admin.succeed("nixconnect key rotate").strip()
+    admin.succeed(f"nixconnect key redeploy {target_id}")
+    target.succeed(
+        f"nixconnect managers | ${pkgs.jq}/bin/jq -e 'length == 1 and .[0].fingerprint == \"{rotated}\"'"
+    )
+    admin.succeed(f"nixconnect targets remove {target_id}")
+    target.succeed(f"nixconnect managers remove {rotated}")
+    admin.succeed("nixconnect targets | ${pkgs.jq}/bin/jq -e 'length == 0'")
+    target.succeed("nixconnect managers | ${pkgs.jq}/bin/jq -e 'length == 0'")
   '';
 }

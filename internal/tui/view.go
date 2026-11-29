@@ -141,7 +141,7 @@ func (m model) devicesPanel(width int) string {
 
 	var body strings.Builder
 	body.WriteString(tableHeaderStyle.Render(fmt.Sprintf(
-		"%-*s %-*s %-*s %-*s %-*s %-*s",
+		"  %-*s %-*s %-*s %-*s %-*s %-*s",
 		hostWidth, "HOST",
 		idWidth, "ID",
 		addressWidth, "ADDRESS",
@@ -173,9 +173,9 @@ func (m model) devicesPanel(width int) string {
 		if kind == "" {
 			kind = "unknown"
 		}
-		state := "unpaired"
-		if device.Paired {
-			state = "paired"
+		state := "unmanaged"
+		if device.Managed {
+			state = "managed"
 		}
 		if device.Self {
 			state = "self"
@@ -183,6 +183,10 @@ func (m model) devicesPanel(width int) string {
 		status := "offline"
 		if device.Online {
 			status = "online"
+		}
+		marker := "  "
+		if m.marked[device.ID] {
+			marker = "* "
 		}
 		line := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s %-*s",
 			hostWidth, truncate(device.Hostname, hostWidth),
@@ -194,14 +198,18 @@ func (m model) devicesPanel(width int) string {
 		)
 		body.WriteString("\n")
 		if index == m.cursor {
-			body.WriteString(selectedStyle.Render("▸ " + line))
+			body.WriteString(selectedStyle.Render("▸ " + marker + line))
 		} else {
-			body.WriteString("  " + line)
+			body.WriteString(marker + line)
 		}
 	}
 	if limit < len(m.devices) {
 		body.WriteString("\n")
 		body.WriteString(dimStyle.Render(fmt.Sprintf("… %d more", len(m.devices)-limit)))
+	}
+	if len(m.marked) > 0 {
+		body.WriteString("\n")
+		body.WriteString(dimStyle.Render(fmt.Sprintf("%d selected; space toggles, e re-deploys keys", len(m.marked))))
 	}
 	if len(m.devices) <= 1 || m.status.Peers == 0 {
 		body.WriteString("\n")
@@ -225,8 +233,8 @@ func (m model) statusPanel(width int) string {
 		body.WriteString(field("Address", fallback(device.Address, "-")))
 		body.WriteString(field("Kind", fallback(device.Kind, "unknown")))
 		body.WriteString(field("SSH port", fmt.Sprintf("%d", device.SSHPort)))
-		body.WriteString(field("registered:", fmt.Sprintf("%t", device.Registered)))
-		body.WriteString(field("Paired", fmt.Sprintf("%t", device.Paired)))
+		body.WriteString(field("Registered", fmt.Sprintf("%t", device.Registered)))
+		body.WriteString(field("Managed", fmt.Sprintf("%t", device.Managed)))
 		body.WriteString(field("Online", fmt.Sprintf("%t", device.Online)))
 		if !device.LastSeen.IsZero() {
 			body.WriteString(field("Last seen", device.LastSeen.Format("2006-01-02 15:04")))
@@ -242,6 +250,9 @@ func (m model) statusPanel(width int) string {
 	body.WriteString(field("Control port", fmt.Sprintf("%d", m.status.ControlPort)))
 	body.WriteString(field("Peers", fmt.Sprintf("%d", m.status.Peers)))
 	body.WriteString(field("Devices", fmt.Sprintf("%d", len(m.devices))))
+	body.WriteString(field("Selected key", truncate(m.status.SelectedKey, inner-14)))
+	body.WriteString(field("Managers", fmt.Sprintf("%d", m.status.Managers)))
+	body.WriteString(field("Targets", fmt.Sprintf("%d", m.status.Targets)))
 
 	body.WriteString("\n")
 	body.WriteString(tableHeaderStyle.Render("Registration"))
@@ -273,7 +284,7 @@ func (m model) statusPanel(width int) string {
 	if latest != nil {
 		body.WriteString(field("Latest job", truncate(string(latest.State)+" "+string(latest.Kind), inner-12)))
 	}
-	body.WriteString(field("Trusted", fmt.Sprintf("%d", len(m.trust))))
+	body.WriteString(field("Keys", fmt.Sprintf("%d", len(m.keys))))
 	body.WriteString(field("Pending", fmt.Sprintf("%d", len(m.pending))))
 	return m.panel("Status", body.String(), width)
 }
@@ -289,22 +300,27 @@ func (m model) actionsPanel(width int) string {
 		body.WriteString("n register x unregister\n")
 		body.WriteString("p publish  s ssh\n")
 		body.WriteString("P pair     t trust\n")
+		body.WriteString("L keys     e redeploy\n")
+		body.WriteString("space mark ! panic\n")
 		body.WriteString("J jobs     I build ISO\n")
 		body.WriteString("K rotate   R reset\n")
-		body.WriteString("S share    r refresh\n")
-		body.WriteString("enter details  q quit")
+		body.WriteString("S share    V receive\n")
+		body.WriteString("r refresh  enter details\n")
+		body.WriteString("q quit")
 		return m.panel("Actions", body.String(), width)
 	}
 	body.WriteString(tableHeaderStyle.Render("MANAGE"))
 	body.WriteString("\n")
 	body.WriteString("d deploy          u update\n")
 	body.WriteString("n register        x unregister\n")
-	body.WriteString("p publish\n")
+	body.WriteString("p publish         space mark\n")
+	body.WriteString("e re-deploy keys  ! panic\n")
 	body.WriteString("\n")
 	body.WriteString(tableHeaderStyle.Render("CONNECT"))
 	body.WriteString("\n")
-	body.WriteString("P pair            S share key\n")
-	body.WriteString("s ssh             t trust\n")
+	body.WriteString("P pair            s ssh\n")
+	body.WriteString("S share key       V receive key\n")
+	body.WriteString("t trust           L keys\n")
 	body.WriteString("\n")
 	body.WriteString(tableHeaderStyle.Render("SYSTEM"))
 	body.WriteString("\n")
@@ -378,8 +394,8 @@ func (m model) viewJobsScreen() string {
 func (m model) viewTrustScreen() string {
 	var body strings.Builder
 	compact := m.terminalWidth() < 90
-	if len(m.pending) == 0 && len(m.trust) == 0 {
-		body.WriteString(dimStyle.Render("No pending pairings or paired devices."))
+	if len(m.pending) == 0 && len(m.managers) == 0 && len(m.targets) == 0 {
+		body.WriteString(dimStyle.Render("No pending pairings, accepted manager keys or managed devices."))
 	}
 	if len(m.pending) > 0 {
 		if compact {
@@ -415,23 +431,19 @@ func (m model) viewTrustScreen() string {
 			}
 		}
 		body.WriteString("\n")
-		body.WriteString(dimStyle.Render("Pairing is two-sided and nothing pops up. Confirm here and on the peer with the same code."))
+		body.WriteString(dimStyle.Render("Confirming here records the manager key and authorizes the manager for this device only."))
 		body.WriteString("\n")
 	}
-	if len(m.trust) > 0 {
+	if len(m.managers) > 0 {
+		body.WriteString(tableHeaderStyle.Render("Accepted manager keys"))
+		body.WriteString("\n")
 		if compact {
-			inner := m.terminalWidth() - 8
-			fingerprintWidth := maxInt(12, inner/2)
-			hostWidth := inner - fingerprintWidth - 2
-			if hostWidth < 8 {
-				hostWidth = 8
-			}
-			body.WriteString(tableHeaderStyle.Render(fmt.Sprintf("%-*s %-*s", fingerprintWidth, "FINGERPRINT", hostWidth, "HOST")))
-			for offset, record := range m.trust {
+			body.WriteString(tableHeaderStyle.Render(fmt.Sprintf("%-*s %s", maxInt(12, m.terminalWidth()-30), "FINGERPRINT", "SOURCE")))
+			for offset, manager := range m.managers {
 				index := len(m.pending) + offset
-				line := fmt.Sprintf("%-*s %-*s",
-					fingerprintWidth, truncate(record.Fingerprint, fingerprintWidth),
-					hostWidth, truncate(fallback(record.Hostname, "-"), hostWidth),
+				line := fmt.Sprintf("%-*s %s",
+					maxInt(12, m.terminalWidth()-30), truncate(manager.Fingerprint, maxInt(12, m.terminalWidth()-30)),
+					fallback(manager.Source, "-"),
 				)
 				body.WriteString("\n")
 				if index == m.trustCursor {
@@ -441,14 +453,58 @@ func (m model) viewTrustScreen() string {
 				}
 			}
 		} else {
-			body.WriteString(tableHeaderStyle.Render(fmt.Sprintf("%-24s %-18s %-14s %s", "FINGERPRINT", "HOST", "ADDRESS", "PAIRED")))
-			for offset, record := range m.trust {
+			body.WriteString(tableHeaderStyle.Render(fmt.Sprintf("%-26s %-14s %-10s %s", "FINGERPRINT", "LABEL", "SOURCE", "ADDED")))
+			for offset, manager := range m.managers {
 				index := len(m.pending) + offset
-				line := fmt.Sprintf("%-24s %-18s %-14s %s",
-					truncate(record.Fingerprint, 24),
-					truncate(fallback(record.Hostname, "-"), 18),
-					truncate(fallback(record.Address, "-"), 14),
-					record.PairedAt.Format("2006-01-02 15:04"),
+				line := fmt.Sprintf("%-26s %-14s %-10s %s",
+					truncate(manager.Fingerprint, 26),
+					truncate(fallback(manager.Label, "-"), 14),
+					truncate(fallback(manager.Source, "-"), 10),
+					manager.AddedAt.Format("2006-01-02 15:04"),
+				)
+				body.WriteString("\n")
+				if index == m.trustCursor {
+					body.WriteString(selectedStyle.Render("▸ " + line))
+				} else {
+					body.WriteString("  " + line)
+				}
+			}
+		}
+		body.WriteString("\n")
+	}
+	if len(m.targets) > 0 {
+		body.WriteString(tableHeaderStyle.Render("Managed devices"))
+		body.WriteString("\n")
+		if compact {
+			inner := m.terminalWidth() - 8
+			fingerprintWidth := maxInt(12, inner/2)
+			hostWidth := inner - fingerprintWidth - 2
+			if hostWidth < 8 {
+				hostWidth = 8
+			}
+			body.WriteString(tableHeaderStyle.Render(fmt.Sprintf("%-*s %-*s", fingerprintWidth, "FINGERPRINT", hostWidth, "HOST")))
+			for offset, target := range m.targets {
+				index := len(m.pending) + len(m.managers) + offset
+				line := fmt.Sprintf("%-*s %-*s",
+					fingerprintWidth, truncate(target.Fingerprint, fingerprintWidth),
+					hostWidth, truncate(fallback(target.Hostname, "-"), hostWidth),
+				)
+				body.WriteString("\n")
+				if index == m.trustCursor {
+					body.WriteString(selectedStyle.Render("▸ " + line))
+				} else {
+					body.WriteString("  " + line)
+				}
+			}
+		} else {
+			body.WriteString(tableHeaderStyle.Render(fmt.Sprintf("%-26s %-18s %-14s %s", "FINGERPRINT", "HOST", "ADDRESS", "ADDED")))
+			for offset, target := range m.targets {
+				index := len(m.pending) + len(m.managers) + offset
+				line := fmt.Sprintf("%-26s %-18s %-14s %s",
+					truncate(target.Fingerprint, 26),
+					truncate(fallback(target.Hostname, "-"), 18),
+					truncate(fallback(target.Address, "-"), 14),
+					target.AddedAt.Format("2006-01-02 15:04"),
 				)
 				body.WriteString("\n")
 				if index == m.trustCursor {
@@ -459,7 +515,35 @@ func (m model) viewTrustScreen() string {
 			}
 		}
 	}
-	return m.screen("Trusted devices", body.String(), "c confirm pending   x revoke   r refresh   esc back   q quit")
+	return m.screen("Pairing, manager keys and targets", body.String(), "c confirm pending   x remove   r refresh   esc back   q quit")
+}
+
+func (m model) viewKeysScreen() string {
+	var body strings.Builder
+	if len(m.keys) == 0 {
+		body.WriteString(dimStyle.Render("No management keys."))
+	}
+	body.WriteString(tableHeaderStyle.Render("STATE  FINGERPRINT                  PUBLIC KEY"))
+	for index, key := range m.keys {
+		state := "       "
+		if key.Selected {
+			state = "active "
+		}
+		line := fmt.Sprintf("%-6s %-28s %s",
+			state,
+			truncate(key.Fingerprint, 28),
+			truncate(key.PublicKey, maxInt(20, m.terminalWidth()-48)),
+		)
+		body.WriteString("\n")
+		if index == m.keyCursor {
+			body.WriteString(selectedStyle.Render("▸ " + line))
+		} else {
+			body.WriteString("  " + line)
+		}
+	}
+	body.WriteString("\n")
+	body.WriteString(dimStyle.Render("The selected key is used for pairing and ISO builds. Management uses every key held here."))
+	return m.screen("Management keys", body.String(), "enter select   K rotate   S share   V receive   esc back   q quit")
 }
 
 func (m model) viewFormScreen() string {
@@ -510,7 +594,7 @@ func (m model) selfKind() string {
 }
 
 func field(label, value string) string {
-	return labelStyle.Render(fmt.Sprintf("%-12s", label)) + " " + value + "\n"
+	return labelStyle.Render(fmt.Sprintf("%-13s", label)) + " " + value + "\n"
 }
 
 func fallback(value, fallbackValue string) string {

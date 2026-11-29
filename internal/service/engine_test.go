@@ -247,9 +247,12 @@ func TestRunISOStagesTheImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(prepairedData), store.Identity.Fingerprint()) ||
-		!strings.Contains(string(prepairedData), "adminAuthorizedKey") {
+	if !strings.Contains(string(prepairedData), "adminAuthorizedKey") ||
+		!strings.Contains(string(prepairedData), selectedLine(t, store)) {
 		t.Fatalf("unexpected prepaired module: %q", prepairedData)
+	}
+	if strings.Contains(string(prepairedData), store.Identity.Fingerprint()) {
+		t.Fatalf("the ISO still embeds the manager identity: %q", prepairedData)
 	}
 	found := false
 	for _, call := range runner.calls {

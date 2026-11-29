@@ -1,18 +1,19 @@
 package service
 
 import (
-	"bytes"
 	"context"
-	"crypto/ed25519"
 	"net"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
-	"github.com/ojuny-project/nix-connect/internal/identity"
 	"github.com/ojuny-project/nix-connect/internal/info"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/pairing"
+	"github.com/ojuny-project/nix-connect/internal/state"
 	"github.com/ojuny-project/nix-connect/internal/trust"
 )
 
@@ -35,7 +36,17 @@ func startTargetServer(t *testing.T, target *Service) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-func TestRemotePairingEstablishesMutualTrust(t *testing.T) {
+func authorizeManager(t *testing.T, target *state.Store, manager *state.Store) string {
+	t.Helper()
+	line, err := manager.SelectedAuthorizedKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.Trust.AddManager(trust.Manager{Fingerprint: managedFingerprint(line), PublicKey: line})
+	return line
+}
+
+func TestRemotePairingIsOneWay(t *testing.T) {
 	admin, adminStore := newTestService(t)
 	target, targetStore := newTestService(t)
 	port := startTargetServer(t, target)
@@ -47,10 +58,7 @@ func TestRemotePairingEstablishesMutualTrust(t *testing.T) {
 		PublicKey:   targetStore.Identity.Public,
 	}, "127.0.0.1")
 
-	response, err := admin.PairStart(localContext(), httpapi.PairRequest{
-		PeerID:  targetStore.Identity.Fingerprint(),
-		PeerKey: identity.PublicKeyText(adminStore.Identity.Public),
-	})
+	response, err := admin.PairStart(localContext(), httpapi.PairRequest{PeerID: targetStore.Identity.Fingerprint()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,45 +69,56 @@ func TestRemotePairingEstablishesMutualTrust(t *testing.T) {
 	if pair, ok := admin.remotePair(response.ID); !ok || pair.TargetID != targetStore.Identity.Fingerprint() {
 		t.Fatalf("remote pair was not tracked: %+v %t", pair, ok)
 	}
+	pending := target.PairPending(localContext())
+	if len(pending) != 1 || pending[0].ManagerKey != selectedLine(t, adminStore) {
+		t.Fatalf("the target did not record the manager key: %+v", pending)
+	}
+	if targetStore.Trust.HasManager(managedFingerprint(selectedLine(t, adminStore))) {
+		t.Fatal("the manager key was accepted before the target confirmed")
+	}
+
 	if err := admin.PairConfirm(localContext(), httpapi.PairConfirmRequest{ID: response.ID, Code: "000000"}); err == nil {
 		t.Fatal("wrong pairing code was accepted")
 	}
-	if adminStore.Trust.Has(targetStore.Identity.Fingerprint()) || targetStore.Trust.Has(adminStore.Identity.Fingerprint()) {
-		t.Fatal("wrong pairing code wrote a trust record")
-	}
-	if err := admin.PairConfirm(localContext(), httpapi.PairConfirmRequest{ID: response.ID, Code: response.Code}); err != nil {
-		t.Fatal(err)
-	}
-	if !adminStore.Trust.Has(targetStore.Identity.Fingerprint()) {
-		t.Fatal("the administration device did not trust the target")
-	}
-	if targetStore.Trust.Has(adminStore.Identity.Fingerprint()) {
-		t.Fatal("the target trusted the administration device before its own confirmation")
+	if adminStore.Trust.HasTarget(targetStore.Identity.Fingerprint()) {
+		t.Fatal("wrong pairing code recorded the target")
 	}
 	if err := target.PairConfirm(localContext(), httpapi.PairConfirmRequest{ID: response.ID, Code: response.Code}); err != nil {
 		t.Fatal(err)
 	}
-	if !targetStore.Trust.Has(adminStore.Identity.Fingerprint()) {
-		t.Fatal("the target did not trust the administration device")
+	if !targetStore.Trust.HasManager(managedFingerprint(selectedLine(t, adminStore))) {
+		t.Fatal("the target did not accept the manager key")
+	}
+	if err := admin.PairConfirm(localContext(), httpapi.PairConfirmRequest{ID: response.ID, Code: response.Code}); err != nil {
+		t.Fatal(err)
+	}
+	if !adminStore.Trust.HasTarget(targetStore.Identity.Fingerprint()) {
+		t.Fatal("the manager did not record the target")
+	}
+	if adminStore.Trust.HasManager(managedFingerprint(selectedLine(t, targetStore))) {
+		t.Fatal("pairing granted the target authority over the manager")
+	}
+	if targetStore.Trust.HasTarget(adminStore.Identity.Fingerprint()) {
+		t.Fatal("pairing recorded the manager as a managed device")
 	}
 	if _, ok := admin.remotePair(response.ID); ok {
 		t.Fatal("confirmed remote pair was not forgotten")
 	}
-	if err := admin.RevokeTrust(localContext(), targetStore.Identity.Fingerprint()); err != nil {
+	if err := admin.RemoveTarget(localContext(), targetStore.Identity.Fingerprint()); err != nil {
 		t.Fatal(err)
 	}
-	if adminStore.Trust.Has(targetStore.Identity.Fingerprint()) {
-		t.Fatal("the administration device still trusts the revoked target")
+	if adminStore.Trust.HasTarget(targetStore.Identity.Fingerprint()) {
+		t.Fatal("the manager still records the removed target")
 	}
-	if targetStore.Trust.Has(adminStore.Identity.Fingerprint()) {
-		t.Fatal("the target still trusts the revoked administration device")
+	if !targetStore.Trust.HasManager(managedFingerprint(selectedLine(t, adminStore))) {
+		t.Fatal("removing the target also removed the target's manager key")
 	}
 }
 
-func TestRemoteUpdateForwardsTheAdministrationKey(t *testing.T) {
+func TestRemoteUpdateForwardsTheSelectedKey(t *testing.T) {
 	admin, adminStore := newTestService(t)
 	target, targetStore := newTestService(t)
-	targetStore.Trust.Add(trust.Record{Fingerprint: adminStore.Identity.Fingerprint()})
+	authorizeManager(t, targetStore, adminStore)
 	requests := make(chan httpapi.UpdateRequest, 1)
 	target.UpdateFunc = func(ctx context.Context, jobID, targetID string, request httpapi.UpdateRequest) error {
 		requests <- request
@@ -120,12 +139,9 @@ func TestRemoteUpdateForwardsTheAdministrationKey(t *testing.T) {
 	}
 	select {
 	case request := <-requests:
-		expected, err := adminStore.AdminAuthorizedKey()
-		if err != nil {
-			t.Fatal(err)
-		}
+		expected := selectedLine(t, adminStore)
 		if request.AdminKey != expected {
-			t.Fatalf("administration key was not forwarded: %q", request.AdminKey)
+			t.Fatalf("selected key was not forwarded: %q", request.AdminKey)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("target update callback was not called")
@@ -143,10 +159,32 @@ func TestRemoteUpdateForwardsTheAdministrationKey(t *testing.T) {
 	}
 }
 
+func TestRemoteAccessRequiresAnAcceptedManagerKey(t *testing.T) {
+	admin, adminStore := newTestService(t)
+	target, targetStore := newTestService(t)
+	target.UpdateFunc = func(context.Context, string, string, httpapi.UpdateRequest) error { return nil }
+	port := startTargetServer(t, target)
+	admin.Registry.Upsert(info.Payload{
+		ID:          targetStore.Identity.Fingerprint(),
+		Hostname:    "target",
+		Kind:        "installed",
+		ControlPort: port,
+		PublicKey:   targetStore.Identity.Public,
+	}, "127.0.0.1")
+
+	if _, err := admin.Update(localContext(), targetStore.Identity.Fingerprint(), httpapi.UpdateRequest{}); err == nil || !strings.Contains(err.Error(), "no authorized management key") {
+		t.Fatalf("an unaccepted manager key was allowed: %v", err)
+	}
+	authorizeManager(t, targetStore, adminStore)
+	if _, err := admin.Update(localContext(), targetStore.Identity.Fingerprint(), httpapi.UpdateRequest{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRemoteRegistrationForwardsToTheTarget(t *testing.T) {
 	admin, adminStore := newTestService(t)
 	target, targetStore := newTestService(t)
-	targetStore.Trust.Add(trust.Record{Fingerprint: adminStore.Identity.Fingerprint()})
+	authorizeManager(t, targetStore, adminStore)
 	port := startTargetServer(t, target)
 	admin.Registry.Upsert(info.Payload{
 		ID:          targetStore.Identity.Fingerprint(),
@@ -164,7 +202,7 @@ func TestRemoteRegistrationForwardsToTheTarget(t *testing.T) {
 		t.Fatalf("registration was not written on the target: %+v", targetStore.Registration)
 	}
 	if adminStore.Registration.Registered() {
-		t.Fatal("registration was written on the administration device")
+		t.Fatal("registration was written on the manager")
 	}
 	if err := admin.Unregister(localContext(), targetStore.Identity.Fingerprint(), ""); err != nil {
 		t.Fatal(err)
@@ -174,65 +212,46 @@ func TestRemoteRegistrationForwardsToTheTarget(t *testing.T) {
 	}
 }
 
-func TestImportSharedKeyInstallsThePeerKey(t *testing.T) {
-	admin, adminStore := newTestService(t)
-	peer, peerStore := newTestService(t)
-	adminStore.Trust.Add(trust.Record{Fingerprint: peerStore.Identity.Fingerprint()})
-	peerStore.Trust.Add(trust.Record{Fingerprint: adminStore.Identity.Fingerprint()})
-	port := startTargetServer(t, peer)
-	admin.Registry.Upsert(info.Payload{
-		ID:          peerStore.Identity.Fingerprint(),
-		Hostname:    "peer",
-		Kind:        "installed",
-		ControlPort: port,
-		PublicKey:   peerStore.Identity.Public,
-	}, "127.0.0.1")
+func TestShareReceiveImportsTheSourceKey(t *testing.T) {
+	source, sourceStore := newTestService(t)
+	recipient, recipientStore := newTestService(t)
+	port := startTargetServer(t, source)
 
-	var agentKey []byte
-	admin.RotateAgent = func(key ed25519.PrivateKey) error {
-		agentKey = append([]byte(nil), key...)
-		return nil
-	}
-	publicKey, err := admin.ImportSharedKey(localContext(), peerStore.Identity.Fingerprint())
+	session, err := source.ShareStart(localContext())
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected, err := peerStore.AdminAuthorizedKey()
+	before := recipientStore.SelectedFingerprint()
+	response, err := recipient.ShareReceive(localContext(), httpapi.KeyReceiveRequest{
+		Address: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+		Secret:  session.Secret,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if publicKey != expected {
-		t.Fatalf("imported key %q does not match the peer key %q", publicKey, expected)
+	if response.SourceID != sourceStore.Identity.Fingerprint() {
+		t.Fatalf("unexpected source identity: %+v", response)
 	}
-	stored, err := adminStore.AdminAuthorizedKey()
-	if err != nil || stored != expected {
-		t.Fatalf("imported key was not stored: %q %v", stored, err)
+	fingerprint := managedFingerprint(response.PublicKey)
+	if !recipientStore.HasManagementKey(fingerprint) {
+		t.Fatal("the shared key was not imported")
 	}
-	if !bytes.Equal(agentKey, adminStore.AdminKeyCopy()) {
-		t.Fatal("the agent was not given the imported key")
+	if recipientStore.SelectedFingerprint() != before {
+		t.Fatal("importing a key changed the selection")
 	}
-	if adminStore.Config.AdminAuthorizedKey != expected {
-		t.Fatalf("config did not record the imported key: %q", adminStore.Config.AdminAuthorizedKey)
+	expected := pairing.Code(sourceStore.Identity.Fingerprint(), fingerprint)
+	if response.Code != expected {
+		t.Fatalf("unexpected share code %q, want %q", response.Code, expected)
 	}
-}
-
-func TestImportSharedKeyRequiresTrustAndAPeer(t *testing.T) {
-	admin, adminStore := newTestService(t)
-	if _, err := admin.ImportSharedKey(localContext(), adminStore.Identity.Fingerprint()); err == nil || err.Error() != "service: a peer id is required" {
-		t.Fatalf("unexpected self import error: %v", err)
-	}
-	if _, err := admin.ImportSharedKey(localContext(), "peer"); err == nil || err.Error() != "service: peer is not paired" {
-		t.Fatalf("unexpected untrusted import error: %v", err)
-	}
-	if _, err := admin.ImportSharedKey(peerContext("peer"), "peer"); err == nil || err.Error() != "service: this action is local only" {
-		t.Fatalf("unexpected remote import error: %v", err)
+	if _, err := recipient.ShareReceive(localContext(), httpapi.KeyReceiveRequest{Address: "127.0.0.1:1", Secret: session.Secret}); err == nil {
+		t.Fatal("a used share secret was accepted")
 	}
 }
 
 func TestRemoteDeployForwardsAndAggregatesJob(t *testing.T) {
-	admin, _ := newTestService(t)
+	admin, adminStore := newTestService(t)
 	target, targetStore := newTestService(t)
-	targetStore.Trust.Add(trust.Record{Fingerprint: admin.Store.Identity.Fingerprint()})
+	authorizeManager(t, targetStore, adminStore)
 	requests := make(chan httpapi.DeployRequest, 1)
 	target.DeployFunc = func(ctx context.Context, jobID, targetID string, request httpapi.DeployRequest) error {
 		requests <- request
@@ -280,5 +299,37 @@ func TestRemoteDeployForwardsAndAggregatesJob(t *testing.T) {
 	list := admin.Jobs(localContext())
 	if len(list) != 1 || list[0].ID != jobID {
 		t.Fatalf("unexpected aggregated jobs: %+v", list)
+	}
+}
+
+func TestRemoteRedeployInstallsOnlyTheSelectedKey(t *testing.T) {
+	admin, adminStore := newTestService(t)
+	target, targetStore := newTestService(t)
+	_, _, other := foreignManager(t)
+	targetStore.Trust.SetManagers([]trust.Manager{{Fingerprint: managedFingerprint(other), PublicKey: other}})
+	authorizeManager(t, targetStore, adminStore)
+	port := startTargetServer(t, target)
+	admin.Registry.Upsert(info.Payload{
+		ID:          targetStore.Identity.Fingerprint(),
+		Hostname:    "target",
+		Kind:        "installed",
+		ControlPort: port,
+		PublicKey:   targetStore.Identity.Public,
+	}, "127.0.0.1")
+
+	if err := admin.RedeployKeys(localContext(), targetStore.Identity.Fingerprint(), httpapi.RedeployRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	managers := targetStore.Trust.ListManagers()
+	expected := selectedLine(t, adminStore)
+	if len(managers) != 1 || managers[0].PublicKey != expected {
+		t.Fatalf("unexpected managers after remote re-deploy: %+v", managers)
+	}
+	data, err := os.ReadFile(targetStore.AuthorizedKeysFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), other) || !strings.Contains(string(data), expected) {
+		t.Fatalf("target authorized keys were not replaced: %q", data)
 	}
 }

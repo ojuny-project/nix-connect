@@ -2,13 +2,20 @@ package httpapi
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/pairing"
@@ -16,13 +23,23 @@ import (
 )
 
 type fakeService struct {
-	status     Status
-	devices    []Device
-	jobs       []jobs.Job
-	confirmer  string
-	ownerUID   int
-	ownerGID   int
-	ownerKnown bool
+	status         Status
+	devices        []Device
+	jobs           []jobs.Job
+	confirmer      string
+	ownerUID       int
+	ownerGID       int
+	ownerKnown     bool
+	authorized     map[string]bool
+	signatureCalls int
+	lastManager    string
+	redeploy       RedeployRequest
+	selectedKey    string
+	panicked       bool
+	shareStarted   bool
+	shareReceived  KeyReceiveRequest
+	removedManager string
+	removedTarget  string
 }
 
 type scanningService struct {
@@ -97,35 +114,70 @@ func (f *fakeService) PairConfirm(ctx context.Context, request PairConfirmReques
 }
 
 func (f *fakeService) PairPending(ctx context.Context) []pairing.Request {
-	return []pairing.Request{{ID: "pair", PeerID: "peer", Code: "123456"}}
+	return []pairing.Request{{ID: "pair", PeerID: "peer", Code: "123456", ManagerKey: "ssh-ed25519 AAAA"}}
 }
 
-func (f *fakeService) ShareKey(ctx context.Context, request KeyShareRequest) (pairing.Envelope, error) {
-	return pairing.Envelope{Version: 1}, nil
+func (f *fakeService) RedeployKeys(ctx context.Context, id string, request RedeployRequest) error {
+	f.redeploy = request
+	return nil
 }
 
-func (f *fakeService) ImportSharedKey(ctx context.Context, peerID string) (string, error) {
-	return "ssh-ed25519 AAAA", nil
+func (f *fakeService) Panic(ctx context.Context) error {
+	f.panicked = true
+	return nil
+}
+
+func (f *fakeService) Keys(ctx context.Context) []KeyInfo {
+	return []KeyInfo{{Fingerprint: "SHA256:key", Selected: true}}
+}
+
+func (f *fakeService) SelectKey(ctx context.Context, fingerprint string) error {
+	f.selectedKey = fingerprint
+	return nil
+}
+
+func (f *fakeService) RotateKey(ctx context.Context) (string, error) {
+	return "SHA256:rotated", nil
+}
+
+func (f *fakeService) ShareStart(ctx context.Context) (KeyShareStartResponse, error) {
+	f.shareStarted = true
+	return KeyShareStartResponse{ID: "share", Secret: "secret", Code: "123456"}, nil
+}
+
+func (f *fakeService) ShareClaim(ctx context.Context, request KeyShareClaimRequest) (KeyShareClaimResponse, error) {
+	return KeyShareClaimResponse{SourceID: "source", PublicKey: "ssh-ed25519 AAAA"}, nil
+}
+
+func (f *fakeService) ShareReceive(ctx context.Context, request KeyReceiveRequest) (KeyShareClaimResponse, error) {
+	f.shareReceived = request
+	return KeyShareClaimResponse{SourceID: "source", PublicKey: "ssh-ed25519 AAAA", Code: "123456"}, nil
+}
+
+func (f *fakeService) Managers(ctx context.Context) []trust.Manager {
+	return []trust.Manager{{Fingerprint: "SHA256:manager", PublicKey: "ssh-ed25519 AAAA"}}
+}
+
+func (f *fakeService) Targets(ctx context.Context) []trust.Target {
+	return []trust.Target{{Fingerprint: "target", Hostname: "target"}}
+}
+
+func (f *fakeService) RemoveManager(ctx context.Context, fingerprint string) error {
+	f.removedManager = fingerprint
+	return nil
+}
+
+func (f *fakeService) RemoveTarget(ctx context.Context, fingerprint string) error {
+	f.removedTarget = fingerprint
+	return nil
 }
 
 func (f *fakeService) ResetRegistration(ctx context.Context) error {
 	return nil
 }
 
-func (f *fakeService) TrustRecords(ctx context.Context) []trust.Record {
-	return nil
-}
-
-func (f *fakeService) RevokeTrust(ctx context.Context, fingerprint string) error {
-	return nil
-}
-
-func (f *fakeService) RotateAdminKey(ctx context.Context) (string, error) {
-	return "ssh-ed25519 AAAA", nil
-}
-
 func (f *fakeService) BuildISO(ctx context.Context, request ISORequest) (string, error) {
-	f.ownerUID, f.ownerGID, f.ownerKnown = Owner(ctx)
+	f.ownerUID, f.ownerGID, _, f.ownerKnown = Owner(ctx)
 	return "job", nil
 }
 
@@ -133,7 +185,23 @@ func (f *fakeService) Publish(ctx context.Context, request PublishRequest) (stri
 	return "job", nil
 }
 
-func TestStatusEndpoint(t *testing.T) {
+func (f *fakeService) AuthenticateManagement(ctx context.Context, key string, payload, signature []byte) (string, error) {
+	f.signatureCalls++
+	if f.authorized == nil || !f.authorized[key] || len(signature) == 0 {
+		return "", context.Canceled
+	}
+	f.lastManager = key
+	return "SHA256:" + key, nil
+}
+
+func localHandler(server *Server) http.Handler {
+	inner := server.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner.ServeHTTP(w, r.WithContext(WithPeer(r.Context(), "local")))
+	})
+}
+
+func TestStatusEndpointIsPublic(t *testing.T) {
 	service := &fakeService{
 		status: Status{ID: "id", ShortID: "short", Hostname: "host", InfoPort: 5060, ControlPort: 5061},
 	}
@@ -146,6 +214,108 @@ func TestStatusEndpoint(t *testing.T) {
 	}
 }
 
+func TestProtectedEndpointRequiresAManagementSignature(t *testing.T) {
+	service := &fakeService{}
+	server := NewServer(service, nil)
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	server.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("unprotected read was accepted: %d", recorder.Code)
+	}
+}
+
+func TestSignedRequestIsAcceptedOnce(t *testing.T) {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	service := &fakeService{authorized: map[string]bool{key: true}}
+	server := httptest.NewServer(NewServer(service, nil).Handler())
+	t.Cleanup(server.Close)
+	client := &Client{base: server.URL, http: server.Client(), signers: []ssh.Signer{signer}}
+	if _, err := client.Jobs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if service.lastManager != key {
+		t.Fatalf("management key was not recorded: %q", service.lastManager)
+	}
+
+	timestamp := time.Now().Unix()
+	nonce := "0123456789abcdef0123456789abcdef"
+	base := signatureBase(http.MethodGet, "/v1/jobs", timestamp, nonce)
+	signed, err := signer.Sign(rand.Reader, []byte(base+"\n"+key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal([]ManagementSignature{{
+		Key:       key,
+		Signature: base64.StdEncoding.EncodeToString(ssh.Marshal(signed)),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay := func() int {
+		request := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		request.Header.Set(TimestampHeader, strconv.FormatInt(timestamp, 10))
+		request.Header.Set(NonceHeader, nonce)
+		request.Header.Set(SignatureHeader, base64.StdEncoding.EncodeToString(encoded))
+		recorder := httptest.NewRecorder()
+		server.Config.Handler.ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+	if code := replay(); code != http.StatusOK {
+		t.Fatalf("signed request was rejected: %d", code)
+	}
+	if code := replay(); code != http.StatusUnauthorized {
+		t.Fatalf("replayed nonce was accepted: %d", code)
+	}
+}
+
+func TestStaleSignatureIsRejected(t *testing.T) {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	service := &fakeService{authorized: map[string]bool{key: true}}
+	server := httptest.NewServer(NewServer(service, nil).Handler())
+	t.Cleanup(server.Close)
+
+	timestamp := time.Now().Add(-time.Hour).Unix()
+	nonce := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	base := signatureBase(http.MethodGet, "/v1/jobs", timestamp, nonce)
+	signed, err := signer.Sign(rand.Reader, []byte(base+"\n"+key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal([]ManagementSignature{{
+		Key:       key,
+		Signature: base64.StdEncoding.EncodeToString(ssh.Marshal(signed)),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	request.Header.Set(TimestampHeader, strconv.FormatInt(timestamp, 10))
+	request.Header.Set(NonceHeader, nonce)
+	request.Header.Set(SignatureHeader, base64.StdEncoding.EncodeToString(encoded))
+	recorder := httptest.NewRecorder()
+	server.Config.Handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("stale signature was accepted: %d", recorder.Code)
+	}
+}
+
 func TestConfirmEndpoint(t *testing.T) {
 	service := &fakeService{
 		jobs: []jobs.Job{{ID: "job", State: jobs.StateAwaitingConfirmation}},
@@ -153,7 +323,7 @@ func TestConfirmEndpoint(t *testing.T) {
 	server := NewServer(service, nil)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/v1/jobs/job/confirm", nil)
-	server.Handler().ServeHTTP(recorder, request)
+	localHandler(server).ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("unexpected status %d: %s", recorder.Code, recorder.Body.String())
 	}
@@ -166,7 +336,7 @@ func TestUnknownJobReturnsNotFound(t *testing.T) {
 	server := NewServer(&fakeService{}, nil)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/v1/jobs/missing", nil)
-	server.Handler().ServeHTTP(recorder, request)
+	localHandler(server).ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("unexpected status %d", recorder.Code)
 	}
@@ -210,6 +380,12 @@ func TestLocalTransport(t *testing.T) {
 	if service.ownerUID != os.Getuid() || service.ownerGID != os.Getgid() {
 		t.Fatalf("unexpected owner %d:%d", service.ownerUID, service.ownerGID)
 	}
+	if err := client.Panic(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !service.panicked {
+		t.Fatal("panic was not forwarded")
+	}
 }
 
 func TestDiscoveryScanEndpoint(t *testing.T) {
@@ -217,7 +393,7 @@ func TestDiscoveryScanEndpoint(t *testing.T) {
 	server := NewServer(service, nil)
 	request := httptest.NewRequest(http.MethodPost, "/v1/discovery/scan", nil)
 	recorder := httptest.NewRecorder()
-	server.Handler().ServeHTTP(recorder, request)
+	localHandler(server).ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"found":3`) {
 		t.Fatalf("unexpected scan response: %d %s", recorder.Code, recorder.Body.String())
 	}

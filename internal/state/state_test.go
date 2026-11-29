@@ -2,14 +2,30 @@ package state
 
 import (
 	"crypto/ed25519"
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/ojuny-project/nix-connect/internal/trust"
 )
+
+func foreignKey(t *testing.T) (ed25519.PrivateKey, string) {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := ssh.NewPublicKey(private.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return private, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public)))
+}
 
 func TestOpenInitializesState(t *testing.T) {
 	dir := t.TempDir()
@@ -17,8 +33,12 @@ func TestOpenInitializesState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if store.Identity == nil || len(store.AdminKey) == 0 {
-		t.Fatal("identity or administration key is missing")
+	if store.Identity == nil {
+		t.Fatal("identity is missing")
+	}
+	keys := store.ManagementKeys()
+	if len(keys) != 1 || !keys[0].Selected {
+		t.Fatalf("unexpected management keys: %+v", keys)
 	}
 	if store.Config.InfoPort != 5060 || store.Config.ControlPort != 5061 {
 		t.Fatalf("unexpected ports: %+v", store.Config)
@@ -26,12 +46,16 @@ func TestOpenInitializesState(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "identity", "identity.key")); err != nil {
 		t.Fatal(err)
 	}
-	authorized, err := store.AdminAuthorizedKey()
+	selected, err := store.SelectedAuthorizedKey()
+	if err != nil || selected == "" {
+		t.Fatalf("missing selected key: %q %v", selected, err)
+	}
+	data, err := os.ReadFile(store.AuthorizedKeysFile())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if authorized == "" {
-		t.Fatal("empty authorized key")
+	if !strings.Contains(string(data), selected) {
+		t.Fatalf("own key is not authorized: %q", data)
 	}
 }
 
@@ -45,7 +69,8 @@ func TestRegistrationAndTrustPersist(t *testing.T) {
 	if err := store.SaveRegistration(); err != nil {
 		t.Fatal(err)
 	}
-	store.Trust.Add(trust.Record{Fingerprint: "peer"})
+	store.Trust.AddTarget(trust.Target{Fingerprint: "peer", Hostname: "peer"})
+	store.Trust.AddManager(trust.Manager{Fingerprint: "manager", PublicKey: "ssh-ed25519 MANAGER"})
 	if err := store.SaveTrust(); err != nil {
 		t.Fatal(err)
 	}
@@ -57,8 +82,11 @@ func TestRegistrationAndTrustPersist(t *testing.T) {
 	if reopened.Registration.Repository != "https://example.invalid/flake" {
 		t.Fatalf("registration was not persisted: %+v", reopened.Registration)
 	}
-	if !reopened.Trust.Has("peer") {
-		t.Fatal("trust record was not persisted")
+	if !reopened.Trust.HasTarget("peer") {
+		t.Fatal("target was not persisted")
+	}
+	if !reopened.Trust.HasManager("manager") {
+		t.Fatal("manager key was not persisted")
 	}
 }
 
@@ -110,32 +138,44 @@ func TestConfigPersists(t *testing.T) {
 	}
 }
 
-func TestAdministrationKeyPermissionsAndFormats(t *testing.T) {
+func TestManagementKeyPermissionsAndFormats(t *testing.T) {
 	directory := t.TempDir()
 	store, err := Open(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(filepath.Join(directory, AdminKeyFile))
+	fingerprint := store.SelectedFingerprint()
+	entries, err := os.ReadDir(filepath.Join(directory, ManagementDir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o400 {
-		t.Fatalf("unexpected key mode %o", info.Mode().Perm())
+	found := false
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ManagementKeySuffix) {
+			continue
+		}
+		found = true
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o400 {
+			t.Fatalf("unexpected key mode %o", info.Mode().Perm())
+		}
 	}
-	authorized, err := store.AdminAuthorizedKey()
-	if err != nil {
-		t.Fatal(err)
+	if !found {
+		t.Fatal("no management key file was written")
 	}
-	if !strings.HasPrefix(authorized, "ssh-ed25519 ") {
-		t.Fatalf("unexpected authorized key %q", authorized)
+	selected, err := store.SelectedAuthorizedKey()
+	if err != nil || !strings.HasPrefix(selected, "ssh-ed25519 ") {
+		t.Fatalf("unexpected authorized key %q %v", selected, err)
 	}
 	publicData, err := os.ReadFile(filepath.Join(directory, AdminPublicKeyFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(publicData)) != authorized {
-		t.Fatalf("public key file does not match the authorized key: %q", publicData)
+	if strings.TrimSpace(string(publicData)) != selected {
+		t.Fatalf("public key file does not match the selected key: %q", publicData)
 	}
 	publicInfo, err := os.Stat(filepath.Join(directory, AdminPublicKeyFile))
 	if err != nil {
@@ -144,109 +184,199 @@ func TestAdministrationKeyPermissionsAndFormats(t *testing.T) {
 	if publicInfo.Mode().Perm() != 0o644 {
 		t.Fatalf("unexpected public key mode %o", publicInfo.Mode().Perm())
 	}
-	pem, err := store.AdminKeyPEM()
+	pem, err := store.ManagementKeyPEM(fingerprint)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(pem), "BEGIN PRIVATE KEY") {
-		t.Fatal("admin key PEM is malformed")
-	}
-	if _, err := store.AdminSigner(); err != nil {
+	if _, err := ParseManagementKeyPEM(pem); err != nil {
 		t.Fatal(err)
+	}
+	signers, err := store.ManagementSigners()
+	if err != nil || len(signers) != 1 {
+		t.Fatalf("unexpected signers: %d %v", len(signers), err)
 	}
 }
 
-func TestPrepairedWithFindsTheIsoTrustRecord(t *testing.T) {
+func TestLegacyStateMigrates(t *testing.T) {
+	directory := t.TempDir()
+	if _, err := Open(directory); err != nil {
+		t.Fatal(err)
+	}
+	private, selected := foreignKey(t)
+	legacyPEM := encodePrivateKey(private)
+	if err := writeFile(filepath.Join(directory, AdminKeyFile), legacyPEM, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(directory, ManagementDir)); err != nil {
+		t.Fatal(err)
+	}
+	legacyTrust := `{"peer":{"fingerprint":"peer","publicKey":"ssh-ed25519 PEER","hostname":"peer","address":"10.0.0.9","pairedAt":"2025-01-01T00:00:00Z"}}`
+	if err := os.WriteFile(filepath.Join(directory, TrustFile), []byte(legacyTrust), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.ManagementKeys()) != 1 {
+		t.Fatalf("legacy key was not migrated: %+v", store.ManagementKeys())
+	}
+	if got, _ := store.SelectedAuthorizedKey(); got != selected {
+		t.Fatalf("migrated key %q does not match %q", got, selected)
+	}
+	if !store.Trust.HasTarget("peer") {
+		t.Fatal("legacy trust record was not migrated to a target")
+	}
+	if store.Trust.HasManager("peer") {
+		t.Fatal("legacy trust record was migrated to a manager key")
+	}
+}
+
+func TestIsoSeedBecomesAManagerKey(t *testing.T) {
+	directory := t.TempDir()
+	_, line := foreignKey(t)
+	if err := os.WriteFile(filepath.Join(directory, AuthorizedManagersFile), []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managers := store.Trust.ListManagers()
+	if len(managers) != 1 || managers[0].PublicKey != line || managers[0].Source != "iso" {
+		t.Fatalf("unexpected seeded managers: %+v", managers)
+	}
+	data, err := os.ReadFile(store.AuthorizedKeysFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := store.SelectedAuthorizedKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), line) || !strings.Contains(string(data), selected) {
+		t.Fatalf("authorized keys do not contain both keys: %q", data)
+	}
+}
+
+func TestOwnKeyIsNeverSeededAsAManager(t *testing.T) {
 	directory := t.TempDir()
 	store, err := Open(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.Trust.Add(trust.Record{
-		Fingerprint: "admin",
-		Hostname:    "administration",
-		PairedAt:    time.Unix(0, 0).UTC(),
-	})
-	store.Trust.Add(trust.Record{
-		Fingerprint: "peer",
-		Hostname:    "peer",
-		PairedAt:    time.Now().UTC(),
-	})
-	if got := store.PrepairedWith(); got != "admin" {
-		t.Fatalf("unexpected prepaired identity %q", got)
-	}
-}
-
-func TestOpenSynchronizesAdministrationAuthorizedKey(t *testing.T) {
-	directory := t.TempDir()
-	store, err := Open(directory)
+	selected, err := store.SelectedAuthorizedKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected, err := store.AdminAuthorizedKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(directory, ConfigFile)); err != nil {
+	store.Trust.SetManagers(nil)
+	if err := os.WriteFile(filepath.Join(directory, AuthorizedManagersFile), []byte(selected+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := Open(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reopened.Config.AdminAuthorizedKey != expected {
-		t.Fatalf("config was not synchronized: %q", reopened.Config.AdminAuthorizedKey)
-	}
-	data, err := os.ReadFile(filepath.Join(directory, AdminPublicKeyFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.TrimSpace(string(data)) != expected {
-		t.Fatalf("public key file was not synchronized: %q", data)
+	if len(reopened.Trust.ListManagers()) != 0 {
+		t.Fatalf("own key was seeded as a manager: %+v", reopened.Trust.ListManagers())
 	}
 }
 
-func TestRotateAdministrationKey(t *testing.T) {
+func TestRotateAddsAKeyAndKeepsTheOldOne(t *testing.T) {
 	directory := t.TempDir()
 	store, err := Open(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := store.AdminAuthorizedKey()
+	before := store.SelectedFingerprint()
+	rotated, err := store.GenerateManagementKey(true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rotated, err := store.RotateAdminKey()
-	if err != nil {
-		t.Fatal(err)
+	if rotated == before {
+		t.Fatal("rotation did not create a new key")
 	}
-	if len(rotated) != ed25519.PrivateKeySize {
-		t.Fatalf("unexpected key length %d", len(rotated))
+	if store.SelectedFingerprint() != rotated {
+		t.Fatal("rotation did not select the new key")
 	}
-	after, err := store.AdminAuthorizedKey()
-	if err != nil {
-		t.Fatal(err)
+	if !store.HasManagementKey(before) {
+		t.Fatal("rotation destroyed the old key")
 	}
-	if after == before {
-		t.Fatal("authorized key did not change")
-	}
-	publicData, err := os.ReadFile(filepath.Join(directory, AdminPublicKeyFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.TrimSpace(string(publicData)) != after {
-		t.Fatalf("public key file was not rotated: %q", publicData)
+	if len(store.ManagementKeys()) != 2 {
+		t.Fatalf("unexpected key count %d", len(store.ManagementKeys()))
 	}
 	reopened, err := Open(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	persisted, err := reopened.AdminAuthorizedKey()
-	if err != nil || persisted != after {
-		t.Fatalf("rotated key was not persisted: %q %v", persisted, err)
+	if reopened.SelectedFingerprint() != rotated || !reopened.HasManagementKey(before) {
+		t.Fatal("rotation was not persisted")
 	}
-	if info, err := os.Stat(filepath.Join(directory, AdminKeyFile)); err != nil || info.Mode().Perm() != 0o400 {
-		t.Fatalf("rotated key permissions: %v %v", info, err)
+}
+
+func TestSelectManagementKey(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := store.SelectedFingerprint()
+	second, err := store.GenerateManagementKey(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.SelectedFingerprint() != first {
+		t.Fatal("adding a key changed the selection")
+	}
+	if err := store.SelectManagementKey(second); err != nil {
+		t.Fatal(err)
+	}
+	if store.SelectedFingerprint() != second {
+		t.Fatal("selection did not change")
+	}
+	if err := store.SelectManagementKey("missing"); err == nil {
+		t.Fatal("unknown key was selected")
+	}
+}
+
+func TestRewriteAuthorizedKeysLeavesOwnKeysAfterPanic(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, line := foreignKey(t)
+	store.Trust.SetManagers([]trust.Manager{{Fingerprint: "foreign", PublicKey: line}})
+	if err := store.RewriteAuthorizedKeys(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(store.AuthorizedKeysFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := store.OwnAuthorizedKeys()
+	if !strings.Contains(string(data), line) {
+		t.Fatal("manager key was not authorized")
+	}
+	for _, key := range own {
+		if !strings.Contains(string(data), key) {
+			t.Fatal("own key was not authorized")
+		}
+	}
+	store.Trust.SetManagers(nil)
+	if err := store.RewriteAuthorizedKeys(); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(store.AuthorizedKeysFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), line) {
+		t.Fatal("panic did not remove the manager key")
+	}
+	for _, key := range own {
+		if !strings.Contains(string(data), key) {
+			t.Fatal("panic removed an own key")
+		}
 	}
 }
 
@@ -275,8 +405,8 @@ func TestTrustReplaceAndSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.Trust.Add(trust.Record{Fingerprint: "one"})
-	store.Trust.Add(trust.Record{Fingerprint: "two"})
+	store.Trust.AddTarget(trust.Target{Fingerprint: "one"})
+	store.Trust.AddTarget(trust.Target{Fingerprint: "two"})
 	if err := store.SaveTrust(); err != nil {
 		t.Fatal(err)
 	}
@@ -285,11 +415,71 @@ func TestTrustReplaceAndSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := reopened.Trust.Snapshot()
-	if len(snapshot) != 2 || !reopened.Trust.Has("one") || !reopened.Trust.Has("two") {
+	if len(snapshot.Targets) != 2 || !reopened.Trust.HasTarget("one") || !reopened.Trust.HasTarget("two") {
 		t.Fatalf("unexpected trust snapshot: %+v", snapshot)
 	}
-	reopened.Trust.Replace(map[string]trust.Record{"three": {Fingerprint: "three"}})
-	if reopened.Trust.Has("one") || !reopened.Trust.Has("three") {
+	reopened.Trust.Replace(trust.Snapshot{
+		Version:  trust.Version,
+		Managers: map[string]trust.Manager{},
+		Targets:  map[string]trust.Target{"three": {Fingerprint: "three"}},
+	})
+	if reopened.Trust.HasTarget("one") || !reopened.Trust.HasTarget("three") {
 		t.Fatalf("replace did not replace: %+v", reopened.Trust.Snapshot())
+	}
+}
+
+func TestRemoveSystemAuthorizedKeysKeepsPersonalKeys(t *testing.T) {
+	directory := t.TempDir()
+	previous := systemAuthorizedKeysDir
+	systemAuthorizedKeysDir = directory
+	t.Cleanup(func() { systemAuthorizedKeysDir = previous })
+
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Config.Account = "alice"
+	_, managerLine := foreignKey(t)
+	_, personalLine := foreignKey(t)
+	path := filepath.Join(directory, "alice")
+	if err := os.WriteFile(path, []byte(personalLine+"\n"+managerLine+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveSystemAuthorizedKeys([]string{managerLine}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), managerLine) {
+		t.Fatal("the management key was not removed from the account file")
+	}
+	if !strings.Contains(string(data), personalLine) {
+		t.Fatal("the personal key was removed from the account file")
+	}
+	if err := store.RemoveSystemAuthorizedKeys([]string{managerLine}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveSystemAuthorizedKeys(nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSelectionFileIsWritten(t *testing.T) {
+	directory := t.TempDir()
+	store, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(directory, SelectedKeyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(data)) != store.SelectedFingerprint() {
+		t.Fatalf("selection file does not match: %q", data)
+	}
+	if time.Since(store.ManagementKeys()[0].AddedAt) > time.Minute {
+		t.Fatal("key timestamp is not recent")
 	}
 }

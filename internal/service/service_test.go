@@ -3,12 +3,16 @@ package service
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/ojuny-project/nix-connect/internal/consent"
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
@@ -89,12 +93,42 @@ func localContext() context.Context {
 	return httpapi.WithPeer(context.Background(), "local")
 }
 
+func ownerContext() context.Context {
+	return httpapi.WithOwner(localContext(), os.Getuid(), os.Getgid(), os.Getpid())
+}
+
 func peerContext(fingerprint string) context.Context {
 	return httpapi.WithPeer(context.Background(), fingerprint)
 }
 
-func trustPeer(store *state.Store, fingerprint string) {
-	store.Trust.Add(trust.Record{Fingerprint: fingerprint})
+func managerContext(key string) context.Context {
+	return httpapi.WithManager(peerContext("peer"), key)
+}
+
+func trustTarget(store *state.Store, fingerprint string) {
+	store.Trust.AddTarget(trust.Target{Fingerprint: fingerprint})
+}
+
+func selectedLine(t *testing.T, store *state.Store) string {
+	t.Helper()
+	line, err := store.SelectedAuthorizedKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line
+}
+
+func foreignManager(t *testing.T) (ed25519.PrivateKey, string, string) {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := ssh.NewPublicKey(private.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return private, ssh.FingerprintSHA256(public), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public)))
 }
 
 func waitForJobState(t *testing.T, manager *jobs.Manager, id string, state jobs.State) jobs.Job {
@@ -132,9 +166,9 @@ func TestScanDiscovery(t *testing.T) {
 	}
 }
 
-func TestDevicesShowsPairedOfflinePeers(t *testing.T) {
+func TestDevicesShowsManagedOfflinePeers(t *testing.T) {
 	service, store := newTestService(t)
-	store.Trust.Add(trust.Record{
+	store.Trust.AddTarget(trust.Target{
 		Fingerprint: "offline",
 		Hostname:    "offline",
 		Address:     "10.0.0.9",
@@ -146,12 +180,12 @@ func TestDevicesShowsPairedOfflinePeers(t *testing.T) {
 			continue
 		}
 		found = true
-		if !device.Paired || device.Online {
+		if !device.Managed || device.Online {
 			t.Fatalf("unexpected offline peer: %+v", device)
 		}
 	}
 	if !found {
-		t.Fatal("paired offline peer was not listed")
+		t.Fatal("managed offline peer was not listed")
 	}
 }
 
@@ -175,30 +209,23 @@ func TestDevicesPrunesStaleDiscoveredPeers(t *testing.T) {
 	}
 }
 
-func TestDevicesPinsPrepairedPeer(t *testing.T) {
+func TestDevicesDoesNotAutoManageDiscoveredPeers(t *testing.T) {
 	service, store := newTestService(t)
 	service.Registry.Upsert(info.Payload{
-		ID:            "prepaired",
-		Hostname:      "target",
-		PublicKey:     store.Identity.Public,
-		PrepairedWith: store.Identity.Fingerprint(),
+		ID:        "discovered",
+		Hostname:  "target",
+		PublicKey: store.Identity.Public,
 	}, "10.0.0.2")
-	service.Registry.Upsert(info.Payload{
-		ID:            "other",
-		Hostname:      "other",
-		PublicKey:     store.Identity.Public,
-		PrepairedWith: "another-device",
-	}, "10.0.0.3")
-	devices := service.Devices(localContext())
-	paired := map[string]bool{}
+	devices := service.Devices(managerContext("SHA256:key"))
+	managed := map[string]bool{}
 	for _, device := range devices {
-		paired[device.ID] = device.Paired
+		managed[device.ID] = device.Managed
 	}
-	if !paired["prepaired"] || !store.Trust.Has("prepaired") {
-		t.Fatal("prepaired peer was not pinned")
+	if managed["discovered"] {
+		t.Fatal("a discovered peer was managed without an explicit pairing")
 	}
-	if paired["other"] || store.Trust.Has("other") {
-		t.Fatal("unrelated peer was pinned")
+	if store.Trust.HasTarget("discovered") {
+		t.Fatal("a discovered peer was recorded as a target")
 	}
 }
 
@@ -229,23 +256,25 @@ func TestStatusAndRegistrationRedaction(t *testing.T) {
 	if status.Registration.Repository != "https://example.invalid/flake" {
 		t.Fatalf("registration missing: %+v", status.Registration)
 	}
+	if status.SelectedKey == "" || status.Targets != 0 || status.Managers != 0 {
+		t.Fatalf("unexpected key summary: %+v", status)
+	}
 	if !status.MagicRollback.Enable || status.MagicRollback.Mode != "automatic" {
 		t.Fatalf("unexpected magic rollback: %+v", status.MagicRollback)
 	}
 
-	unpaired := service.Status(peerContext("unpaired"))
-	if unpaired.Registration.Registered() {
-		t.Fatal("unpaired caller received the registration")
+	unmanaged := service.Status(peerContext("unpaired"))
+	if unmanaged.Registration.Registered() {
+		t.Fatal("unmanaged caller received the registration")
 	}
 	empty := service.Status(context.Background())
 	if empty.Registration.Registered() {
 		t.Fatal("empty caller received the registration")
 	}
 
-	trustPeer(store, "peer")
-	paired := service.Status(peerContext("peer"))
-	if paired.Registration.Repository != "https://example.invalid/flake" {
-		t.Fatal("paired caller did not receive the registration")
+	managed := service.Status(managerContext("SHA256:key"))
+	if managed.Registration.Repository != "https://example.invalid/flake" {
+		t.Fatal("manager caller did not receive the registration")
 	}
 
 	service.Hostname = ""
@@ -265,27 +294,27 @@ func TestDevices(t *testing.T) {
 		SSHPort:    2200,
 		Registered: true,
 	}, "10.0.0.2")
-	trustPeer(store, "peer-fingerprint")
+	trustTarget(store, "peer-fingerprint")
 
 	devices := service.Devices(localContext())
 	if len(devices) != 2 {
 		t.Fatalf("unexpected device count %d", len(devices))
 	}
 	self := devices[0]
-	if !self.Self || !self.Paired || !self.Online || self.Address != "127.0.0.1" || self.Kind != "installed" || self.SSHPort != 2222 || !self.Registered {
+	if !self.Self || !self.Managed || !self.Online || self.Address != "127.0.0.1" || self.Kind != "installed" || self.SSHPort != 2222 || !self.Registered {
 		t.Fatalf("unexpected self device: %+v", self)
 	}
 	peer := devices[1]
 	if peer.ID != "peer-fingerprint" || peer.ShortID != "peer-fin" {
 		t.Fatalf("unexpected peer id: %+v", peer)
 	}
-	if peer.Address != "10.0.0.2" || peer.Kind != "live" || peer.Job != "installing" || peer.SSHPort != 2200 || !peer.Paired || !peer.Online {
+	if peer.Address != "10.0.0.2" || peer.Kind != "live" || peer.Job != "installing" || peer.SSHPort != 2200 || !peer.Managed || !peer.Online {
 		t.Fatalf("unexpected peer: %+v", peer)
 	}
 
-	untrusted := service.Devices(peerContext("unpaired"))
-	if len(untrusted) != 2 {
-		t.Fatalf("device list was hidden from an untrusted caller: %d", len(untrusted))
+	unmanaged := service.Devices(peerContext("unpaired"))
+	if len(unmanaged) != 2 {
+		t.Fatalf("device list was hidden from an unmanaged caller: %d", len(unmanaged))
 	}
 	empty := service.Devices(context.Background())
 	if len(empty) != 2 {
@@ -327,9 +356,9 @@ func TestRegister(t *testing.T) {
 		t.Fatalf("unknown registration target was accepted: %v", err)
 	}
 
-	untrusted := service.Register(peerContext("unpaired"), store.Identity.Fingerprint(), request)
-	if untrusted == nil || untrusted.Error() != "service: peer is not paired" {
-		t.Fatalf("unexpected untrusted error: %v", untrusted)
+	unmanaged := service.Register(peerContext("unpaired"), store.Identity.Fingerprint(), request)
+	if unmanaged == nil || unmanaged.Error() != "service: a management key is required" {
+		t.Fatalf("unexpected unmanaged error: %v", unmanaged)
 	}
 
 	service.Gate = &consent.Gate{Runner: denyRunner{}}
@@ -388,8 +417,8 @@ func TestUnregister(t *testing.T) {
 	}
 
 	service.Gate = &consent.Gate{Runner: allowRunner{}}
-	if err := service.Unregister(peerContext("unpaired"), store.Identity.Fingerprint(), ""); err == nil || err.Error() != "service: peer is not paired" {
-		t.Fatalf("unexpected trust error: %v", err)
+	if err := service.Unregister(peerContext("unpaired"), store.Identity.Fingerprint(), ""); err == nil || err.Error() != "service: a management key is required" {
+		t.Fatalf("unexpected manager error: %v", err)
 	}
 }
 
@@ -417,8 +446,8 @@ func TestDeployJob(t *testing.T) {
 	}
 
 	service.Gate = &consent.Gate{Runner: allowRunner{}}
-	if _, err := service.Deploy(peerContext("unpaired"), target, httpapi.DeployRequest{}); err == nil || err.Error() != "service: peer is not paired" {
-		t.Fatalf("unexpected trust error: %v", err)
+	if _, err := service.Deploy(peerContext("unpaired"), target, httpapi.DeployRequest{}); err == nil || err.Error() != "service: a management key is required" {
+		t.Fatalf("unexpected manager error: %v", err)
 	}
 }
 
@@ -480,6 +509,10 @@ func TestSSH(t *testing.T) {
 	}
 
 	service.Registry.Upsert(info.Payload{ID: "peer", Hostname: "peer", SSHPort: 2200}, "10.0.0.2")
+	if _, err := service.SSH(localContext(), "peer"); err == nil || err.Error() != `service: device "peer" is not managed` {
+		t.Fatalf("unmanaged SSH was accepted: %v", err)
+	}
+	trustTarget(store, "peer")
 	peer, err := service.SSH(localContext(), "peer")
 	if err != nil {
 		t.Fatal(err)
@@ -489,6 +522,7 @@ func TestSSH(t *testing.T) {
 	}
 
 	service.Registry.Upsert(info.Payload{ID: "default-port", Hostname: "peer"}, "10.0.0.3")
+	trustTarget(store, "default-port")
 	defaultPort, err := service.SSH(localContext(), "default-port")
 	if err != nil {
 		t.Fatal(err)
@@ -497,22 +531,22 @@ func TestSSH(t *testing.T) {
 		t.Fatalf("unexpected fallback port %d", defaultPort.Port)
 	}
 
-	if _, err := service.SSH(localContext(), "missing"); err == nil || err.Error() != `service: unknown device "missing"` {
+	if _, err := service.SSH(localContext(), "missing"); err == nil || err.Error() != `service: device "missing" is not managed` {
 		t.Fatalf("unexpected unknown error: %v", err)
 	}
-	if _, err := service.SSH(peerContext("unpaired"), "peer"); err == nil || err.Error() != "service: peer is not paired" {
-		t.Fatalf("unexpected trust error: %v", err)
+	if _, err := service.SSH(peerContext("unpaired"), "peer"); err == nil || err.Error() != "service: a management key is required" {
+		t.Fatalf("unexpected manager error: %v", err)
 	}
 }
 
-func TestJobsAndJobTrust(t *testing.T) {
+func TestJobsAndManagerAccess(t *testing.T) {
 	service, _ := newTestService(t)
 	job, err := service.JobManager.Create(jobs.KindUpdate, "owner", "target")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(service.Jobs(peerContext("unpaired"))) != 0 {
-		t.Fatal("untrusted caller received jobs")
+		t.Fatal("unmanaged caller received jobs")
 	}
 	if len(service.Jobs(context.Background())) != 0 {
 		t.Fatal("empty caller received jobs")
@@ -527,19 +561,19 @@ func TestJobsAndJobTrust(t *testing.T) {
 	if _, err := service.Job(localContext(), "missing"); err == nil || err.Error() != `service: unknown job "missing"` {
 		t.Fatalf("unexpected unknown error: %v", err)
 	}
-	if _, err := service.Job(peerContext("unpaired"), job.ID); err == nil || err.Error() != "service: peer is not paired" {
-		t.Fatalf("unexpected trust error: %v", err)
+	if _, err := service.Job(peerContext("unpaired"), job.ID); err == nil || err.Error() != "service: a management key is required" {
+		t.Fatalf("unexpected manager error: %v", err)
 	}
 }
 
 func TestConfirm(t *testing.T) {
 	service, _ := newTestService(t)
 	job, _ := service.JobManager.Create(jobs.KindUpdate, "owner", "target")
-	if err := service.Confirm(localContext(), job.ID, ""); err == nil || err.Error() != "service: confirmation requires a paired administration device" {
+	if err := service.Confirm(localContext(), job.ID, ""); err == nil || err.Error() != "service: confirmation requires a management key" {
 		t.Fatalf("unexpected empty confirmer error: %v", err)
 	}
-	if err := service.Confirm(peerContext("unpaired"), job.ID, "admin"); err == nil || err.Error() != "service: peer is not paired" {
-		t.Fatalf("unexpected trust error: %v", err)
+	if err := service.Confirm(peerContext("unpaired"), job.ID, "admin"); err == nil || err.Error() != "service: a management key is required" {
+		t.Fatalf("unexpected manager error: %v", err)
 	}
 	if err := service.Confirm(localContext(), job.ID, "admin"); err == nil || err.Error() != "service: job is not awaiting confirmation" {
 		t.Fatalf("unexpected state error: %v", err)
@@ -625,7 +659,7 @@ func TestConfirm(t *testing.T) {
 func TestCancel(t *testing.T) {
 	service, _ := newTestService(t)
 	job, _ := service.JobManager.Create(jobs.KindUpdate, "owner", "target")
-	if err := service.Cancel(context.Background(), job.ID); err != nil {
+	if err := service.Cancel(localContext(), job.ID); err != nil {
 		t.Fatal(err)
 	}
 	cancelled, _ := service.JobManager.Get(job.ID)
@@ -637,7 +671,7 @@ func TestCancel(t *testing.T) {
 	if _, err := service.JobManager.SetState(succeeded.ID, jobs.StateSucceeded); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Cancel(context.Background(), succeeded.ID); err != nil {
+	if err := service.Cancel(localContext(), succeeded.ID); err != nil {
 		t.Fatal(err)
 	}
 	stillSucceeded, _ := service.JobManager.Get(succeeded.ID)
@@ -645,13 +679,17 @@ func TestCancel(t *testing.T) {
 		t.Fatalf("succeeded job changed state: %q", stillSucceeded.State)
 	}
 
-	if err := service.Cancel(context.Background(), "missing"); err == nil || err.Error() != `jobs: unknown job "missing"` {
+	if err := service.Cancel(localContext(), "missing"); err == nil || err.Error() != `jobs: unknown job "missing"` {
 		t.Fatalf("unexpected unknown error: %v", err)
+	}
+	if err := service.Cancel(peerContext("unpaired"), job.ID); err == nil || err.Error() != "service: a management key is required" {
+		t.Fatalf("unexpected manager error: %v", err)
 	}
 }
 
-func TestPairing(t *testing.T) {
+func TestPairingRecordsAManagerKeyOnTheTarget(t *testing.T) {
 	service, store := newTestService(t)
+	_, _, line := foreignManager(t)
 	if _, err := service.PairStart(localContext(), httpapi.PairRequest{}); err == nil || err.Error() != "service: peer id is required" {
 		t.Fatalf("unexpected empty peer error: %v", err)
 	}
@@ -661,21 +699,32 @@ func TestPairing(t *testing.T) {
 	if len(service.Pairing.Pending()) != 0 {
 		t.Fatal("refused caller created a pending request")
 	}
-	if pending := service.PairPending(localContext()); len(pending) != 0 {
-		t.Fatalf("unexpected pending requests: %+v", pending)
+	if _, err := service.PairStart(peerContext("peer"), httpapi.PairRequest{PeerID: "peer"}); err == nil || err.Error() != "service: a management public key is required" {
+		t.Fatalf("unexpected missing key error: %v", err)
 	}
-	if _, err := service.PairStart(localContext(), httpapi.PairRequest{PeerID: "peer", PeerKey: "key"}); err == nil || err.Error() != `service: unknown device "peer"` {
+	if _, err := service.PairStart(peerContext("peer"), httpapi.PairRequest{PeerID: "peer", ManagerKey: selectedLine(t, store)}); err == nil || err.Error() != "service: a device cannot be managed by its own key" {
+		t.Fatalf("own key was accepted: %v", err)
+	}
+	if _, err := service.PairStart(localContext(), httpapi.PairRequest{PeerID: "peer"}); err == nil || err.Error() != `service: unknown device "peer"` {
 		t.Fatalf("local start did not forward to the peer: %v", err)
 	}
+	if _, err := service.PairStart(localContext(), httpapi.PairRequest{PeerID: store.Identity.Fingerprint()}); err == nil || err.Error() != "service: a device cannot pair with itself" {
+		t.Fatalf("self pairing was accepted: %v", err)
+	}
 
-	response, err := service.PairStart(peerContext("peer"), httpapi.PairRequest{PeerID: "peer", PeerKey: "key"})
+	response, err := service.PairStart(peerContext("peer"), httpapi.PairRequest{
+		PeerID:     "peer",
+		PeerKey:    "key",
+		ManagerKey: line,
+		Hostname:   "manager",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(response.Code) != 6 || response.ID == "" || response.Expires.IsZero() {
 		t.Fatalf("unexpected pairing response: %+v", response)
 	}
-	if pending := service.PairPending(localContext()); len(pending) != 1 || pending[0].ID != response.ID {
+	if pending := service.PairPending(localContext()); len(pending) != 1 || pending[0].ID != response.ID || pending[0].ManagerKey != line {
 		t.Fatalf("pending pairing was not listed: %+v", pending)
 	}
 	if pending := service.PairPending(peerContext("peer")); pending != nil {
@@ -684,27 +733,42 @@ func TestPairing(t *testing.T) {
 	if err := service.PairConfirm(peerContext("other"), httpapi.PairConfirmRequest{ID: response.ID, Code: response.Code}); err == nil || err.Error() != "service: this action is local only" {
 		t.Fatalf("unexpected confirm mismatch: %v", err)
 	}
-	if store.Trust.Has("peer") {
-		t.Fatal("refused confirm wrote a trust record")
+	if store.Trust.HasManager(managedFingerprint(line)) {
+		t.Fatal("refused confirm wrote a manager record")
 	}
 
-	second, err := service.PairStart(peerContext("peer"), httpapi.PairRequest{PeerID: "peer", PeerKey: "key"})
+	second, err := service.PairStart(peerContext("peer"), httpapi.PairRequest{PeerID: "peer", PeerKey: "key", ManagerKey: line, Hostname: "manager"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := service.PairConfirm(localContext(), httpapi.PairConfirmRequest{ID: second.ID, Code: second.Code}); err != nil {
 		t.Fatal(err)
 	}
-	record, ok := store.Trust.Get("peer")
-	if !ok || record.Fingerprint != "peer" || record.PublicKey != "key" || record.PairedAt.IsZero() {
-		t.Fatalf("unexpected trust record: %+v", record)
+	manager, ok := store.Trust.Manager(managedFingerprint(line))
+	if !ok || manager.PublicKey != line || manager.AddedAt.IsZero() {
+		t.Fatalf("unexpected manager record: %+v", manager)
 	}
-	if _, err := os.Stat(filepath.Join(store.Dir, state.TrustFile)); err != nil {
+	if store.Trust.HasTarget("peer") {
+		t.Fatal("the target recorded the manager as a managed device")
+	}
+	data, err := os.ReadFile(store.AuthorizedKeysFile())
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), line) {
+		t.Fatal("the manager key was not authorized")
 	}
 	if err := service.PairConfirm(localContext(), httpapi.PairConfirmRequest{ID: second.ID, Code: second.Code}); err == nil {
 		t.Fatal("second confirm was accepted")
 	}
+}
+
+func managedFingerprint(line string) string {
+	public, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	if err != nil {
+		return ""
+	}
+	return ssh.FingerprintSHA256(public)
 }
 
 func TestRemotePairTracking(t *testing.T) {
@@ -722,75 +786,175 @@ func TestRemotePairTracking(t *testing.T) {
 	if _, ok := service.remotePair("expired"); ok {
 		t.Fatal("expired remote pair was returned")
 	}
-	if _, ok := service.remotePair("expired"); ok {
-		t.Fatal("expired remote pair was not removed")
-	}
 }
 
-func TestRotateAdminKey(t *testing.T) {
+func TestRotateKeyKeepsPreviousKeys(t *testing.T) {
 	service, store := newTestService(t)
-	before, err := store.AdminAuthorizedKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.RotateAdminKey(peerContext("unpaired")); err == nil || err.Error() != "service: this action is local only" {
+	previous := store.SelectedFingerprint()
+	if _, err := service.RotateKey(peerContext("unpaired")); err == nil || err.Error() != "service: this action is local only" {
 		t.Fatalf("unexpected remote rotate error: %v", err)
 	}
-	var rotated ed25519.PrivateKey
-	service.RotateAgent = func(key ed25519.PrivateKey) error {
-		rotated = key
+	var synced []ed25519.PrivateKey
+	service.SyncAgent = func(keys []ed25519.PrivateKey) error {
+		synced = keys
 		return nil
 	}
-	after, err := service.RotateAdminKey(localContext())
+	rotated, err := service.RotateKey(localContext())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after == before || after == "" || rotated == nil {
-		t.Fatalf("key was not rotated: %q %q %v", before, after, rotated)
+	if rotated == previous || rotated == "" || len(synced) != 2 {
+		t.Fatalf("key was not rotated with both keys served: %q %q %d", previous, rotated, len(synced))
 	}
-	stored, err := store.AdminAuthorizedKey()
-	if err != nil || stored != after {
-		t.Fatalf("stored key does not match the response: %q %v", stored, err)
+	if store.SelectedFingerprint() != rotated {
+		t.Fatal("rotated key was not selected")
+	}
+	if !store.HasManagementKey(previous) {
+		t.Fatal("rotation destroyed the previous key")
 	}
 }
 
-func TestShareKey(t *testing.T) {
+func TestSelectKey(t *testing.T) {
 	service, store := newTestService(t)
-	peerID := "peer"
-	private, public, err := pairing.NewEphemeral()
+	first, err := store.GenerateManagementKey(false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	envelope, err := service.ShareKey(localContext(), httpapi.KeyShareRequest{
-		PeerID:        peerID,
-		PeerPublicKey: public,
+	if err := service.SelectKey(peerContext("unpaired"), first); err == nil || err.Error() != "service: this action is local only" {
+		t.Fatalf("unexpected remote select error: %v", err)
+	}
+	var synced int
+	service.SyncAgent = func(keys []ed25519.PrivateKey) error {
+		synced = len(keys)
+		return nil
+	}
+	if err := service.SelectKey(localContext(), first); err != nil {
+		t.Fatal(err)
+	}
+	if store.SelectedFingerprint() != first || synced != 2 {
+		t.Fatalf("selection was not applied: %q %d", store.SelectedFingerprint(), synced)
+	}
+	if keys := service.Keys(localContext()); len(keys) != 2 {
+		t.Fatalf("unexpected keys: %+v", keys)
+	}
+	if keys := service.Keys(peerContext("unpaired")); keys != nil {
+		t.Fatal("remote caller listed keys")
+	}
+}
+
+func TestRedeployKeysOnSelfInstallsTheSelectedKey(t *testing.T) {
+	service, store := newTestService(t)
+	_, _, other := foreignManager(t)
+	store.Trust.SetManagers([]trust.Manager{
+		{Fingerprint: managedFingerprint(other), PublicKey: other, Source: "pair"},
 	})
+	if err := store.RewriteAuthorizedKeys(); err != nil {
+		t.Fatal(err)
+	}
+	selected := selectedLine(t, store)
+	if err := service.RedeployKeys(localContext(), store.Identity.Fingerprint(), httpapi.RedeployRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	managers := store.Trust.ListManagers()
+	if len(managers) != 1 || managers[0].PublicKey != selected || managers[0].Source != "redeploy" {
+		t.Fatalf("unexpected managers after re-deploy: %+v", managers)
+	}
+	data, err := os.ReadFile(store.AuthorizedKeysFile())
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := pairing.Code(store.Identity.Fingerprint(), peerID)
-	opened, err := pairing.Open(private, envelope, code)
+	if strings.Contains(string(data), other) || !strings.Contains(string(data), selected) {
+		t.Fatalf("authorized keys were not replaced: %q", data)
+	}
+	if err := service.RedeployKeys(localContext(), store.Identity.Fingerprint(), httpapi.RedeployRequest{PublicKey: "not-a-key"}); err == nil || err.Error() != "service: invalid management public key" {
+		t.Fatalf("invalid key was accepted: %v", err)
+	}
+	if err := service.RedeployKeys(peerContext("unpaired"), store.Identity.Fingerprint(), httpapi.RedeployRequest{}); err == nil || err.Error() != "service: a management key is required" {
+		t.Fatalf("unexpected manager error: %v", err)
+	}
+}
+
+func TestPanicRemovesEveryManagerKey(t *testing.T) {
+	service, store := newTestService(t)
+	_, _, other := foreignManager(t)
+	store.Trust.SetManagers([]trust.Manager{{Fingerprint: managedFingerprint(other), PublicKey: other}})
+	if err := store.RewriteAuthorizedKeys(); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Panic(peerContext("unpaired")); err == nil || err.Error() != "service: this action is local only" {
+		t.Fatalf("unexpected remote panic error: %v", err)
+	}
+	if err := service.Panic(localContext()); err == nil || err.Error() != "service: the calling process is unknown" {
+		t.Fatalf("panic without a caller process was accepted: %v", err)
+	}
+	service.Gate = &consent.Gate{Runner: denyRunner{}}
+	if err := service.Panic(ownerContext()); err == nil || !strings.Contains(err.Error(), "polkit denied") {
+		t.Fatalf("unexpected polkit error: %v", err)
+	}
+	service.Gate = &consent.Gate{Runner: allowRunner{}}
+	if err := service.Panic(ownerContext()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.Trust.ListManagers()) != 0 {
+		t.Fatal("panic left a manager key")
+	}
+	data, err := os.ReadFile(store.AuthorizedKeysFile())
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected, err := store.AdminKeyPEM()
+	if strings.Contains(string(data), other) {
+		t.Fatal("panic left a manager key in the authorized keys file")
+	}
+	for _, own := range store.OwnAuthorizedKeys() {
+		if !strings.Contains(string(data), own) {
+			t.Fatal("panic removed an own key")
+		}
+	}
+}
+
+func TestKeySharingUsesAOneTimeSecret(t *testing.T) {
+	service, store := newTestService(t)
+	session, err := service.ShareStart(peerContext("unpaired"))
+	if err == nil {
+		t.Fatal("remote caller started a share")
+	}
+	session, err = service.ShareStart(localContext())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(opened) != string(expected) {
-		t.Fatal("sealed key did not open to the administration key")
+	if len(session.Secret) < 20 || session.Code == "" {
+		t.Fatalf("unexpected share session: %+v", session)
 	}
-	if _, err := pairing.Open(private, envelope, "000000"); err == nil {
-		t.Fatal("wrong code opened the envelope")
+	ephemeral, public, err := pairing.NewEphemeral()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := service.ShareKey(localContext(), httpapi.KeyShareRequest{}); err == nil || err.Error() != "service: peer id and public key are required" {
+	if _, err := service.ShareClaim(context.Background(), httpapi.KeyShareClaimRequest{Secret: "wrong", Ephemeral: public}); err == nil {
+		t.Fatal("wrong secret was accepted")
+	}
+	response, err := service.ShareClaim(context.Background(), httpapi.KeyShareClaimRequest{Secret: session.Secret, Ephemeral: public})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pem, err := pairing.Open(ephemeral, response.Envelope, session.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := store.ManagementKeyPEM(store.SelectedFingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(pem) != string(expected) {
+		t.Fatal("shared key did not match the selected key")
+	}
+	if response.SourceID != store.Identity.Fingerprint() || response.PublicKey != selectedLine(t, store) {
+		t.Fatalf("unexpected share response: %+v", response)
+	}
+	if _, err := service.ShareClaim(context.Background(), httpapi.KeyShareClaimRequest{Secret: session.Secret, Ephemeral: public}); err == nil {
+		t.Fatal("share secret was reusable")
+	}
+	if _, err := service.ShareClaim(context.Background(), httpapi.KeyShareClaimRequest{}); err == nil || err.Error() != "service: secret and ephemeral key are required" {
 		t.Fatalf("unexpected missing field error: %v", err)
-	}
-	if _, err := service.ShareKey(localContext(), httpapi.KeyShareRequest{PeerID: "peer", PeerPublicKey: "!!!"}); err == nil {
-		t.Fatal("invalid base64 was accepted")
-	}
-	if _, err := service.ShareKey(peerContext("unpaired"), httpapi.KeyShareRequest{PeerID: "peer", PeerPublicKey: public}); err == nil || err.Error() != "service: peer is not paired" {
-		t.Fatalf("unexpected trust error: %v", err)
 	}
 }
 
@@ -813,13 +977,13 @@ func TestBuildISO(t *testing.T) {
 		requests <- request
 		return nil
 	}
-	successID, err := service.BuildISO(localContext(), httpapi.ISORequest{Output: "/tmp/deploytarget.iso"})
+	successID, err := service.BuildISO(ownerContext(), httpapi.ISORequest{Output: "/tmp/deploytarget.iso"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case request := <-requests:
-		if request.Output != "/tmp/deploytarget.iso" {
+		if request.Output != "/tmp/deploytarget.iso" || !request.OwnerKnown {
 			t.Fatalf("unexpected ISO request: %+v", request)
 		}
 	case <-time.After(time.Second):
@@ -891,40 +1055,59 @@ func TestResetRegistration(t *testing.T) {
 	}
 }
 
-func TestTrustRecordsAndRevoke(t *testing.T) {
+func TestManagersAndTargets(t *testing.T) {
 	service, store := newTestService(t)
-	store.Trust.Add(trust.Record{Fingerprint: "peer"})
-	if len(service.TrustRecords(localContext())) != 1 {
-		t.Fatal("local caller did not receive trust records")
+	_, _, line := foreignManager(t)
+	store.Trust.AddManager(trust.Manager{Fingerprint: managedFingerprint(line), PublicKey: line})
+	store.Trust.AddTarget(trust.Target{Fingerprint: "peer"})
+	if len(service.Managers(localContext())) != 1 {
+		t.Fatal("local caller did not receive managers")
 	}
-	if len(service.TrustRecords(peerContext("unpaired"))) != 0 {
-		t.Fatal("unpaired caller received trust records")
+	if len(service.Managers(peerContext("unpaired"))) != 0 {
+		t.Fatal("unmanaged caller received managers")
 	}
-	if err := service.RevokeTrust(localContext(), ""); err == nil || err.Error() != "service: fingerprint is required" {
-		t.Fatalf("unexpected empty revoke error: %v", err)
+	if len(service.Targets(localContext())) != 1 {
+		t.Fatal("local caller did not receive targets")
 	}
-	if err := service.RevokeTrust(localContext(), "peer"); err != nil {
+	if len(service.Targets(peerContext("unpaired"))) != 0 {
+		t.Fatal("unmanaged caller received targets")
+	}
+	if err := service.RemoveManager(peerContext("unpaired"), managedFingerprint(line)); err == nil || err.Error() != "service: this action is local only" {
+		t.Fatalf("unexpected remote remove error: %v", err)
+	}
+	if err := service.RemoveManager(localContext(), ""); err == nil || err.Error() != "service: a key fingerprint is required" {
+		t.Fatalf("unexpected empty manager error: %v", err)
+	}
+	if err := service.RemoveManager(localContext(), managedFingerprint(line)); err != nil {
 		t.Fatal(err)
 	}
-	if store.Trust.Has("peer") {
-		t.Fatal("trust record was not revoked")
+	if store.Trust.HasManager(managedFingerprint(line)) {
+		t.Fatal("manager key was not removed")
+	}
+	if err := service.RemoveTarget(localContext(), ""); err == nil || err.Error() != "service: a device fingerprint is required" {
+		t.Fatalf("unexpected empty target error: %v", err)
+	}
+	if err := service.RemoveTarget(localContext(), "peer"); err != nil {
+		t.Fatal(err)
+	}
+	if store.Trust.HasTarget("peer") {
+		t.Fatal("target was not removed")
 	}
 }
 
-func TestTrustAndLocalHelpers(t *testing.T) {
-	service, store := newTestService(t)
-	if err := service.requireTrusted(context.Background()); err == nil || err.Error() != "service: authenticated peer is required" {
+func TestManagerAndLocalHelpers(t *testing.T) {
+	service, _ := newTestService(t)
+	if err := service.requireManager(context.Background()); err == nil || err.Error() != "service: authenticated peer is required" {
 		t.Fatalf("unexpected empty peer error: %v", err)
 	}
-	if err := service.requireTrusted(peerContext("unpaired")); err == nil || err.Error() != "service: peer is not paired" {
-		t.Fatalf("unexpected unpaired error: %v", err)
+	if err := service.requireManager(peerContext("unpaired")); err == nil || err.Error() != "service: a management key is required" {
+		t.Fatalf("unexpected unsigned error: %v", err)
 	}
-	if err := service.requireTrusted(localContext()); err != nil {
+	if err := service.requireManager(localContext()); err != nil {
 		t.Fatalf("local caller was refused: %v", err)
 	}
-	trustPeer(store, "paired")
-	if err := service.requireTrusted(peerContext("paired")); err != nil {
-		t.Fatalf("paired caller was refused: %v", err)
+	if err := service.requireManager(managerContext("SHA256:key")); err != nil {
+		t.Fatalf("manager caller was refused: %v", err)
 	}
 
 	if err := service.requireLocal(context.Background()); err == nil || err.Error() != "service: this action is local only" {
@@ -948,5 +1131,39 @@ func TestTrustAndLocalHelpers(t *testing.T) {
 	service.Gate = &consent.Gate{Runner: errorRunner{}}
 	if err := service.authorize(localContext(), "harness", "password"); err == nil || err.Error() != "pam broken" {
 		t.Fatalf("unexpected PAM error: %v", err)
+	}
+}
+
+func TestAuthenticateManagement(t *testing.T) {
+	service, store := newTestService(t)
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	fingerprint := ssh.FingerprintSHA256(signer.PublicKey())
+	payload := []byte("nix-connect-management-v1\nGET\n/v1/jobs\n1\nnonce")
+	signed, err := signer.Sign(rand.Reader, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AuthenticateManagement(context.Background(), line, payload, ssh.Marshal(signed)); err == nil {
+		t.Fatal("an unauthorized key was accepted")
+	}
+	store.Trust.AddManager(trust.Manager{Fingerprint: fingerprint, PublicKey: line})
+	got, err := service.AuthenticateManagement(context.Background(), line, payload, ssh.Marshal(signed))
+	if err != nil || got != fingerprint {
+		t.Fatalf("unexpected verification: %q %v", got, err)
+	}
+	tampered := []byte("nix-connect-management-v1\nPOST\n/v1/jobs\n1\nnonce")
+	if _, err := service.AuthenticateManagement(context.Background(), line, tampered, ssh.Marshal(signed)); err == nil {
+		t.Fatal("a tampered payload was accepted")
+	}
+	if _, err := service.AuthenticateManagement(context.Background(), "not-a-key", payload, ssh.Marshal(signed)); err == nil {
+		t.Fatal("an invalid key was accepted")
 	}
 }

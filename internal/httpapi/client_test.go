@@ -25,7 +25,10 @@ type recordingService struct {
 	cancelID     string
 	pairStart    PairRequest
 	pairConfirm  PairConfirmRequest
-	keyShare     KeyShareRequest
+	redeploy     RedeployRequest
+	selectedKey  string
+	shareReceive KeyReceiveRequest
+	shareClaim   KeyShareClaimRequest
 	iso          ISORequest
 	publish      PublishRequest
 	target       TargetInfo
@@ -109,29 +112,60 @@ func (s *recordingService) PairPending(context.Context) []pairing.Request {
 	return []pairing.Request{{ID: "pair", PeerID: "peer", Code: "123456"}}
 }
 
-func (s *recordingService) ShareKey(_ context.Context, request KeyShareRequest) (pairing.Envelope, error) {
-	s.keyShare = request
-	return pairing.Envelope{Version: 1, Ephemeral: "e", Nonce: "n", Ciphertext: "c"}, nil
+func (s *recordingService) RedeployKeys(_ context.Context, _ string, request RedeployRequest) error {
+	s.redeploy = request
+	return nil
 }
 
-func (s *recordingService) ImportSharedKey(context.Context, string) (string, error) {
-	return "ssh-ed25519 AAAA", nil
+func (s *recordingService) Panic(context.Context) error {
+	return nil
+}
+
+func (s *recordingService) Keys(context.Context) []KeyInfo {
+	return []KeyInfo{{Fingerprint: "SHA256:key", PublicKey: "ssh-ed25519 AAAA", Selected: true}}
+}
+
+func (s *recordingService) SelectKey(_ context.Context, fingerprint string) error {
+	s.selectedKey = fingerprint
+	return nil
+}
+
+func (s *recordingService) RotateKey(context.Context) (string, error) {
+	return "SHA256:rotated", nil
+}
+
+func (s *recordingService) ShareStart(context.Context) (KeyShareStartResponse, error) {
+	return KeyShareStartResponse{ID: "share", Secret: "secret", Code: "123456", Expires: time.Unix(200, 0)}, nil
+}
+
+func (s *recordingService) ShareClaim(_ context.Context, request KeyShareClaimRequest) (KeyShareClaimResponse, error) {
+	s.shareClaim = request
+	return KeyShareClaimResponse{Envelope: pairing.Envelope{Version: 1, Ephemeral: "e", Nonce: "n", Ciphertext: "c"}, SourceID: "source"}, nil
+}
+
+func (s *recordingService) ShareReceive(_ context.Context, request KeyReceiveRequest) (KeyShareClaimResponse, error) {
+	s.shareReceive = request
+	return KeyShareClaimResponse{SourceID: "source", PublicKey: "ssh-ed25519 AAAA", Code: "123456"}, nil
+}
+
+func (s *recordingService) Managers(context.Context) []trust.Manager {
+	return []trust.Manager{{Fingerprint: "SHA256:manager", PublicKey: "ssh-ed25519 AAAA"}}
+}
+
+func (s *recordingService) Targets(context.Context) []trust.Target {
+	return []trust.Target{{Fingerprint: "target", Hostname: "target"}}
+}
+
+func (s *recordingService) RemoveManager(context.Context, string) error {
+	return nil
+}
+
+func (s *recordingService) RemoveTarget(context.Context, string) error {
+	return nil
 }
 
 func (s *recordingService) ResetRegistration(context.Context) error {
 	return nil
-}
-
-func (s *recordingService) TrustRecords(context.Context) []trust.Record {
-	return []trust.Record{{Fingerprint: "peer"}}
-}
-
-func (s *recordingService) RevokeTrust(context.Context, string) error {
-	return nil
-}
-
-func (s *recordingService) RotateAdminKey(context.Context) (string, error) {
-	return "ssh-ed25519 AAAA", nil
 }
 
 func (s *recordingService) BuildISO(_ context.Context, request ISORequest) (string, error) {
@@ -144,9 +178,14 @@ func (s *recordingService) Publish(_ context.Context, request PublishRequest) (s
 	return "publish-job", nil
 }
 
+func (s *recordingService) AuthenticateManagement(context.Context, string, []byte, []byte) (string, error) {
+	return "", errors.New("not used")
+}
+
 func newClientForTest(t *testing.T, service *recordingService) *Client {
 	t.Helper()
-	server := httptest.NewServer(NewServer(service, nil).Handler())
+	handler := localHandler(NewServer(service, nil))
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return &Client{base: server.URL, http: server.Client()}
 }
@@ -203,6 +242,61 @@ func TestClientRequestsAndResponses(t *testing.T) {
 	if err != nil || target.Firmware != "efi" || len(target.Disks) != 1 || target.Disks[0].Path != "/dev/nvme0n1" {
 		t.Fatalf("target: %+v %v", target, err)
 	}
+	if err := client.RedeployKeys(ctx, "peer", RedeployRequest{PublicKey: "ssh-ed25519 AAAA"}); err != nil {
+		t.Fatal(err)
+	}
+	if service.redeploy.PublicKey != "ssh-ed25519 AAAA" {
+		t.Fatalf("re-deploy not forwarded: %+v", service.redeploy)
+	}
+	if err := client.Panic(ctx); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := client.Keys(ctx)
+	if err != nil || len(keys) != 1 || !keys[0].Selected {
+		t.Fatalf("keys: %+v %v", keys, err)
+	}
+	if err := client.SelectKey(ctx, "SHA256:key"); err != nil {
+		t.Fatal(err)
+	}
+	if service.selectedKey != "SHA256:key" {
+		t.Fatalf("select not forwarded: %q", service.selectedKey)
+	}
+	rotated, err := client.RotateKey(ctx)
+	if err != nil || rotated != "SHA256:rotated" {
+		t.Fatalf("rotate: %q %v", rotated, err)
+	}
+	started, err := client.ShareStart(ctx)
+	if err != nil || started.Secret != "secret" || started.Code != "123456" {
+		t.Fatalf("share start: %+v %v", started, err)
+	}
+	claim, err := client.ShareClaim(ctx, KeyShareClaimRequest{Secret: "secret", Ephemeral: "ephemeral"})
+	if err != nil || claim.Envelope.Version != 1 || claim.SourceID != "source" {
+		t.Fatalf("share claim: %+v %v", claim, err)
+	}
+	if service.shareClaim.Secret != "secret" || service.shareClaim.Ephemeral != "ephemeral" {
+		t.Fatalf("share claim not forwarded: %+v", service.shareClaim)
+	}
+	received, err := client.ReceiveKey(ctx, KeyReceiveRequest{Address: "host", Secret: "secret"})
+	if err != nil || received.PublicKey != "ssh-ed25519 AAAA" {
+		t.Fatalf("receive: %+v %v", received, err)
+	}
+	if service.shareReceive.Address != "host" || service.shareReceive.Secret != "secret" {
+		t.Fatalf("receive not forwarded: %+v", service.shareReceive)
+	}
+	managers, err := client.Managers(ctx)
+	if err != nil || len(managers) != 1 || managers[0].Fingerprint != "SHA256:manager" {
+		t.Fatalf("managers: %+v %v", managers, err)
+	}
+	targets, err := client.Targets(ctx)
+	if err != nil || len(targets) != 1 || targets[0].Fingerprint != "target" {
+		t.Fatalf("targets: %+v %v", targets, err)
+	}
+	if err := client.RemoveManager(ctx, "SHA256:manager"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.RemoveTarget(ctx, "target"); err != nil {
+		t.Fatal(err)
+	}
 	list, err := client.Jobs(ctx)
 	if err != nil || len(list) != 1 || list[0].ID != "job" {
 		t.Fatalf("jobs: %+v %v", list, err)
@@ -223,11 +317,11 @@ func TestClientRequestsAndResponses(t *testing.T) {
 	if service.cancelID != "job" {
 		t.Fatalf("cancel not forwarded: %+v", service.cancelID)
 	}
-	pair, err := client.PairStart(ctx, PairRequest{PeerID: "peer", PeerKey: "key"})
+	pair, err := client.PairStart(ctx, PairRequest{PeerID: "peer", ManagerKey: "ssh-ed25519 AAAA"})
 	if err != nil || pair.ID != "pair" || pair.Code != "123456" {
 		t.Fatalf("pair start: %+v %v", pair, err)
 	}
-	if service.pairStart.PeerID != "peer" {
+	if service.pairStart.PeerID != "peer" || service.pairStart.ManagerKey != "ssh-ed25519 AAAA" {
 		t.Fatalf("pair start not forwarded: %+v", service.pairStart)
 	}
 	if err := client.PairConfirm(ctx, PairConfirmRequest{ID: "pair", Code: "123456"}); err != nil {
@@ -240,30 +334,8 @@ func TestClientRequestsAndResponses(t *testing.T) {
 	if err != nil || len(pending) != 1 || pending[0].ID != "pair" {
 		t.Fatalf("pair pending: %+v %v", pending, err)
 	}
-	envelope, err := client.ShareKey(ctx, KeyShareRequest{PeerID: "peer", PeerPublicKey: "pub"})
-	if err != nil || envelope.Version != 1 {
-		t.Fatalf("share key: %+v %v", envelope, err)
-	}
-	if service.keyShare.PeerID != "peer" || service.keyShare.PeerPublicKey != "pub" {
-		t.Fatalf("share key not forwarded: %+v", service.keyShare)
-	}
-	imported, err := client.ImportSharedKey(ctx, "peer")
-	if err != nil || imported != "ssh-ed25519 AAAA" {
-		t.Fatalf("import key: %q %v", imported, err)
-	}
 	if err := client.ResetRegistration(ctx); err != nil {
 		t.Fatal(err)
-	}
-	records, err := client.TrustRecords(ctx)
-	if err != nil || len(records) != 1 || records[0].Fingerprint != "peer" {
-		t.Fatalf("trust records: %+v %v", records, err)
-	}
-	if err := client.RevokeTrust(ctx, "peer"); err != nil {
-		t.Fatal(err)
-	}
-	rotated, err := client.RotateAdminKey(ctx)
-	if err != nil || rotated != "ssh-ed25519 AAAA" {
-		t.Fatalf("rotate key: %q %v", rotated, err)
 	}
 	iso, err := client.BuildISO(ctx, ISORequest{Output: "/tmp/x.iso"})
 	if err != nil || iso != "iso-job" {

@@ -3,9 +3,11 @@ package consent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -79,6 +81,27 @@ func (g *Gate) inWheel(ctx context.Context, account string) bool {
 		}
 	}
 	return false
+}
+
+// AuthorizePolkit asks the system polkit service to authorize the given action
+// for the calling process. The daemon runs as root and cannot prompt itself, so
+// the check is bound to the client process that made the local request.
+func (g *Gate) AuthorizePolkit(ctx context.Context, action string, pid int) error {
+	if pid <= 0 {
+		return errors.New("consent: a caller process is required for polkit")
+	}
+	result, err := g.run(ctx, "pkcheck", []string{"--action-id", action, "--process", strconv.Itoa(pid)}, nil)
+	if err != nil {
+		return err
+	}
+	if result.ExitCode != 0 {
+		message := strings.TrimSpace(result.Output)
+		if message == "" {
+			message = fmt.Sprintf("exit code %d", result.ExitCode)
+		}
+		return fmt.Errorf("consent: polkit denied %s: %s", action, message)
+	}
+	return nil
 }
 
 func (g *Gate) pamAuthenticate(ctx context.Context, account, password string) (bool, error) {

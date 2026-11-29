@@ -2,7 +2,6 @@ package gui
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	gtk "github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -85,7 +84,7 @@ func (a *App) formDialog(title, description string, fields []formField, submit f
 			values[index] = entry.Buffer().Text()
 		}
 		for index, field := range fields {
-			if field.required && strings.TrimSpace(values[index]) == "" {
+			if field.required && valueEmpty(values[index]) {
 				errorLabel.SetText(field.label + " is required")
 				errorLabel.SetVisible(true)
 				return
@@ -105,6 +104,15 @@ func (a *App) formDialog(title, description string, fields []formField, submit f
 		})
 	}
 	dialog.Present()
+}
+
+func valueEmpty(value string) bool {
+	for _, char := range value {
+		if char != ' ' && char != '\t' && char != '\n' {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) confirmDialog(title, text string, action func()) {
@@ -227,7 +235,7 @@ func (a *App) openJobs() {
 		field(detail, "Owner", job.Owner, "nc-mono")
 		field(detail, "Updated", formatTimestamp(job.Updated), "")
 	}
-	refresh := func() {
+	refreshJobs := func() {
 		ctx, cancelContext := a.withTimeout(5)
 		loaded, err := a.client.Jobs(ctx)
 		cancelContext()
@@ -273,7 +281,7 @@ func (a *App) openJobs() {
 			return
 		}
 		a.setMessage("job confirmed: " + items[selected].ID)
-		refresh()
+		refreshJobs()
 	})
 	cancel.ConnectClicked(func() {
 		if selected < 0 || selected >= len(items) {
@@ -287,17 +295,17 @@ func (a *App) openJobs() {
 			return
 		}
 		a.setMessage("job cancelled: " + items[selected].ID)
-		refresh()
+		refreshJobs()
 	})
-	reload.ConnectClicked(refresh)
+	reload.ConnectClicked(refreshJobs)
 	closeButton.ConnectClicked(func() { window.Close() })
 
-	refresh()
+	refreshJobs()
 	glib.TimeoutAdd(2000, func() bool {
 		if !window.Visible() {
 			return false
 		}
-		refresh()
+		refreshJobs()
 		return true
 	})
 	window.Present()
@@ -339,10 +347,10 @@ func jobRow(job jobs.Job) *gtk.ListBoxRow {
 
 func (a *App) openTrust() {
 	window := gtk.NewWindow()
-	window.SetTitle("Pairing and trust")
+	window.SetTitle("Pairing, manager keys and targets")
 	window.SetTransientFor(&a.window.Window)
 	window.SetModal(true)
-	window.SetDefaultSize(980, 620)
+	window.SetDefaultSize(1000, 720)
 
 	root := gtk.NewBox(gtk.OrientationVertical, 8)
 	root.SetMarginTop(12)
@@ -354,68 +362,39 @@ func (a *App) openTrust() {
 	summary.SetXAlign(0)
 	root.Append(summary)
 
-	pendingTitle := gtk.NewLabel("Pending pairings")
-	pendingTitle.AddCSSClass("nc-panel-title")
-	pendingTitle.SetXAlign(0)
-	root.Append(pendingTitle)
-
-	pendingHeader := gtk.NewGrid()
-	pendingHeader.SetColumnSpacing(12)
-	pendingHeader.SetColumnHomogeneous(true)
-	for index, column := range []string{"PAIRING", "PEER", "CODE", "EXPIRES"} {
-		label := gtk.NewLabel(column)
-		label.AddCSSClass("nc-table-header")
-		label.SetXAlign(0)
-		label.SetHExpand(true)
-		pendingHeader.Attach(label, index, 0, 1, 1)
-	}
+	root.Append(tableTitle("Pending pairings"))
+	pendingHeader := tableHeader([]string{"PAIRING", "PEER", "CODE", "EXPIRES"})
 	root.Append(pendingHeader)
-
 	pendingList := gtk.NewListBox()
 	pendingList.SetSelectionMode(gtk.SelectionSingle)
-	pendingScrolled := gtk.NewScrolledWindow()
-	pendingScrolled.SetChild(pendingList)
-	pendingScrolled.SetPolicy(gtk.PolicyAutomatic, gtk.PolicyAutomatic)
-	pendingScrolled.SetPropagateNaturalWidth(true)
-	pendingScrolled.SetVExpand(true)
-	root.Append(pendingScrolled)
+	root.Append(tableScroll(pendingList))
 
-	trustTitle := gtk.NewLabel("Trusted devices")
-	trustTitle.AddCSSClass("nc-panel-title")
-	trustTitle.SetXAlign(0)
-	root.Append(trustTitle)
+	root.Append(tableTitle("Accepted manager keys"))
+	managerHeader := tableHeader([]string{"FINGERPRINT", "LABEL", "SOURCE", "ADDED"})
+	root.Append(managerHeader)
+	managerList := gtk.NewListBox()
+	managerList.SetSelectionMode(gtk.SelectionSingle)
+	root.Append(tableScroll(managerList))
 
-	trustHeader := gtk.NewGrid()
-	trustHeader.SetColumnSpacing(12)
-	trustHeader.SetColumnHomogeneous(true)
-	for index, column := range []string{"FINGERPRINT", "HOST", "ADDRESS", "PAIRED"} {
-		label := gtk.NewLabel(column)
-		label.AddCSSClass("nc-table-header")
-		label.SetXAlign(0)
-		label.SetHExpand(true)
-		trustHeader.Attach(label, index, 0, 1, 1)
-	}
-	root.Append(trustHeader)
-
-	trustList := gtk.NewListBox()
-	trustList.SetSelectionMode(gtk.SelectionSingle)
-	trustScrolled := gtk.NewScrolledWindow()
-	trustScrolled.SetChild(trustList)
-	trustScrolled.SetPolicy(gtk.PolicyAutomatic, gtk.PolicyAutomatic)
-	trustScrolled.SetPropagateNaturalWidth(true)
-	trustScrolled.SetVExpand(true)
-	root.Append(trustScrolled)
+	root.Append(tableTitle("Managed devices"))
+	targetHeader := tableHeader([]string{"FINGERPRINT", "HOST", "ADDRESS", "ADDED"})
+	root.Append(targetHeader)
+	targetList := gtk.NewListBox()
+	targetList.SetSelectionMode(gtk.SelectionSingle)
+	root.Append(tableScroll(targetList))
 
 	buttons := gtk.NewBox(gtk.OrientationHorizontal, 6)
 	confirmPending := gtk.NewButtonWithLabel("Confirm selected pairing")
-	confirmPending.SetTooltipText("Confirm the selected pending pairing")
-	revoke := gtk.NewButtonWithLabel("Revoke selected trust")
-	revoke.SetTooltipText("Remove the selected trust record on both sides")
+	confirmPending.SetTooltipText("Accept the manager key of the selected pending pairing on this device")
+	removeManager := gtk.NewButtonWithLabel("Remove manager key")
+	removeManager.SetTooltipText("Stop accepting the selected management key on this device")
+	forgetTarget := gtk.NewButtonWithLabel("Forget target")
+	forgetTarget.SetTooltipText("Stop listing the selected device as managed here; its manager keys are unchanged")
 	reload := gtk.NewButtonWithLabel("Refresh")
-	reload.SetTooltipText("Reload pending pairings and trust records")
 	closeButton := gtk.NewButtonWithLabel("Close")
 	buttons.Append(confirmPending)
-	buttons.Append(revoke)
+	buttons.Append(removeManager)
+	buttons.Append(forgetTarget)
 	buttons.Append(reload)
 	buttons.Append(closeButton)
 	root.Append(buttons)
@@ -423,8 +402,9 @@ func (a *App) openTrust() {
 	window.SetChild(root)
 
 	var pending []pairing.Request
-	var records []trust.Record
-	refresh := func() {
+	var managers []trust.Manager
+	var targets []trust.Target
+	refreshTrust := func() {
 		ctx, cancelContext := a.withTimeout(5)
 		loadedPending, err := a.client.PairPending(ctx)
 		if err != nil {
@@ -432,22 +412,33 @@ func (a *App) openTrust() {
 			cancelContext()
 			return
 		}
-		loadedRecords, err := a.client.TrustRecords(ctx)
+		loadedManagers, err := a.client.Managers(ctx)
+		if err != nil {
+			summary.SetText(err.Error())
+			cancelContext()
+			return
+		}
+		loadedTargets, err := a.client.Targets(ctx)
 		cancelContext()
 		if err != nil {
 			summary.SetText(err.Error())
 			return
 		}
 		pending = loadedPending
-		records = loadedRecords
-		summary.SetText(fmt.Sprintf("%d pending, %d paired", len(pending), len(records)))
+		managers = loadedManagers
+		targets = loadedTargets
+		summary.SetText(fmt.Sprintf("%d pending, %d manager keys, %d managed devices", len(pending), len(managers), len(targets)))
 		pendingList.RemoveAll()
 		for _, request := range pending {
 			pendingList.Append(pendingRow(request))
 		}
-		trustList.RemoveAll()
-		for _, record := range records {
-			trustList.Append(trustRow(record))
+		managerList.RemoveAll()
+		for _, manager := range managers {
+			managerList.Append(managerRow(manager))
+		}
+		targetList.RemoveAll()
+		for _, target := range targets {
+			targetList.Append(targetRow(target))
 		}
 	}
 	confirmPending.ConnectClicked(func() {
@@ -467,54 +458,193 @@ func (a *App) openTrust() {
 			summary.SetText(err.Error())
 			return
 		}
-		a.setMessage("pairing confirmed with " + request.PeerID)
-		refresh()
+		a.setMessage("pairing confirmed; manager key accepted")
+		refreshTrust()
 	})
-	revoke.ConnectClicked(func() {
-		row := trustList.SelectedRow()
+	removeManager.ConnectClicked(func() {
+		row := managerList.SelectedRow()
 		if row == nil {
-			summary.SetText("Select a trusted device first.")
+			summary.SetText("Select a manager key first.")
 			return
 		}
 		index := row.Index()
-		if index < 0 || index >= len(records) {
+		if index < 0 || index >= len(managers) {
 			return
 		}
-		fingerprint := records[index].Fingerprint
-		a.confirmDialog("Revoke trust", "Revoke the trust record for "+fingerprint+"?", func() {
+		fingerprint := managers[index].Fingerprint
+		a.confirmDialog("Remove manager key", "Stop accepting the manager key "+fingerprint+" on this device?", func() {
 			ctx, cancelContext := a.withTimeout(30)
 			defer cancelContext()
-			if err := a.client.RevokeTrust(ctx, fingerprint); err != nil {
+			if err := a.client.RemoveManager(ctx, fingerprint); err != nil {
 				a.setError(err)
 				return
 			}
-			a.setMessage("trust record revoked: " + fingerprint)
-			refresh()
+			a.setMessage("manager key removed: " + fingerprint)
+			refreshTrust()
 		})
 	})
-	reload.ConnectClicked(refresh)
+	forgetTarget.ConnectClicked(func() {
+		row := targetList.SelectedRow()
+		if row == nil {
+			summary.SetText("Select a managed device first.")
+			return
+		}
+		index := row.Index()
+		if index < 0 || index >= len(targets) {
+			return
+		}
+		fingerprint := targets[index].Fingerprint
+		a.confirmDialog("Forget target", "Stop listing "+fingerprint+" as a managed device? Its manager keys are unchanged, so it can still be managed by its remaining keys.", func() {
+			ctx, cancelContext := a.withTimeout(30)
+			defer cancelContext()
+			if err := a.client.RemoveTarget(ctx, fingerprint); err != nil {
+				a.setError(err)
+				return
+			}
+			a.setMessage("managed device forgotten: " + fingerprint)
+			refreshTrust()
+		})
+	})
+	reload.ConnectClicked(refreshTrust)
 	closeButton.ConnectClicked(func() { window.Close() })
 
-	refresh()
+	refreshTrust()
 	glib.TimeoutAdd(3000, func() bool {
 		if !window.Visible() {
 			return false
 		}
-		refresh()
+		refreshTrust()
 		return true
 	})
 	window.Present()
 }
 
+func (a *App) openKeys() {
+	window := gtk.NewWindow()
+	window.SetTitle("Management keys")
+	window.SetTransientFor(&a.window.Window)
+	window.SetModal(true)
+	window.SetDefaultSize(980, 480)
+
+	root := gtk.NewBox(gtk.OrientationVertical, 8)
+	root.SetMarginTop(12)
+	root.SetMarginBottom(12)
+	root.SetMarginStart(12)
+	root.SetMarginEnd(12)
+
+	summary := gtk.NewLabel("")
+	summary.SetXAlign(0)
+	root.Append(summary)
+	root.Append(tableHeader([]string{"STATE", "FINGERPRINT", "ADDED", "PUBLIC KEY"}))
+
+	list := gtk.NewListBox()
+	list.SetSelectionMode(gtk.SelectionSingle)
+	root.Append(tableScroll(list))
+
+	buttons := gtk.NewBox(gtk.OrientationHorizontal, 6)
+	selectButton := gtk.NewButtonWithLabel("Select key")
+	selectButton.SetTooltipText("Use this key for pairing and ISO builds")
+	rotateButton := gtk.NewButtonWithLabel("Create key")
+	rotateButton.SetTooltipText("Create and select a new management key; old keys are kept")
+	shareButton := gtk.NewButtonWithLabel("Share key")
+	shareButton.SetTooltipText("Share the selected key with another device using a one-time secret")
+	receiveButton := gtk.NewButtonWithLabel("Receive key")
+	receiveButton.SetTooltipText("Import a key shared by another device")
+	reload := gtk.NewButtonWithLabel("Refresh")
+	closeButton := gtk.NewButtonWithLabel("Close")
+	buttons.Append(selectButton)
+	buttons.Append(rotateButton)
+	buttons.Append(shareButton)
+	buttons.Append(receiveButton)
+	buttons.Append(reload)
+	buttons.Append(closeButton)
+	root.Append(buttons)
+	window.SetChild(root)
+
+	var keys []httpapi.KeyInfo
+	refreshKeys := func() {
+		ctx, cancelContext := a.withTimeout(5)
+		loaded, err := a.client.Keys(ctx)
+		cancelContext()
+		if err != nil {
+			summary.SetText(err.Error())
+			return
+		}
+		keys = loaded
+		selected := ""
+		for _, key := range keys {
+			if key.Selected {
+				selected = key.Fingerprint
+			}
+		}
+		summary.SetText(fmt.Sprintf("%d keys; pairing and ISO use %s; management uses all of them", len(keys), fallback(selected, "-")))
+		list.RemoveAll()
+		for _, key := range keys {
+			list.Append(keyRow(key))
+		}
+	}
+	list.ConnectRowSelected(func(row *gtk.ListBoxRow) {})
+	selectButton.ConnectClicked(func() {
+		row := list.SelectedRow()
+		if row == nil {
+			summary.SetText("Select a key first.")
+			return
+		}
+		index := row.Index()
+		if index < 0 || index >= len(keys) {
+			return
+		}
+		ctx, cancelContext := a.withTimeout(30)
+		defer cancelContext()
+		if err := a.client.SelectKey(ctx, keys[index].Fingerprint); err != nil {
+			summary.SetText(err.Error())
+			return
+		}
+		a.setMessage("selected key " + keys[index].Fingerprint)
+		a.refresh()
+		refreshKeys()
+	})
+	rotateButton.ConnectClicked(a.rotate)
+	shareButton.ConnectClicked(a.share)
+	receiveButton.ConnectClicked(a.receive)
+	reload.ConnectClicked(refreshKeys)
+	closeButton.ConnectClicked(func() { window.Close() })
+
+	refreshKeys()
+	window.Present()
+}
+
+func tableTitle(text string) *gtk.Label {
+	label := gtk.NewLabel(text)
+	label.AddCSSClass("nc-panel-title")
+	label.SetXAlign(0)
+	return label
+}
+
+func tableHeader(columns []string) *gtk.Grid {
+	header := gtk.NewGrid()
+	header.SetColumnSpacing(12)
+	header.SetColumnHomogeneous(true)
+	for index, column := range columns {
+		label := gtk.NewLabel(column)
+		label.AddCSSClass("nc-table-header")
+		label.SetXAlign(0)
+		label.SetHExpand(true)
+		header.Attach(label, index, 0, 1, 1)
+	}
+	return header
+}
+
+func tableScroll(list *gtk.ListBox) *gtk.ScrolledWindow {
+	scrolled := gtk.NewScrolledWindow()
+	scrolled.SetChild(list)
+	scrolled.SetPolicy(gtk.PolicyAutomatic, gtk.PolicyAutomatic)
+	scrolled.SetPropagateNaturalWidth(true)
+	scrolled.SetVExpand(true)
+	return scrolled
+}
+
 func pendingRow(request pairing.Request) *gtk.ListBoxRow {
-	row := gtk.NewListBoxRow()
-	grid := gtk.NewGrid()
-	grid.SetColumnSpacing(12)
-	grid.SetColumnHomogeneous(true)
-	grid.SetMarginTop(5)
-	grid.SetMarginBottom(5)
-	grid.SetMarginStart(6)
-	grid.SetMarginEnd(6)
 	values := []struct {
 		text  string
 		class string
@@ -524,22 +654,64 @@ func pendingRow(request pairing.Request) *gtk.ListBoxRow {
 		{request.Code, "nc-state-warn"},
 		{request.Expires.Local().Format("15:04"), ""},
 	}
-	for index, value := range values {
-		label := gtk.NewLabel(value.text)
-		label.SetXAlign(0)
-		label.SetHExpand(true)
-		label.SetEllipsize(pango.EllipsizeEnd)
-		if value.class != "" {
-			label.AddCSSClass(value.class)
-		}
-		grid.Attach(label, index, 0, 1, 1)
-	}
-	row.SetChild(grid)
-	row.SetTooltipText("Pairing " + request.ID + "\nPeer " + request.PeerID + "\nCode " + request.Code)
+	row := gridRow(values)
+	row.SetTooltipText("Pairing " + request.ID + "\nManager " + request.PeerID + "\nCode " + request.Code + "\nKey " + request.ManagerKey)
 	return row
 }
 
-func trustRow(record trust.Record) *gtk.ListBoxRow {
+func managerRow(manager trust.Manager) *gtk.ListBoxRow {
+	values := []struct {
+		text  string
+		class string
+	}{
+		{manager.Fingerprint, "nc-mono"},
+		{fallback(manager.Label, "-"), ""},
+		{fallback(manager.Source, "-"), ""},
+		{manager.AddedAt.Local().Format("2006-01-02 15:04"), ""},
+	}
+	row := gridRow(values)
+	row.SetTooltipText(manager.Fingerprint + "\n" + manager.PublicKey)
+	return row
+}
+
+func targetRow(target trust.Target) *gtk.ListBoxRow {
+	values := []struct {
+		text  string
+		class string
+	}{
+		{target.Fingerprint, "nc-mono"},
+		{fallback(target.Hostname, "-"), ""},
+		{fallback(target.Address, "-"), ""},
+		{target.AddedAt.Local().Format("2006-01-02 15:04"), ""},
+	}
+	row := gridRow(values)
+	row.SetTooltipText(target.Fingerprint + "\n" + fallback(target.Hostname, "-") + "\n" + fallback(target.Address, "-"))
+	return row
+}
+
+func keyRow(key httpapi.KeyInfo) *gtk.ListBoxRow {
+	state := ""
+	if key.Selected {
+		state = "selected"
+	}
+	values := []struct {
+		text  string
+		class string
+	}{
+		{state, "nc-state-ok"},
+		{key.Fingerprint, "nc-mono"},
+		{formatTimestamp(key.AddedAt), ""},
+		{key.PublicKey, "nc-mono"},
+	}
+	row := gridRow(values)
+	row.SetTooltipText(key.Fingerprint + "\n" + key.PublicKey)
+	return row
+}
+
+func gridRow(values []struct {
+	text  string
+	class string
+}) *gtk.ListBoxRow {
 	row := gtk.NewListBoxRow()
 	grid := gtk.NewGrid()
 	grid.SetColumnSpacing(12)
@@ -548,15 +720,6 @@ func trustRow(record trust.Record) *gtk.ListBoxRow {
 	grid.SetMarginBottom(5)
 	grid.SetMarginStart(6)
 	grid.SetMarginEnd(6)
-	values := []struct {
-		text  string
-		class string
-	}{
-		{record.Fingerprint, "nc-mono"},
-		{fallback(record.Hostname, "-"), ""},
-		{fallback(record.Address, "-"), ""},
-		{record.PairedAt.Local().Format("2006-01-02 15:04"), ""},
-	}
 	for index, value := range values {
 		label := gtk.NewLabel(value.text)
 		label.SetXAlign(0)
@@ -568,7 +731,6 @@ func trustRow(record trust.Record) *gtk.ListBoxRow {
 		grid.Attach(label, index, 0, 1, 1)
 	}
 	row.SetChild(grid)
-	row.SetTooltipText(record.Fingerprint + "\n" + fallback(record.Hostname, "-") + "\n" + fallback(record.Address, "-"))
 	return row
 }
 

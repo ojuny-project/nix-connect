@@ -47,7 +47,7 @@ func TestSealAndOpen(t *testing.T) {
 func TestManagerExpiresRequests(t *testing.T) {
 	manager := New("self")
 	manager.TTL = 10 * time.Millisecond
-	request, err := manager.Start("peer", "key")
+	request, err := manager.Start("peer", "key", "ssh-ed25519 AAAA", "manager")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestManagerExpiresRequests(t *testing.T) {
 
 func TestPendingAndWrongCode(t *testing.T) {
 	manager := New("self")
-	request, err := manager.Start("peer", "key")
+	request, err := manager.Start("peer", "key", "ssh-ed25519 AAAA", "manager")
 	if err != nil {
 		t.Fatal(err)
 	}

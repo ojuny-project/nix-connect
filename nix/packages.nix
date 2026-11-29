@@ -66,6 +66,20 @@ in
     checkPhase = ''
       go test ./internal/...
     '';
+    env = {
+      CGO_ENABLED = "1";
+    };
+    nativeBuildInputs = [
+      pkgs.makeWrapper
+      pkgs.pkg-config
+      pkgs.gobject-introspection
+    ];
+    buildInputs = [
+      pkgs.glib
+      pkgs.gobject-introspection
+      pkgs.gtk4
+      pkgs.libadwaita
+    ];
     postFixup = "";
   });
 

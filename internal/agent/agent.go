@@ -7,17 +7,18 @@ import (
 	"os"
 	"sync"
 
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
 
 type Server struct {
 	keyring agent.Agent
-	key     ed25519.PrivateKey
+	keys    []ssh.PublicKey
 	mutex   sync.Mutex
 	cleanup func()
 }
 
-func Start(path string, privateKey ed25519.PrivateKey) (*Server, error) {
+func Start(path string, keys []ed25519.PrivateKey) (*Server, error) {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -31,10 +32,8 @@ func Start(path string, privateKey ed25519.PrivateKey) (*Server, error) {
 	}
 
 	keyring := agent.NewKeyring()
-	if err := keyring.Add(agent.AddedKey{
-		PrivateKey: privateKey,
-		Comment:    "nix-connect administration key",
-	}); err != nil {
+	server := &Server{keyring: keyring, cleanup: func() {}}
+	if err := server.Sync(keys); err != nil {
 		listener.Close()
 		os.Remove(path)
 		return nil, err
@@ -58,19 +57,16 @@ func Start(path string, privateKey ed25519.PrivateKey) (*Server, error) {
 		}
 	}()
 
-	return &Server{
-		keyring: keyring,
-		key:     privateKey,
-		cleanup: func() {
-			cancel()
-			_ = listener.Close()
-			_ = os.Remove(path)
-		},
-	}, nil
+	server.cleanup = func() {
+		cancel()
+		_ = listener.Close()
+		_ = os.Remove(path)
+	}
+	return server, nil
 }
 
-func Serve(path string, privateKey ed25519.PrivateKey) (func(), error) {
-	server, err := Start(path, privateKey)
+func Serve(path string, keys []ed25519.PrivateKey) (func(), error) {
+	server, err := Start(path, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -86,22 +82,24 @@ func (s *Server) Close() {
 	}
 }
 
-func (s *Server) Rotate(privateKey ed25519.PrivateKey) error {
+// Sync replaces the served key set with the management keys this device holds.
+func (s *Server) Sync(keys []ed25519.PrivateKey) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
+	added := make([]agent.AddedKey, 0, len(keys))
+	for _, private := range keys {
+		added = append(added, agent.AddedKey{
+			PrivateKey: private,
+			Comment:    "nix-connect management key",
+		})
+	}
 	if err := s.keyring.RemoveAll(); err != nil {
 		return err
 	}
-	if err := s.keyring.Add(agent.AddedKey{
-		PrivateKey: privateKey,
-		Comment:    "nix-connect administration key",
-	}); err != nil {
-		_ = s.keyring.Add(agent.AddedKey{
-			PrivateKey: s.key,
-			Comment:    "nix-connect administration key",
-		})
-		return err
+	for _, key := range added {
+		if err := s.keyring.Add(key); err != nil {
+			return err
+		}
 	}
-	s.key = privateKey
 	return nil
 }

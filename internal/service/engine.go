@@ -13,7 +13,6 @@ import (
 
 	"github.com/ojuny-project/nix-connect/internal/deploy"
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
-	"github.com/ojuny-project/nix-connect/internal/identity"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/ojuny"
 	"github.com/ojuny-project/nix-connect/internal/registration"
@@ -47,7 +46,7 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	}
 	adminKey := request.AdminKey
 	if adminKey == "" {
-		key, err := s.Store.AdminAuthorizedKey()
+		key, err := s.Store.SelectedAuthorizedKey()
 		if err != nil {
 			return err
 		}
@@ -92,13 +91,9 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	if root == "" {
 		root = "/mnt"
 	}
-	if err := install.AuthorizeKey(root, account, adminKey); err != nil {
-		return err
-	}
 	s.Store.Config.Kind = "installed"
 	s.Store.Config.Account = account
 	s.Store.Config.SSHUser = account
-	s.Store.Config.AdminAuthorizedKey = adminKey
 	if s.Store.Config.SSHPort == 0 {
 		s.Store.Config.SSHPort = 22
 	}
@@ -169,14 +164,12 @@ func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISOR
 	if err := os.MkdirAll(jobDirectory, 0o700); err != nil {
 		return err
 	}
-	adminKey, err := s.Store.AdminAuthorizedKey()
+	adminKey, err := s.Store.SelectedAuthorizedKey()
 	if err != nil {
 		return err
 	}
 	if err := deploy.WriteISOWrapper(jobDirectory, deploy.ISOSpec{
 		Flake:              flakeURL,
-		Fingerprint:        s.Store.Identity.Fingerprint(),
-		PublicKey:          identity.PublicKeyText(s.Store.Identity.Public),
 		AdminAuthorizedKey: adminKey,
 	}); err != nil {
 		return err
@@ -302,11 +295,8 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 	}
 	account := s.Store.Config.Account
 	if adminKey == "" {
-		adminKey = s.Store.Config.AdminAuthorizedKey
-	}
-	if adminKey == "" {
 		var err error
-		adminKey, err = s.Store.AdminAuthorizedKey()
+		adminKey, err = s.Store.SelectedAuthorizedKey()
 		if err != nil {
 			return err
 		}
@@ -379,12 +369,6 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 	s.Store.Registration.Apply(repository, branch, host, true, "", closure)
 	if err := s.Store.SaveRegistration(); err != nil {
 		return err
-	}
-	if s.Store.Config.AdminAuthorizedKey != adminKey {
-		s.Store.Config.AdminAuthorizedKey = adminKey
-		if err := s.Store.SaveConfig(); err != nil {
-			return err
-		}
 	}
 	job, ok := s.JobManager.Get(jobID)
 	if ok {

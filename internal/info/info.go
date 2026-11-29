@@ -16,20 +16,19 @@ import (
 const Version = "1"
 
 type Payload struct {
-	ID            string
-	Version       string
-	Hostname      string
-	Kind          string
-	Addresses     []string
-	SSHPort       int
-	ControlPort   int
-	Registered    bool
-	Capabilities  []string
-	Job           string
-	Daemon        string
-	Timestamp     int64
-	PublicKey     ed25519.PublicKey
-	PrepairedWith string
+	ID           string
+	Version      string
+	Hostname     string
+	Kind         string
+	Addresses    []string
+	SSHPort      int
+	ControlPort  int
+	Registered   bool
+	Capabilities []string
+	Job          string
+	Daemon       string
+	Timestamp    int64
+	PublicKey    ed25519.PublicKey
 }
 
 func (p Payload) Encode(private ed25519.PrivateKey) ([]byte, error) {
@@ -58,7 +57,6 @@ func (p Payload) Encode(private ed25519.PrivateKey) ([]byte, error) {
 		"job=" + p.Job,
 		"daemon=" + p.Daemon,
 		"timestamp=" + strconv.FormatInt(p.Timestamp, 10),
-		"prepaired-with=" + p.PrepairedWith,
 		"key=" + base64.StdEncoding.EncodeToString(p.PublicKey),
 	}
 	signed := []byte(strings.Join(lines, "\n"))
@@ -100,20 +98,19 @@ func Decode(data []byte) (Payload, error) {
 	controlPort, _ := strconv.Atoi(fields["control-port"])
 	timestamp, _ := strconv.ParseInt(fields["timestamp"], 10, 64)
 	payload := Payload{
-		ID:            fields["id"],
-		Version:       fields["version"],
-		Hostname:      fields["hostname"],
-		Kind:          fields["kind"],
-		Addresses:     splitList(fields["addresses"]),
-		SSHPort:       port,
-		ControlPort:   controlPort,
-		Registered:    fields["registered"] == "1",
-		Capabilities:  splitList(fields["capabilities"]),
-		Job:           fields["job"],
-		Daemon:        fields["daemon"],
-		Timestamp:     timestamp,
-		PublicKey:     publicKey,
-		PrepairedWith: fields["prepaired-with"],
+		ID:           fields["id"],
+		Version:      fields["version"],
+		Hostname:     fields["hostname"],
+		Kind:         fields["kind"],
+		Addresses:    splitList(fields["addresses"]),
+		SSHPort:      port,
+		ControlPort:  controlPort,
+		Registered:   fields["registered"] == "1",
+		Capabilities: splitList(fields["capabilities"]),
+		Job:          fields["job"],
+		Daemon:       fields["daemon"],
+		Timestamp:    timestamp,
+		PublicKey:    publicKey,
 	}
 	if payload.ID == "" {
 		payload.ID = identity.Fingerprint(publicKey)

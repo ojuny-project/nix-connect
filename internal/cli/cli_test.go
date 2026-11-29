@@ -16,88 +16,131 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/trust"
 )
 
-type fakeService struct{}
+type fakeService struct {
+	panicked  bool
+	redeploy  []string
+	selectKey string
+	received  httpapi.KeyReceiveRequest
+}
 
-func (fakeService) Status(context.Context) httpapi.Status {
+func (f *fakeService) Status(context.Context) httpapi.Status {
 	return httpapi.Status{ID: "fake-id", ShortID: "fake-id", Hostname: "fake"}
 }
 
-func (fakeService) Devices(context.Context) []httpapi.Device {
+func (f *fakeService) Devices(context.Context) []httpapi.Device {
 	return []httpapi.Device{{ID: "peer", ShortID: "peer-id", Hostname: "peer"}}
 }
 
-func (fakeService) Register(context.Context, string, httpapi.RegisterRequest) error { return nil }
-func (fakeService) Unregister(context.Context, string, string) error                { return nil }
+func (f *fakeService) Register(context.Context, string, httpapi.RegisterRequest) error { return nil }
+func (f *fakeService) Unregister(context.Context, string, string) error                { return nil }
 
-func (fakeService) Deploy(context.Context, string, httpapi.DeployRequest) (string, error) {
+func (f *fakeService) Deploy(context.Context, string, httpapi.DeployRequest) (string, error) {
 	return "deploy-job", nil
 }
 
-func (fakeService) Update(context.Context, string, httpapi.UpdateRequest) (string, error) {
+func (f *fakeService) Update(context.Context, string, httpapi.UpdateRequest) (string, error) {
 	return "update-job", nil
 }
 
-func (fakeService) SSH(context.Context, string) (httpapi.SSHInfo, error) {
+func (f *fakeService) SSH(context.Context, string) (httpapi.SSHInfo, error) {
 	return httpapi.SSHInfo{Host: "10.0.0.2", User: "harness", Port: 22}, nil
 }
 
-func (fakeService) Target(context.Context, string) (httpapi.TargetInfo, error) {
+func (f *fakeService) Target(context.Context, string) (httpapi.TargetInfo, error) {
 	return httpapi.TargetInfo{Firmware: "efi"}, nil
 }
 
-func (fakeService) Jobs(context.Context) []jobs.Job {
+func (f *fakeService) Jobs(context.Context) []jobs.Job {
 	return []jobs.Job{{ID: "job", State: jobs.StateSucceeded}}
 }
 
-func (fakeService) Job(_ context.Context, id string) (jobs.Job, error) {
+func (f *fakeService) Job(_ context.Context, id string) (jobs.Job, error) {
 	if id != "job" {
 		return jobs.Job{}, errors.New("unknown job")
 	}
 	return jobs.Job{ID: "job", State: jobs.StateSucceeded}, nil
 }
 
-func (fakeService) Confirm(context.Context, string, string) error { return nil }
-func (fakeService) Cancel(context.Context, string) error          { return nil }
+func (f *fakeService) Confirm(context.Context, string, string) error { return nil }
+func (f *fakeService) Cancel(context.Context, string) error          { return nil }
 
-func (fakeService) PairStart(context.Context, httpapi.PairRequest) (httpapi.PairResponse, error) {
+func (f *fakeService) PairStart(context.Context, httpapi.PairRequest) (httpapi.PairResponse, error) {
 	return httpapi.PairResponse{ID: "pair", Code: "123456"}, nil
 }
 
-func (fakeService) PairConfirm(context.Context, httpapi.PairConfirmRequest) error { return nil }
-func (fakeService) PairPending(context.Context) []pairing.Request {
-	return []pairing.Request{{ID: "pair", PeerID: "peer", Code: "123456"}}
+func (f *fakeService) PairConfirm(context.Context, httpapi.PairConfirmRequest) error { return nil }
+func (f *fakeService) PairPending(context.Context) []pairing.Request {
+	return []pairing.Request{{ID: "pair", PeerID: "peer", Code: "123456", ManagerKey: "ssh-ed25519 AAAA"}}
 }
 
-func (fakeService) ShareKey(context.Context, httpapi.KeyShareRequest) (pairing.Envelope, error) {
-	return pairing.Envelope{Version: 1, Ephemeral: "e", Nonce: "n", Ciphertext: "c"}, nil
-}
-func (fakeService) ImportSharedKey(context.Context, string) (string, error) {
-	return "ssh-ed25519 AAAA", nil
+func (f *fakeService) RedeployKeys(_ context.Context, id string, _ httpapi.RedeployRequest) error {
+	f.redeploy = append(f.redeploy, id)
+	return nil
 }
 
-func (fakeService) ResetRegistration(context.Context) error { return nil }
-func (fakeService) TrustRecords(context.Context) []trust.Record {
-	return []trust.Record{{Fingerprint: "peer"}}
-}
-func (fakeService) RevokeTrust(context.Context, string) error { return nil }
-func (fakeService) RotateAdminKey(context.Context) (string, error) {
-	return "ssh-ed25519 AAAA", nil
+func (f *fakeService) Panic(context.Context) error {
+	f.panicked = true
+	return nil
 }
 
-func (fakeService) BuildISO(context.Context, httpapi.ISORequest) (string, error) {
+func (f *fakeService) Keys(context.Context) []httpapi.KeyInfo {
+	return []httpapi.KeyInfo{{Fingerprint: "SHA256:key", PublicKey: "ssh-ed25519 AAAA", Selected: true}}
+}
+
+func (f *fakeService) SelectKey(_ context.Context, fingerprint string) error {
+	f.selectKey = fingerprint
+	return nil
+}
+
+func (f *fakeService) RotateKey(context.Context) (string, error) {
+	return "SHA256:rotated", nil
+}
+
+func (f *fakeService) ShareStart(context.Context) (httpapi.KeyShareStartResponse, error) {
+	return httpapi.KeyShareStartResponse{ID: "share", Secret: "share-secret", Code: "123456", Expires: time.Now().Add(time.Minute)}, nil
+}
+
+func (f *fakeService) ShareClaim(context.Context, httpapi.KeyShareClaimRequest) (httpapi.KeyShareClaimResponse, error) {
+	return httpapi.KeyShareClaimResponse{SourceID: "source"}, nil
+}
+
+func (f *fakeService) ShareReceive(_ context.Context, request httpapi.KeyReceiveRequest) (httpapi.KeyShareClaimResponse, error) {
+	f.received = request
+	return httpapi.KeyShareClaimResponse{SourceID: "source", Source: "source-host", PublicKey: "ssh-ed25519 AAAA", Code: "123456"}, nil
+}
+
+func (f *fakeService) Managers(context.Context) []trust.Manager {
+	return []trust.Manager{{Fingerprint: "SHA256:manager", PublicKey: "ssh-ed25519 AAAA"}}
+}
+
+func (f *fakeService) Targets(context.Context) []trust.Target {
+	return []trust.Target{{Fingerprint: "peer", Hostname: "peer"}}
+}
+
+func (f *fakeService) RemoveManager(context.Context, string) error { return nil }
+func (f *fakeService) RemoveTarget(context.Context, string) error  { return nil }
+
+func (f *fakeService) ResetRegistration(context.Context) error { return nil }
+
+func (f *fakeService) BuildISO(context.Context, httpapi.ISORequest) (string, error) {
 	return "iso-job", nil
 }
 
-func (fakeService) Publish(context.Context, httpapi.PublishRequest) (string, error) {
+func (f *fakeService) Publish(context.Context, httpapi.PublishRequest) (string, error) {
 	return "publish-job", nil
 }
 
-func startServer(t *testing.T) (string, func()) {
+func (f *fakeService) AuthenticateManagement(context.Context, string, []byte, []byte) (string, error) {
+	return "", errors.New("not used")
+}
+
+func startServer(t *testing.T) (string, *fakeService, func()) {
 	t.Helper()
 	directory := t.TempDir()
 	socket := filepath.Join(directory, "control.sock")
 	ctx, cancel := context.WithCancel(context.Background())
-	server := httpapi.NewServer(fakeService{}, nil)
+	service := &fakeService{}
+	server := httpapi.NewServer(service, nil)
 	go func() {
 		_ = server.ServeLocal(ctx, socket)
 	}()
@@ -113,7 +156,7 @@ func startServer(t *testing.T) (string, func()) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Cleanup(cancel)
-	return socket, cancel
+	return socket, service, cancel
 }
 
 func captureStdout(t *testing.T, function func() error) (string, error) {
@@ -144,7 +187,7 @@ func runCLI(t *testing.T, socket string, arguments ...string) (string, error) {
 }
 
 func TestRunReadCommands(t *testing.T) {
-	socket, _ := startServer(t)
+	socket, _, _ := startServer(t)
 	output, err := runCLI(t, socket, "status")
 	if err != nil || !strings.Contains(output, "fake") {
 		t.Fatalf("status: %q %v", output, err)
@@ -176,7 +219,7 @@ func TestRunReadCommands(t *testing.T) {
 }
 
 func TestRunMutationCommands(t *testing.T) {
-	socket, _ := startServer(t)
+	socket, service, _ := startServer(t)
 	if output, err := runCLI(t, socket, "register", "peer", "--flake", "repo", "--branch", "main", "--host", "host"); err != nil {
 		t.Fatalf("register: %q %v", output, err)
 	}
@@ -209,11 +252,17 @@ func TestRunMutationCommands(t *testing.T) {
 	if output, err := runCLI(t, socket, "cancel", "job"); err != nil {
 		t.Fatalf("cancel: %q %v", output, err)
 	}
+	if output, err := runCLI(t, socket, "panic"); err != nil || !strings.Contains(output, "manager key") {
+		t.Fatalf("panic: %q %v", output, err)
+	}
+	if !service.panicked {
+		t.Fatal("panic was not forwarded")
+	}
 }
 
 func TestRunPairAndKey(t *testing.T) {
-	socket, _ := startServer(t)
-	output, err := runCLI(t, socket, "pair", "start", "peer", "key")
+	socket, service, _ := startServer(t)
+	output, err := runCLI(t, socket, "pair", "start", "peer")
 	if err != nil || !strings.Contains(output, "123456") {
 		t.Fatalf("pair start: %q %v", output, err)
 	}
@@ -223,32 +272,65 @@ func TestRunPairAndKey(t *testing.T) {
 	if output, err := runCLI(t, socket, "pair", "pending"); err != nil || !strings.Contains(output, "123456") {
 		t.Fatalf("pair pending: %q %v", output, err)
 	}
-	output, err = runCLI(t, socket, "key", "share", "peer")
-	if err != nil || !strings.Contains(output, "ssh-ed25519") {
+	output, err = runCLI(t, socket, "key", "list")
+	if err != nil || !strings.Contains(output, "SHA256:key") {
+		t.Fatalf("key list: %q %v", output, err)
+	}
+	if output, err := runCLI(t, socket, "key", "select", "SHA256:key"); err != nil {
+		t.Fatalf("key select: %q %v", output, err)
+	}
+	if service.selectKey != "SHA256:key" {
+		t.Fatalf("key select was not forwarded: %q", service.selectKey)
+	}
+	if output, err := runCLI(t, socket, "key", "rotate"); err != nil || !strings.Contains(output, "SHA256:rotated") {
+		t.Fatalf("key rotate: %q %v", output, err)
+	}
+	output, err = runCLI(t, socket, "key", "share")
+	if err != nil || !strings.Contains(output, "share-secret") || !strings.Contains(output, "123456") {
 		t.Fatalf("key share: %q %v", output, err)
+	}
+	output, err = runCLI(t, socket, "key", "receive", "source", "share-secret")
+	if err != nil || !strings.Contains(output, "ssh-ed25519") {
+		t.Fatalf("key receive: %q %v", output, err)
+	}
+	if service.received.Address != "source" || service.received.Secret != "share-secret" {
+		t.Fatalf("receive was not forwarded: %+v", service.received)
+	}
+	if output, err := runCLI(t, socket, "key", "redeploy", "one", "two"); err != nil {
+		t.Fatalf("key redeploy: %q %v", output, err)
+	}
+	if len(service.redeploy) != 2 || service.redeploy[0] != "one" || service.redeploy[1] != "two" {
+		t.Fatalf("re-deploy order was not preserved: %v", service.redeploy)
 	}
 	if output, err := runCLI(t, socket, "key", "bogus"); err == nil {
 		t.Fatalf("invalid key command was accepted: %q", output)
 	}
 }
 
-func TestRunResetAndTrust(t *testing.T) {
-	socket, _ := startServer(t)
+func TestRunResetTargetsAndManagers(t *testing.T) {
+	socket, _, _ := startServer(t)
 	if output, err := runCLI(t, socket, "reset"); err != nil {
 		t.Fatalf("reset: %q %v", output, err)
 	}
-	output, err := runCLI(t, socket, "trust", "list")
+	output, err := runCLI(t, socket, "targets")
 	if err != nil || !strings.Contains(output, "peer") {
-		t.Fatalf("trust list: %q %v", output, err)
+		t.Fatalf("targets: %q %v", output, err)
 	}
-	if output, err := runCLI(t, socket, "trust", "revoke", "peer"); err != nil {
-		t.Fatalf("trust revoke: %q %v", output, err)
+	if output, err := runCLI(t, socket, "targets", "remove", "peer"); err != nil {
+		t.Fatalf("targets remove: %q %v", output, err)
 	}
-	if output, err := runCLI(t, socket, "trust", "bogus"); err == nil {
-		t.Fatalf("invalid trust command was accepted: %q", output)
+	if output, err := runCLI(t, socket, "targets", "bogus"); err == nil {
+		t.Fatalf("invalid targets command was accepted: %q", output)
 	}
-	if output, err := runCLI(t, socket, "key", "rotate"); err != nil || !strings.Contains(output, "ssh-ed25519") {
-		t.Fatalf("key rotate: %q %v", output, err)
+	output, err = runCLI(t, socket, "managers")
+	if err != nil || !strings.Contains(output, "SHA256:manager") {
+		t.Fatalf("managers: %q %v", output, err)
+	}
+	if output, err := runCLI(t, socket, "managers", "remove", "SHA256:manager"); err != nil {
+		t.Fatalf("managers remove: %q %v", output, err)
+	}
+	if output, err := runCLI(t, socket, "managers", "bogus"); err == nil {
+		t.Fatalf("invalid managers command was accepted: %q", output)
 	}
 }
 
