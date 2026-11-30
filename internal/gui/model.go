@@ -31,47 +31,78 @@ func NewModel(client *httpapi.Client) *Model {
 	return &Model{Client: client, Selected: -1}
 }
 
+type Snapshot struct {
+	Status   httpapi.Status
+	Devices  []httpapi.Device
+	Jobs     []jobs.Job
+	JobsOK   bool
+	Managers []trust.Manager
+	Targets  []trust.Target
+	Keys     []httpapi.KeyInfo
+	Pending  []pairing.Request
+}
+
+func LoadSnapshot(ctx context.Context, client *httpapi.Client) (Snapshot, error) {
+	status, err := client.Status(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	devices, err := client.Devices(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	managers, err := client.Managers(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	targets, err := client.Targets(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	keys, err := client.Keys(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	pending, err := client.PairPending(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	jobList, jobsErr := client.Jobs(ctx)
+	return Snapshot{
+		Status:   status,
+		Devices:  devices,
+		Jobs:     jobList,
+		JobsOK:   jobsErr == nil,
+		Managers: managers,
+		Targets:  targets,
+		Keys:     keys,
+		Pending:  pending,
+	}, nil
+}
+
 func (m *Model) Load(ctx context.Context) error {
-	status, err := m.Client.Status(ctx)
+	snapshot, err := LoadSnapshot(ctx, m.Client)
 	if err != nil {
 		return err
 	}
-	devices, err := m.Client.Devices(ctx)
-	if err != nil {
-		return err
+	m.Apply(snapshot)
+	return nil
+}
+
+func (m *Model) Apply(snapshot Snapshot) {
+	m.Status = snapshot.Status
+	m.Devices = snapshot.Devices
+	if snapshot.JobsOK {
+		m.Jobs = snapshot.Jobs
 	}
-	jobList, err := m.Client.Jobs(ctx)
-	if err != nil {
-		return err
-	}
-	managers, err := m.Client.Managers(ctx)
-	if err != nil {
-		return err
-	}
-	targets, err := m.Client.Targets(ctx)
-	if err != nil {
-		return err
-	}
-	keys, err := m.Client.Keys(ctx)
-	if err != nil {
-		return err
-	}
-	pending, err := m.Client.PairPending(ctx)
-	if err != nil {
-		return err
-	}
-	m.Status = status
-	m.Devices = devices
-	m.Jobs = jobList
-	m.Managers = managers
-	m.Targets = targets
-	m.Keys = keys
-	m.Pending = pending
+	m.Managers = snapshot.Managers
+	m.Targets = snapshot.Targets
+	m.Keys = snapshot.Keys
+	m.Pending = snapshot.Pending
 	if m.Selected >= len(m.Devices) {
 		m.Selected = -1
 		m.Detail = false
 	}
-	return nil
 }
 
 func (m *Model) SelectedDevice() (httpapi.Device, bool) {

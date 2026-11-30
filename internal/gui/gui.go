@@ -37,6 +37,7 @@ type App struct {
 	gestureHit    bool
 	refreshing    bool
 	lastSignature string
+	bannerError   bool
 }
 
 func Run(client *httpapi.Client) error {
@@ -365,28 +366,42 @@ func (a *App) actionGroup(title string, entries []actionEntry) gtk.Widgetter {
 }
 
 func (a *App) refresh() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := a.model.Load(ctx); err != nil {
-		a.showBanner(err.Error(), true)
-		a.headerState.SetText("daemon error")
-		a.headerState.RemoveCSSClass("nc-state-ok")
-		a.headerState.AddCSSClass("nc-state-error")
-	} else {
-		a.hideBanner()
-		a.headerState.SetText("daemon online")
-		a.headerState.RemoveCSSClass("nc-state-error")
-		a.headerState.AddCSSClass("nc-state-ok")
-	}
-	a.refreshHeader()
-	a.updateActions()
-	signature := a.model.Signature()
-	if signature == a.lastSignature {
+	if a.refreshing {
 		return
 	}
-	a.lastSignature = signature
-	a.refreshDevices()
-	a.refreshStatus()
+	a.refreshing = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		snapshot, err := LoadSnapshot(ctx, a.client)
+		cancel()
+		glib.IdleAdd(func() bool {
+			a.refreshing = false
+			if err != nil {
+				a.showBanner(err.Error(), true)
+				a.headerState.SetText("daemon error")
+				a.headerState.RemoveCSSClass("nc-state-ok")
+				a.headerState.AddCSSClass("nc-state-error")
+				return false
+			}
+			if a.bannerError {
+				a.hideBanner()
+			}
+			a.headerState.SetText("daemon online")
+			a.headerState.RemoveCSSClass("nc-state-error")
+			a.headerState.AddCSSClass("nc-state-ok")
+			a.model.Apply(snapshot)
+			a.refreshHeader()
+			a.updateActions()
+			signature := a.model.Signature()
+			if signature == a.lastSignature {
+				return false
+			}
+			a.lastSignature = signature
+			a.refreshDevices()
+			a.refreshStatus()
+			return false
+		})
+	}()
 }
 
 func (a *App) rescan() {
@@ -676,6 +691,7 @@ func (a *App) deviceJobs(id string) (int, int, *jobs.Job) {
 }
 
 func (a *App) showBanner(text string, isError bool) {
+	a.bannerError = isError
 	a.bannerLabel.SetText(text)
 	a.banner.RemoveCSSClass("nc-banner-error")
 	a.banner.RemoveCSSClass("nc-banner-info")

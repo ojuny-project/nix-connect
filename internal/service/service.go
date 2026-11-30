@@ -713,40 +713,76 @@ func (s *Service) Jobs(ctx context.Context) []jobs.Job {
 	for _, job := range result {
 		seen[job.ID] = true
 	}
-	for _, remote := range s.remoteJobList() {
-		client, err := s.remoteClient(remote.TargetID)
-		if err != nil {
-			continue
+	budget := remoteProbeTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining < budget {
+			budget = remaining
 		}
-		jobContext, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
-		job, err := client.Job(jobContext, remote.JobID)
-		cancel()
-		if err != nil || seen[job.ID] {
-			continue
-		}
-		seen[job.ID] = true
-		result = append(result, job)
 	}
-	for _, target := range s.Store.Trust.ListTargets() {
+	if budget <= 0 {
+		return result
+	}
+	remoteJobs := s.remoteJobList()
+	targets := s.Store.Trust.ListTargets()
+	type batch struct {
+		jobs []jobs.Job
+	}
+	results := make(chan batch, len(remoteJobs)+len(targets))
+	spawned := 0
+	for _, remote := range remoteJobs {
+		spawned++
+		go func(remote remoteJob) {
+			client, err := s.remoteClient(remote.TargetID)
+			if err != nil {
+				results <- batch{}
+				return
+			}
+			jobContext, cancel := context.WithTimeout(ctx, budget)
+			job, err := client.Job(jobContext, remote.JobID)
+			cancel()
+			if err != nil {
+				results <- batch{}
+				return
+			}
+			results <- batch{jobs: []jobs.Job{job}}
+		}(remote)
+	}
+	for _, target := range targets {
 		if _, ok := s.Registry.Get(target.Fingerprint); !ok {
 			continue
 		}
-		client, err := s.remoteClient(target.Fingerprint)
-		if err != nil {
-			continue
-		}
-		listContext, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
-		list, err := client.LocalJobs(listContext)
-		cancel()
-		if err != nil {
-			continue
-		}
-		for _, job := range list {
-			if seen[job.ID] {
-				continue
+		spawned++
+		go func(fingerprint string) {
+			client, err := s.remoteClient(fingerprint)
+			if err != nil {
+				results <- batch{}
+				return
 			}
-			seen[job.ID] = true
-			result = append(result, job)
+			listContext, cancel := context.WithTimeout(ctx, budget)
+			list, err := client.LocalJobs(listContext)
+			cancel()
+			if err != nil {
+				results <- batch{}
+				return
+			}
+			results <- batch{jobs: list}
+		}(target.Fingerprint)
+	}
+	expected := spawned
+	deadline := time.NewTimer(budget)
+	defer deadline.Stop()
+	for received := 0; received < expected; received++ {
+		select {
+		case batch := <-results:
+			for _, job := range batch.jobs {
+				if seen[job.ID] {
+					continue
+				}
+				seen[job.ID] = true
+				result = append(result, job)
+			}
+		case <-deadline.C:
+			received = expected
 		}
 	}
 	sort.SliceStable(result, func(i, j int) bool {
