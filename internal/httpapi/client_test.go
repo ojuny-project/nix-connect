@@ -32,6 +32,7 @@ type recordingService struct {
 	shareReceive   KeyReceiveRequest
 	shareClaim     KeyShareClaimRequest
 	iso            ISORequest
+	isoSource      string
 	publish        PublishRequest
 	target         TargetInfo
 	failRegister   bool
@@ -179,6 +180,15 @@ func (s *recordingService) ResetRegistration(context.Context) error {
 func (s *recordingService) BuildISO(_ context.Context, request ISORequest) (string, error) {
 	s.iso = request
 	return "iso-job", nil
+}
+
+func (s *recordingService) ISOSource(context.Context) string {
+	return "github:example/template"
+}
+
+func (s *recordingService) SetISOSource(_ context.Context, source string) error {
+	s.isoSource = source
+	return nil
 }
 
 func (s *recordingService) Publish(_ context.Context, request PublishRequest) (string, error) {

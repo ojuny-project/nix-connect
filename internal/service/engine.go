@@ -16,6 +16,7 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/ojuny"
 	"github.com/ojuny-project/nix-connect/internal/registration"
+	"github.com/ojuny-project/nix-connect/internal/state"
 )
 
 func (s *Service) RunDeploy(ctx context.Context, jobID, targetID string, request httpapi.DeployRequest) error {
@@ -162,9 +163,12 @@ func (s *Service) prepareSource(ctx context.Context, jobDirectory, repository, b
 }
 
 func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISORequest) error {
-	flakeURL := deploy.NormalizeISOFlake(s.ISOSource)
+	flakeURL := deploy.NormalizeISOFlake(request.Source)
 	if flakeURL == "" {
-		return errors.New("service: deploytarget ISO source is not configured")
+		flakeURL = deploy.NormalizeISOFlake(s.Store.Config.ISOSource)
+	}
+	if flakeURL == "" {
+		flakeURL = state.DefaultISOSource
 	}
 	jobDirectory := s.Store.JobDir(jobID)
 	if err := os.MkdirAll(jobDirectory, 0o700); err != nil {

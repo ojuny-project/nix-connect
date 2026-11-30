@@ -38,6 +38,7 @@ type fakeService struct {
 	panicked       bool
 	shareStarted   bool
 	shareReceived  KeyReceiveRequest
+	isoSource      string
 	removedManager string
 	removedTarget  string
 }
@@ -183,6 +184,15 @@ func (f *fakeService) ResetRegistration(ctx context.Context) error {
 func (f *fakeService) BuildISO(ctx context.Context, request ISORequest) (string, error) {
 	f.ownerUID, f.ownerGID, _, f.ownerKnown = Owner(ctx)
 	return "job", nil
+}
+
+func (f *fakeService) ISOSource(ctx context.Context) string {
+	return "github:ojuny-project/nix-connect"
+}
+
+func (f *fakeService) SetISOSource(ctx context.Context, source string) error {
+	f.isoSource = source
+	return nil
 }
 
 func (f *fakeService) Publish(ctx context.Context, request PublishRequest) (string, error) {

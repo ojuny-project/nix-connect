@@ -320,6 +320,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/pair/pending", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.service.PairPending(r.Context()))
 	})
+	mux.HandleFunc("GET /v1/iso/source", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, ISOSourceRequest{Source: s.service.ISOSource(r.Context())})
+	})
+	mux.HandleFunc("POST /v1/iso/source", func(w http.ResponseWriter, r *http.Request) {
+		var request ISOSourceRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		if err := s.service.SetISOSource(r.Context(), request.Source); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /v1/iso/deploytarget", func(w http.ResponseWriter, r *http.Request) {
 		var request ISORequest
 		if !decode(w, r, &request) {

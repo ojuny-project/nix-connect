@@ -449,7 +449,7 @@ func TestISOForm(t *testing.T) {
 	if value.form == nil || value.form.kind != "iso" {
 		t.Fatalf("ISO form was not opened: %+v", value.form)
 	}
-	if value.form.values[0] != "deploy-target-iso" {
+	if value.form.values[1] != "deploy-target-iso" {
 		t.Fatalf("unexpected ISO default: %q", value.form.values[0])
 	}
 	view := value.View()

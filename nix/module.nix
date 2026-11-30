@@ -35,7 +35,6 @@ let
     "--magic-mode" cfg.magicRollback.mode
     "--magic-auto-timeout" (toString cfg.magicRollback.automaticTimeout)
     "--magic-manual-timeout" (toString cfg.magicRollback.manualTimeout)
-    "--iso-source" cfg.isoSource
   ] ++ lib.concatMap (range: [ "--discovery-range" range ]) cfg.discovery.ranges;
 in
 {
@@ -71,12 +70,6 @@ in
     gui.enable = lib.mkOption {
       type = lib.types.bool;
       default = false;
-    };
-
-    isoSource = lib.mkOption {
-      type = lib.types.str;
-      default = "github:ojuny-project/nix-connect";
-      description = "Git flake URL of the deploytarget ISO template. It must expose nixosConfigurations.deploytarget.";
     };
 
     infoPort = lib.mkOption {

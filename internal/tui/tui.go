@@ -391,7 +391,7 @@ func newForm(kind string) *form {
 		"register":   {"flake URL", "branch", "host", "account", "consent password"},
 		"unregister": {"consent password"},
 		"publish":    {"new remote", "branch", "consent password"},
-		"iso":        {"output link"},
+		"iso":        {"template source", "output link"},
 		"receive":    {"sharing device", "share secret"},
 	}[kind]
 	value := &form{
@@ -403,8 +403,9 @@ func newForm(kind string) *form {
 		edited:  make([]bool, len(labels)),
 	}
 	if kind == "iso" {
-		value.values[0] = "deploy-target-iso"
-		value.hints[0] = "Nix out-link path; ~ expands to your home directory"
+		value.values[1] = "deploy-target-iso"
+		value.hints[0] = "git flake URL of the ISO template; stored on this device"
+		value.hints[1] = "Nix out-link path; ~ expands to your home directory"
 	}
 	if kind == "deploy" || kind == "register" {
 		value.values[1] = "main"
@@ -711,7 +712,7 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "!":
 		if m.confirm != "panic" {
 			m.confirm = "panic"
-			m.message = "press ! again to remove every manager key from this device; this cannot be undone remotely"
+			m.message = "press ! again to revoke all management privileges from this device; this cannot be undone remotely"
 			return m, nil
 		}
 		m.confirm = ""
@@ -779,6 +780,14 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "I":
 		m.confirm = ""
 		m.form = newForm("iso")
+		if m.client != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			source, err := m.client.ISOSource(ctx)
+			cancel()
+			if err == nil {
+				m.form.values[0] = source
+			}
+		}
 	case "P":
 		m.confirm = ""
 		device, ok := m.selected()
@@ -1038,7 +1047,8 @@ func (m model) updateForm(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m model) submitForm() (tea.Model, tea.Cmd) {
 	if m.form.kind == "iso" {
-		output := m.form.values[0]
+		source := strings.TrimSpace(m.form.values[0])
+		output := m.form.values[1]
 		if output == "" {
 			output = "deploy-target-iso"
 		}
@@ -1050,7 +1060,12 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		job, err := m.client.BuildISO(ctx, httpapi.ISORequest{Output: destination})
+		if err := m.client.SetISOSource(ctx, source); err != nil {
+			m.form = nil
+			m.err = err
+			return m, nil
+		}
+		job, err := m.client.BuildISO(ctx, httpapi.ISORequest{Output: destination, Source: source})
 		m.form = nil
 		if err != nil {
 			m.err = err

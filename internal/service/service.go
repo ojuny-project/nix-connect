@@ -55,7 +55,6 @@ type Service struct {
 	Logger       *slog.Logger
 	EngineRunner deploy.Runner
 	InstallRoot  string
-	ISOSource    string
 	PublishRoot  string
 	DiscoveryTTL time.Duration
 
@@ -1026,6 +1025,31 @@ func (s *Service) BuildISO(ctx context.Context, request httpapi.ISORequest) (str
 		return s.ISOFunc(ctx, job.ID, request)
 	})
 	return job.ID, nil
+}
+
+// ISOSource returns the ISO template source the local operator selected.
+func (s *Service) ISOSource(ctx context.Context) string {
+	if err := s.requireLocal(ctx); err != nil {
+		return ""
+	}
+	return s.Store.Config.ISOSource
+}
+
+// SetISOSource changes the ISO template source at runtime. The daemon builds
+// that source as root, so the local socket group is the trust boundary.
+func (s *Service) SetISOSource(ctx context.Context, source string) error {
+	if err := s.requireLocal(ctx); err != nil {
+		return err
+	}
+	normalized := deploy.NormalizeISOFlake(source)
+	if normalized == "" {
+		return errors.New("service: an ISO template source is required")
+	}
+	if strings.ContainsAny(normalized, " \t\r\n") {
+		return errors.New("service: the ISO template source must not contain whitespace")
+	}
+	s.Store.Config.ISOSource = normalized
+	return s.Store.SaveConfig()
 }
 
 func (s *Service) Publish(ctx context.Context, request httpapi.PublishRequest) (string, error) {

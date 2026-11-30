@@ -111,7 +111,8 @@ Commands:
   reset                      reset the registration to no-commit
   targets [remove <id>]      list or forget managed devices
   managers [remove <fp>]     list or remove accepted manager keys
-  build-iso [--output PATH]  build a deploytarget ISO out-link
+  build-iso [--source URL] [--output PATH]
+                             build a deploytarget ISO out-link
   pair start <id>            start a one-way pairing as the manager
   pair pending               list pending pairing requests
   pair confirm <id> <code>   confirm pairing on this device
@@ -121,7 +122,7 @@ Commands:
   key redeploy <id>...       install the selected key and drop the others
   key share                  start a key share and print the one-time secret
   key receive <host> <secret> import a shared management key
-  panic                      remove every manager key, keeping this device's own
+  panic                      revoke all management privileges (remove every manager key)
 
 With no command, nixconnect opens the TUI.`)
 }
@@ -356,17 +357,23 @@ func buildISO(ctx context.Context, client *httpapi.Client, args []string) error 
 	output := "deploy-target-iso"
 	set.StringVar(&output, "o", output, "output link path")
 	set.StringVar(&output, "output", output, "output link path")
+	source := set.String("source", "", "ISO template flake URL; stored on this device")
 	if err := set.Parse(args); err != nil {
 		return err
 	}
 	if set.NArg() != 0 {
-		return errors.New("nixconnect: build-iso [--output PATH]")
+		return errors.New("nixconnect: build-iso [--source URL] [--output PATH]")
 	}
 	destination, err := pathutil.Expand(output)
 	if err != nil {
 		return err
 	}
-	job, err := client.BuildISO(ctx, httpapi.ISORequest{Output: destination})
+	if *source != "" {
+		if err := client.SetISOSource(ctx, *source); err != nil {
+			return err
+		}
+	}
+	job, err := client.BuildISO(ctx, httpapi.ISORequest{Output: destination, Source: *source})
 	if err != nil {
 		return err
 	}

@@ -68,7 +68,6 @@ func run() error {
 		magicMode        = flag.String("magic-mode", "", "magic rollback mode: automatic or manual")
 		magicAuto        = flag.Int("magic-auto-timeout", 0, "automatic confirmation timeout")
 		magicManual      = flag.Int("magic-manual-timeout", 0, "manual confirmation timeout")
-		isoSource        = flag.String("iso-source", "", "git flake URL of the deploytarget ISO template")
 		authorizedKeys   = flag.String("authorized-keys-file", "", "file sshd reads for accepted management keys")
 		showVersion      = flag.Bool("version", false, "print the version")
 	)
@@ -173,7 +172,6 @@ func run() error {
 		AgentSocket:  *agentSocket,
 		Version:      version,
 		Hostname:     hostname,
-		ISOSource:    *isoSource,
 		DiscoveryTTL: discoveryTTL,
 	}
 	core.DeployFunc = core.RunDeploy

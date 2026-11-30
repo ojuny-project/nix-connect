@@ -8,7 +8,8 @@ deploy-rs updates and flake registration. It ships a daemon, a CLI with a TUI
 (`nixconnect`, alias `ncon`) and a GTK4 client.
 
 Status: the daemon, CLI, TUI, GTK4 client, deploy and update flows, one-way
-pairing, multi-key selection, rotation, re-deploy, panic, key sharing, publish and
+pairing, multi-key selection, rotation, re-deploy, revoking all management
+privileges, key sharing, publish and
 the deploytarget ISO are implemented. The local control socket identifies callers
 by UID, but the daemon runs as root and the design's service-user split is open.
 The governing design is [docs/design.md](docs/design.md). The delivery plan is
@@ -147,12 +148,14 @@ $ nixconnect build-iso
 ```
 
 The runtime form embeds the selected management public key. It builds the ISO from
-the configured git flake template URL, which defaults to
-`github:ojuny-project/nix-connect` and must expose
-`nixosConfigurations.deploytarget`. The daemon writes a wrapper flake that
-extends that target with the current selected key, then builds the ISO as a Nix
-out-link. The template revision is independent of the daemon revision. The
-default out-link is `deploy-target-iso` in the current directory; `--output PATH`
+a git flake template URL stored on the device, defaulting to
+`github:ojuny-project/nix-connect` and exposing
+`nixosConfigurations.deploytarget`. The source can be changed from the GUI, the
+TUI, or `build-iso --source URL` without rebuilding the daemon. The daemon writes
+a wrapper flake that extends that target with the current selected key, then
+builds the ISO as a Nix out-link. The template revision is independent of the
+daemon revision. The default out-link is `deploy-target-iso` in the current
+directory; `--output PATH`
 or `-o PATH` overrides it, and `~` in `PATH` expands to the caller's home
 directory. The out-link points to the Nix result directory, so the image is at
 `deploy-target-iso/iso/deploytarget-<short-id>.iso`. The out-link and every

@@ -32,9 +32,9 @@ type App struct {
 	actions       map[string]*gtk.Button
 	pairResponse  *httpapi.PairResponse
 	pairTarget    string
-	marked        map[string]bool
-	clickID       string
-	clickCtrl     bool
+	selected      map[string]bool
+	anchorID      string
+	gestureHit    bool
 	refreshing    bool
 	lastSignature string
 }
@@ -46,7 +46,7 @@ func Run(client *httpapi.Client) error {
 		client:      client,
 		model:       NewModel(client),
 		actions:     make(map[string]*gtk.Button),
-		marked:      make(map[string]bool),
+		selected:    make(map[string]bool),
 	}
 	application.ConnectActivate(value.build)
 	application.Run(os.Args)
@@ -228,7 +228,7 @@ func (a *App) buildDevicePanel() gtk.Widgetter {
 
 	a.deviceList = gtk.NewListBox()
 	a.deviceList.SetSelectionMode(gtk.SelectionSingle)
-	a.deviceList.SetTooltipText("Click selects one device. Ctrl+click marks several devices; marked devices are used by actions in list order.")
+	a.deviceList.SetTooltipText("Click selects one device. Ctrl+click toggles a device in the selection. Shift+click selects the range from the last click.")
 	placeholder := gtk.NewLabel("No devices discovered yet.\nPress Refresh or Ctrl+R to scan.")
 	placeholder.AddCSSClass("nc-muted")
 	placeholder.SetMarginTop(24)
@@ -239,10 +239,13 @@ func (a *App) buildDevicePanel() gtk.Widgetter {
 			return
 		}
 		device := a.model.Devices[row.Index()]
-		if !(a.clickCtrl && a.clickID == device.ID) {
-			a.clearMarks()
+		if a.gestureHit {
+			a.gestureHit = false
+		} else {
+			a.selected = map[string]bool{device.ID: true}
+			a.anchorID = device.ID
+			a.applySelectionStyles()
 		}
-		a.clickCtrl = false
 		a.model.Select(row.Index())
 		a.refreshStatus()
 		a.updateActions()
@@ -310,7 +313,7 @@ func (a *App) buildActions() gtk.Widgetter {
 		{"iso", "media-optical-symbolic", "Build _ISO", "Build the deploytarget ISO out-link (Ctrl+I)", a.buildISO},
 		{"redeploy", "emblem-system-symbolic", "Re-deploy _keys", "Install the selected key on every selected device and remove the others", a.redeployKeys},
 		{"rotate", "emblem-system-symbolic", "R_otate key", "Create and select a new management key; old keys are kept", a.rotate},
-		{"panic", "process-stop-symbolic", "_Panic", "Remove every manager key from this device", a.panic},
+		{"panic", "process-stop-symbolic", "Re_voke all management privileges", "Remove every manager key from this device", a.panic},
 		{"reset", "edit-undo-symbolic", "R_eset", "Reset the registration to no-commit", a.reset},
 		{"refresh", "view-refresh-symbolic", "_Refresh", "Rescan the LAN and reload the daemon state (Ctrl+R)", a.rescan},
 	}))
@@ -433,15 +436,11 @@ func (a *App) deviceRow(device httpapi.Device) *gtk.ListBoxRow {
 	grid.SetMarginEnd(6)
 
 	state := deviceState(device)
-	hostname := fallback(device.Hostname, "-")
-	if a.marked[device.ID] {
-		hostname = "✓ " + hostname
-	}
 	values := []struct {
 		text  string
 		class string
 	}{
-		{hostname, ""},
+		{fallback(device.Hostname, "-"), ""},
 		{deviceShortID(device), "nc-mono"},
 		{deviceAddress(device), ""},
 		{deviceKind(device), ""},
@@ -459,23 +458,50 @@ func (a *App) deviceRow(device httpapi.Device) *gtk.ListBoxRow {
 		grid.Attach(label, index, 0, 1, 1)
 	}
 	row.SetChild(grid)
+	if a.selected[device.ID] {
+		row.AddCSSClass("nc-selected")
+	}
 	click := gtk.NewGestureClick()
+	click.SetPropagationPhase(gtk.PhaseCapture)
 	click.ConnectPressed(func(int, float64, float64) {
-		a.clickID = device.ID
-		a.clickCtrl = click.CurrentEventState()&gdk.ControlMask != 0
-		if !a.clickCtrl {
+		index := a.deviceIndex(device.ID)
+		if index < 0 {
 			return
 		}
-		if a.marked[device.ID] {
-			delete(a.marked, device.ID)
-		} else {
-			a.marked[device.ID] = true
+		modifiers := click.CurrentEventState()
+		a.gestureHit = true
+		switch {
+		case modifiers&gdk.ShiftMask != 0 && a.anchorID != "":
+			anchor := a.deviceIndex(a.anchorID)
+			if anchor < 0 {
+				a.selected = map[string]bool{device.ID: true}
+				break
+			}
+			if modifiers&gdk.ControlMask == 0 {
+				a.selected = make(map[string]bool)
+			}
+			low, high := anchor, index
+			if low > high {
+				low, high = high, low
+			}
+			for position := low; position <= high; position++ {
+				a.selected[a.model.Devices[position].ID] = true
+			}
+		case modifiers&gdk.ControlMask != 0:
+			if a.selected[device.ID] {
+				delete(a.selected, device.ID)
+			} else {
+				a.selected[device.ID] = true
+			}
+			a.anchorID = device.ID
+		default:
+			a.selected = map[string]bool{device.ID: true}
+			a.anchorID = device.ID
 		}
-		glib.IdleAdd(func() bool {
-			a.refreshDevices()
-			a.updateActions()
-			return false
-		})
+		a.applySelectionStyles()
+		a.model.Select(index)
+		a.refreshStatus()
+		a.updateActions()
 	})
 	row.AddController(click)
 	row.SetTooltipText(fmt.Sprintf(
@@ -687,25 +713,38 @@ func (a *App) selectedDevice() (httpapi.Device, bool) {
 }
 
 // clearMarks drops the multi-selection without touching the focused row.
-func (a *App) clearMarks() {
-	if len(a.marked) == 0 {
-		return
+// deviceIndex returns the row index for a device id, or -1.
+func (a *App) deviceIndex(id string) int {
+	for index, device := range a.model.Devices {
+		if device.ID == id {
+			return index
+		}
 	}
-	a.marked = make(map[string]bool)
-	glib.IdleAdd(func() bool {
-		a.refreshDevices()
-		a.updateActions()
-		return false
-	})
+	return -1
 }
 
-// selectedDevices returns the marked devices in list order, or the focused row
-// when nothing is marked.
+// applySelectionStyles paints every selected row without rebuilding the list.
+func (a *App) applySelectionStyles() {
+	for index, device := range a.model.Devices {
+		row := a.deviceList.RowAtIndex(index)
+		if row == nil {
+			continue
+		}
+		if a.selected[device.ID] {
+			row.AddCSSClass("nc-selected")
+		} else {
+			row.RemoveCSSClass("nc-selected")
+		}
+	}
+}
+
+// selectedDevices returns the selected devices in list order, or the focused
+// row when the selection is empty.
 func (a *App) selectedDevices() []httpapi.Device {
-	if len(a.marked) > 0 {
-		result := make([]httpapi.Device, 0, len(a.marked))
+	if len(a.selected) > 0 {
+		result := make([]httpapi.Device, 0, len(a.selected))
 		for _, device := range a.model.Devices {
-			if a.marked[device.ID] {
+			if a.selected[device.ID] {
 				result = append(result, device)
 			}
 		}
@@ -989,7 +1028,7 @@ func (a *App) rotate() {
 }
 
 func (a *App) panic() {
-	a.confirmDialog("Panic: stop being managed", "Remove every manager key from this device, keeping only this device's own keys? Polkit asks for authorization. This cannot be undone remotely: the device must be paired again from a management key.", func() {
+	a.confirmDialog("Revoke all management privileges", "Remove every manager key from this device, keeping only this device's own keys? Polkit asks for authorization. This cannot be undone remotely: the device must be paired again from a management key.", func() {
 		ctx, cancel := a.withTimeout(60)
 		defer cancel()
 		if err := a.client.Panic(ctx); err != nil {
@@ -1015,16 +1054,28 @@ func (a *App) reset() {
 }
 
 func (a *App) buildISO() {
-	a.formDialog("Build deploytarget ISO", "Build the deploytarget ISO from this device. The selected management public key is compiled into the image. The out-link points to a directory containing iso/<image>.iso; the daemon does not copy the image. A leading ~ is expanded to your home directory.", []formField{
+	sourceContext, cancelSource := a.withTimeout(5)
+	source, err := a.client.ISOSource(sourceContext)
+	cancelSource()
+	if err != nil {
+		a.setError(err)
+		return
+	}
+	a.formDialog("Build deploytarget ISO", "Build the deploytarget ISO from this device. The template source is stored on this device and can be changed without rebuilding. The selected management public key is compiled into the image. The out-link points to a directory containing iso/<image>.iso; the daemon does not copy the image. A leading ~ is expanded to your home directory.", []formField{
+		{"Template source", source, false, true, "Git flake URL of the deploytarget ISO template. It must expose nixosConfigurations.deploytarget."},
 		{"Output link", "deploy-target-iso", false, true, "Path of the Nix out-link, for example /home/den/deploy-target-iso or ~/deploy-target-iso."},
 	}, func(values []string) error {
-		destination, err := isoOutputPath(values[0])
+		source := strings.TrimSpace(values[0])
+		destination, err := isoOutputPath(values[1])
 		if err != nil {
 			return err
 		}
 		ctx, cancel := a.withTimeout(10)
 		defer cancel()
-		job, err := a.client.BuildISO(ctx, httpapi.ISORequest{Output: destination})
+		if err := a.client.SetISOSource(ctx, source); err != nil {
+			return err
+		}
+		job, err := a.client.BuildISO(ctx, httpapi.ISORequest{Output: destination, Source: source})
 		if err != nil {
 			return err
 		}

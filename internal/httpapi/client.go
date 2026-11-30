@@ -230,6 +230,16 @@ func (c *Client) BuildISO(ctx context.Context, request ISORequest) (string, erro
 	return response.Job, err
 }
 
+func (c *Client) ISOSource(ctx context.Context) (string, error) {
+	var result ISOSourceRequest
+	err := c.do(ctx, http.MethodGet, "/v1/iso/source", nil, &result)
+	return result.Source, err
+}
+
+func (c *Client) SetISOSource(ctx context.Context, source string) error {
+	return c.do(ctx, http.MethodPost, "/v1/iso/source", ISOSourceRequest{Source: source}, nil)
+}
+
 func (c *Client) Publish(ctx context.Context, request PublishRequest) (string, error) {
 	var response struct {
 		Job string `json:"job"`

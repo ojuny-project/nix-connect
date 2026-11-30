@@ -21,6 +21,7 @@ const styleSheet = `
 .nc-field-label { font-weight: 600; }
 .nc-action { padding: 6px 10px; }
 .nc-card { padding: 8px; }
+row.nc-selected { background-color: rgba(53, 132, 228, 0.22); }
 `
 
 func applyStyle() {

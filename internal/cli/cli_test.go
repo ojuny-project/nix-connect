@@ -20,6 +20,7 @@ type fakeService struct {
 	panicked  bool
 	redeploy  []string
 	selectKey string
+	isoSource string
 	received  httpapi.KeyReceiveRequest
 }
 
@@ -128,6 +129,15 @@ func (f *fakeService) ResetRegistration(context.Context) error { return nil }
 
 func (f *fakeService) BuildISO(context.Context, httpapi.ISORequest) (string, error) {
 	return "iso-job", nil
+}
+
+func (f *fakeService) ISOSource(context.Context) string {
+	return "github:example/template"
+}
+
+func (f *fakeService) SetISOSource(_ context.Context, source string) error {
+	f.isoSource = source
+	return nil
 }
 
 func (f *fakeService) Publish(context.Context, httpapi.PublishRequest) (string, error) {

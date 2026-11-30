@@ -37,6 +37,9 @@ const (
 	ManagementKeySuffix    = ".key"
 	JobsDir                = "jobs"
 	ISOdir                 = "iso"
+	// DefaultISOSource is the deploytarget ISO template used until the local
+	// operator changes it at runtime.
+	DefaultISOSource = "github:ojuny-project/nix-connect"
 )
 
 type DiscoveryConfig struct {
@@ -66,6 +69,7 @@ type Config struct {
 	SSHUser            string              `json:"sshUser"`
 	SSHPort            int                 `json:"sshPort"`
 	AuthorizedKeysFile string              `json:"authorizedKeysFile,omitempty"`
+	ISOSource          string              `json:"isoSource,omitempty"`
 	MagicRollback      MagicRollbackConfig `json:"magicRollback"`
 }
 
@@ -84,6 +88,7 @@ func DefaultConfig() Config {
 		Account:    "nixos",
 		SSHUser:    "nixos",
 		SSHPort:    22,
+		ISOSource:  DefaultISOSource,
 		MagicRollback: MagicRollbackConfig{
 			Enable:           true,
 			Mode:             "automatic",
@@ -124,6 +129,9 @@ func (c *Config) Normalize() {
 	}
 	if c.SSHPort == 0 {
 		c.SSHPort = defaults.SSHPort
+	}
+	if c.ISOSource == "" {
+		c.ISOSource = DefaultISOSource
 	}
 	if c.MagicRollback.Mode == "" {
 		c.MagicRollback.Mode = defaults.MagicRollback.Mode

@@ -204,7 +204,7 @@ func TestPrepareSourceUsesTemplateCommand(t *testing.T) {
 
 func TestRunISOStagesTheImage(t *testing.T) {
 	service, store := newTestService(t)
-	service.ISOSource = "github:example/nix-connect"
+	store.Config.ISOSource = "github:example/nix-connect"
 	built := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(built, "iso"), 0o700); err != nil {
 		t.Fatal(err)
@@ -352,13 +352,6 @@ func TestWaitForCanaryTracksTheUnit(t *testing.T) {
 	}()
 	if err := service.waitForCanary(context.Background(), "job", canary); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestRunISORequiresSource(t *testing.T) {
-	service, _ := newTestService(t)
-	if err := service.RunISO(context.Background(), "iso-job", httpapi.ISORequest{}); err == nil || err.Error() != "service: deploytarget ISO source is not configured" {
-		t.Fatalf("unexpected source error: %v", err)
 	}
 }
 

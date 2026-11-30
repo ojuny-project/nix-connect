@@ -188,14 +188,14 @@ GUI launches a terminal emulator with the same parameters.
 - `ncon register <id>`
 - `ncon unregister <id>`
 - `ncon publish`
-- `ncon build-iso`
+- `ncon build-iso [--source URL] [--output PATH]`
 - `ncon pair start <id>`, `ncon pair pending`, `ncon pair confirm <id> <code>`
 - `ncon targets`, `ncon targets remove <id>`
 - `ncon managers`, `ncon managers remove <fingerprint>`
 - `ncon key list`, `ncon key select <fingerprint>`, `ncon key rotate`
 - `ncon key redeploy <id>...`
 - `ncon key share`, `ncon key receive <host> <secret>`
-- `ncon panic`
+- `ncon panic` (revoke all management privileges)
 - `ncon jobs`
 
 Every command has a GUI equivalent. Mutating commands require the consent gate,
@@ -278,11 +278,12 @@ file on first start, and `adminAuthorizedKeyFile` names it.
 
 Because the file is the only source of daemon-managed authorized keys, removing a
 key from the trust store removes SSH access as well. There is no second,
-daemon-managed key list that survives a panic. Panic also removes the removed
-manager lines from `/etc/ssh/authorized_keys.d/<account>`, so a key that a
-template wrote statically is removed at runtime. A later rebuild of a
-configuration that still lists that key compiles it back in; management keys must
-not be compiled into the target configuration.
+daemon-managed key list that survives revoking all management privileges. That
+action also removes the removed manager lines from
+`/etc/ssh/authorized_keys.d/<account>`, so a key that a template wrote statically
+is removed at runtime. A later rebuild of a configuration that still lists that
+key compiles it back in; management keys must not be compiled into the target
+configuration.
 
 ### 8.3 Manager and target records
 
@@ -467,7 +468,7 @@ an install.
 | local | key rotate | daemon state | create and select a new management key, keep the old keys | local socket |
 | local | key select | daemon state | choose the pairing and ISO key | local socket |
 | local | key share | daemon state and sealed transfer | publish the selected private key to a paired or unpaired recipient by one-time secret | local socket and secret |
-| local | panic | daemon state | remove every accepted manager key, keep this device's own keys | polkit |
+| local | revoke all management privileges | daemon state | remove every accepted manager key, keep this device's own keys | polkit |
 
 A live device has no update and no registration actions. An installed device has
 no destructive reinstall action. To wipe it, boot the deploytarget ISO.
@@ -475,8 +476,8 @@ no destructive reinstall action. To wipe it, boot the deploytarget ISO.
 `key re-deploy` is non-interactive and can be applied to several selected devices
 in list order. The selection is the scope: a device left out keeps its old keys.
 
-`panic` cannot be triggered remotely. Re-enabling management requires a new
-pairing from a management key.
+`revoke all management privileges` cannot be triggered remotely. Re-enabling
+management requires a new pairing from a management key.
 
 Update and deploy-to-installed activations run with magic rollback by default
 (section 15.1). Live installs do not use it, because there is no previous
@@ -579,6 +580,8 @@ requires one.
 - `GET /v1/jobs/{id}/events`
 - `POST /v1/jobs/{id}/cancel`
 - `POST /v1/jobs/{id}/confirm`
+- `POST /v1/iso/source`
+- `GET /v1/iso/source`
 - `POST /v1/iso/deploytarget`
 - `POST /v1/publish`
 
@@ -922,14 +925,16 @@ progress. It embeds the selected management public key. Selecting a different
 key requires a new image for new targets; existing targets keep the keys they
 already accepted until re-deploy.
 
-The ISO template is a configurable git flake URL, defaulting to
-`github:ojuny-project/nix-connect`. It must expose
+The ISO template is a git flake URL stored as runtime state on the device,
+defaulting to `github:ojuny-project/nix-connect`. It can be changed from the GUI,
+the TUI, or `ncon build-iso --source URL` without rebuilding the daemon; the
+daemon persists it in `config.json`. It must expose
 `nixosConfigurations.deploytarget`. The daemon generates a small wrapper flake
-whose only job is to import that URL, extend `deploytarget` with the
-administration fingerprint, identity public key and SSH public key, and build the
-result. The ISO version is therefore independent of the daemon version; only the
-injected copy is per device. An administrator can point the URL at a template
-fork, branch or revision. The target attribute remains `deploytarget`.
+whose only job is to import that URL, extend `deploytarget` with the selected
+management public key, and build the result. The ISO version is therefore
+independent of the daemon version. The target attribute remains `deploytarget`.
+Because the daemon builds the source as root, the local `nix-connect` group is
+the trust boundary for changing it.
 
 ## 19. Handover boundary
 
@@ -991,8 +996,8 @@ The recipient then runs publish to link their own remote.
 - A compromised manager can confirm a broken configuration, but it already
   passed the gate.
 - A reboot during the confirmation window bypasses magic rollback.
-- `panic` requires polkit for the calling process. A non-admin local user cannot
-  trigger it, and it cannot be undone remotely.
+- Revoking all management privileges requires polkit for the calling process. A
+  non-admin local user cannot trigger it, and it cannot be undone remotely.
 
 ## 21. Failure modes
 
@@ -1135,7 +1140,6 @@ NixOS module options:
   the daemon rewrites and sshd reads
 - `registration.repository`, `registration.branch`, `registration.host`, which
   seed `registration.json` on first start
-- `isoSource`, the deploytarget ISO template flake URL
 - `magicRollback.enable`, default `true`
 - `magicRollback.mode`, default `automatic`
 - `magicRollback.automaticTimeout`, default 60 seconds
@@ -1203,15 +1207,16 @@ documented shape rules. The CI gate in section 22.3 enforces it.
     may use the new generation.
 26. `key re-deploy` reports per device. An offline or failed target keeps its old
     keys and must be re-deployed again.
-27. `panic` is local and needs polkit. A system without a running polkit daemon
-    fails closed and panic is unavailable until polkit is enabled.
+27. Revoking all management privileges is local and needs polkit. A system
+    without a running polkit daemon fails closed and the action is unavailable
+    until polkit is enabled.
 28. A private key share is single use, five minutes, and requires the code
     comparison to detect a substituting relay. A share that is not compared is a
     blind key import.
-29. Panic removes the manager lines from the state file and from the account's
-    `authorized_keys.d` file. A deployed configuration that lists a management
-    key statically compiles it back on the next rebuild; management keys must be
-    kept out of the target configuration.
+29. Revoking all management privileges removes the manager lines from the state
+    file and from the account's `authorized_keys.d` file. A deployed
+    configuration that lists a management key statically compiles it back on the
+    next rebuild; management keys must be kept out of the target configuration.
 30. A `trust.json` from the mutual model is kept as `trust.v1.json` and is not
     migrated, because a mutual record has no direction. Devices that were paired
     under the old model must be paired again.

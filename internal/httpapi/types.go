@@ -157,9 +157,14 @@ type KeyInfo = state.KeyInfo
 
 type ISORequest struct {
 	Output     string `json:"output,omitempty"`
+	Source     string `json:"source,omitempty"`
 	OwnerUID   int    `json:"-"`
 	OwnerGID   int    `json:"-"`
 	OwnerKnown bool   `json:"-"`
+}
+
+type ISOSourceRequest struct {
+	Source string `json:"source"`
 }
 
 type PublishRequest struct {
@@ -205,6 +210,8 @@ type Service interface {
 	RemoveTarget(ctx context.Context, fingerprint string) error
 	ResetRegistration(ctx context.Context) error
 	BuildISO(ctx context.Context, request ISORequest) (string, error)
+	ISOSource(ctx context.Context) string
+	SetISOSource(ctx context.Context, source string) error
 	Publish(ctx context.Context, request PublishRequest) (string, error)
 	AuthenticateManagement(ctx context.Context, key string, payload, signature []byte) (string, error)
 }

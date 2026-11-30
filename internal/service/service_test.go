@@ -972,6 +972,35 @@ func TestKeySharingUsesAOneTimeSecret(t *testing.T) {
 	}
 }
 
+func TestISOSourceIsRuntimeState(t *testing.T) {
+	service, store := newTestService(t)
+	if got := service.ISOSource(localContext()); got != state.DefaultISOSource {
+		t.Fatalf("unexpected default source %q", got)
+	}
+	if got := service.ISOSource(peerContext("unpaired")); got != "" {
+		t.Fatalf("remote caller read the ISO source: %q", got)
+	}
+	if err := service.SetISOSource(peerContext("unpaired"), "path:/tmp/template"); err == nil || err.Error() != "service: this action is local only" {
+		t.Fatalf("remote caller changed the ISO source: %v", err)
+	}
+	if err := service.SetISOSource(localContext(), "   "); err == nil {
+		t.Fatal("an empty source was accepted")
+	}
+	if err := service.SetISOSource(localContext(), "github:example/template#deploytarget"); err != nil {
+		t.Fatal(err)
+	}
+	if got := service.ISOSource(localContext()); got != "github:example/template" {
+		t.Fatalf("the source was not normalized: %q", got)
+	}
+	reopened, err := state.Open(store.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.Config.ISOSource != "github:example/template" {
+		t.Fatalf("the source was not persisted: %q", reopened.Config.ISOSource)
+	}
+}
+
 func TestBuildISO(t *testing.T) {
 	service, _ := newTestService(t)
 	if _, err := service.BuildISO(peerContext("unpaired"), httpapi.ISORequest{}); err == nil || err.Error() != "service: this action is local only" {
