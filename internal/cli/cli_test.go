@@ -54,6 +54,10 @@ func (f *fakeService) Jobs(context.Context) []jobs.Job {
 	return []jobs.Job{{ID: "job", State: jobs.StateSucceeded}}
 }
 
+func (f *fakeService) LocalJobs(context.Context) []jobs.Job {
+	return []jobs.Job{{ID: "job", State: jobs.StateSucceeded}}
+}
+
 func (f *fakeService) Job(_ context.Context, id string) (jobs.Job, error) {
 	if id != "job" {
 		return jobs.Job{}, errors.New("unknown job")

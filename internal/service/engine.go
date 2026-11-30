@@ -84,6 +84,9 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	if _, err := s.JobManager.SetState(jobID, jobs.StateInstalling); err != nil {
 		return err
 	}
+	if _, err := s.JobManager.SetPhase(jobID, "installing"); err != nil {
+		return err
+	}
 	if err := install.Install(ctx, jobDirectory, request.Host); err != nil {
 		return err
 	}
@@ -91,14 +94,11 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	if root == "" {
 		root = "/mnt"
 	}
-	s.Store.Config.Kind = "installed"
-	s.Store.Config.Account = account
-	s.Store.Config.SSHUser = account
-	if s.Store.Config.SSHPort == 0 {
-		s.Store.Config.SSHPort = 22
-	}
-	if err := s.Store.SaveConfig(); err != nil {
-		return err
+	// A live deploy is only successful when the target root actually contains
+	// an installed system. Without this check an install that never wrote the
+	// disk could finish with a success state.
+	if _, err := os.Stat(filepath.Join(root, "etc", "NIXOS")); err != nil {
+		return fmt.Errorf("service: install did not write an installed system to %s: %w", root, err)
 	}
 	s.Store.Registration.Apply(request.Repository, request.Branch, request.Host, true, "", closure)
 	if err := s.Store.SaveRegistration(); err != nil {
@@ -110,10 +110,16 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 			return err
 		}
 	}
+	if _, err := s.JobManager.SetPhase(jobID, "staging"); err != nil {
+		return err
+	}
 	if _, err := s.JobManager.SetState(jobID, jobs.StateSucceeded); err != nil {
 		return err
 	}
 	if err := deploy.StageState(s.Store.Dir, root, jobID); err != nil {
+		return err
+	}
+	if _, err := s.JobManager.SetPhase(jobID, "rebooting"); err != nil {
 		return err
 	}
 	if output, err := s.runner().Run(ctx, "", nil, "systemctl", "reboot"); err != nil {

@@ -184,6 +184,7 @@ type Service interface {
 	SSH(ctx context.Context, id string) (SSHInfo, error)
 	Target(ctx context.Context, id string) (TargetInfo, error)
 	Jobs(ctx context.Context) []jobs.Job
+	LocalJobs(ctx context.Context) []jobs.Job
 	Job(ctx context.Context, id string) (jobs.Job, error)
 	Confirm(ctx context.Context, id, confirmer string) error
 	Cancel(ctx context.Context, id string) error

@@ -126,6 +126,12 @@ func (c *Client) Jobs(ctx context.Context) ([]jobs.Job, error) {
 	return result, err
 }
 
+func (c *Client) LocalJobs(ctx context.Context) ([]jobs.Job, error) {
+	var result []jobs.Job
+	err := c.do(ctx, http.MethodGet, "/v1/jobs/local", nil, &result)
+	return result, err
+}
+
 func (c *Client) Job(ctx context.Context, id string) (jobs.Job, error) {
 	var result jobs.Job
 	err := c.do(ctx, http.MethodGet, "/v1/jobs/"+segment(id), nil, &result)

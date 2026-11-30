@@ -15,22 +15,28 @@ import (
 	"github.com/diamondburned/gotk4/pkg/pango"
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
+	"github.com/ojuny-project/nix-connect/internal/jobs"
 )
 
 type App struct {
-	application  *gtk.Application
-	client       *httpapi.Client
-	model        *Model
-	window       *gtk.ApplicationWindow
-	headerHost   *gtk.Label
-	headerState  *gtk.Label
-	banner       *gtk.Box
-	bannerLabel  *gtk.Label
-	deviceList   *gtk.ListBox
-	statusBox    *gtk.Box
-	actions      map[string]*gtk.Button
-	pairResponse *httpapi.PairResponse
-	pairTarget   string
+	application   *gtk.Application
+	client        *httpapi.Client
+	model         *Model
+	window        *gtk.ApplicationWindow
+	headerHost    *gtk.Label
+	headerState   *gtk.Label
+	banner        *gtk.Box
+	bannerLabel   *gtk.Label
+	deviceList    *gtk.ListBox
+	statusBox     *gtk.Box
+	actions       map[string]*gtk.Button
+	pairResponse  *httpapi.PairResponse
+	pairTarget    string
+	marked        map[string]bool
+	clickID       string
+	clickCtrl     bool
+	refreshing    bool
+	lastSignature string
 }
 
 func Run(client *httpapi.Client) error {
@@ -40,6 +46,7 @@ func Run(client *httpapi.Client) error {
 		client:      client,
 		model:       NewModel(client),
 		actions:     make(map[string]*gtk.Button),
+		marked:      make(map[string]bool),
 	}
 	application.ConnectActivate(value.build)
 	application.Run(os.Args)
@@ -132,7 +139,26 @@ func (a *App) build() {
 	window.AddController(controller)
 
 	a.refresh()
+	glib.TimeoutAdd(2000, func() bool {
+		if a.window == nil || !a.window.Visible() {
+			return true
+		}
+		a.autoRefresh()
+		return true
+	})
 	window.Present()
+}
+
+// autoRefresh polls the daemon and updates the dashboard without manual clicks.
+// It skips the rebuild when nothing rendered has changed, so text selection and
+// the focused row survive.
+func (a *App) autoRefresh() {
+	if a.refreshing {
+		return
+	}
+	a.refreshing = true
+	defer func() { a.refreshing = false }()
+	a.refresh()
 }
 
 func (a *App) buildHeader() *gtk.HeaderBar {
@@ -201,8 +227,8 @@ func (a *App) buildDevicePanel() gtk.Widgetter {
 	box.Append(gtk.NewSeparator(gtk.OrientationHorizontal))
 
 	a.deviceList = gtk.NewListBox()
-	a.deviceList.SetSelectionMode(gtk.SelectionMultiple)
-	a.deviceList.SetTooltipText("Devices. Ctrl+click or Shift+click selects several; actions then run on each selected device in list order.")
+	a.deviceList.SetSelectionMode(gtk.SelectionSingle)
+	a.deviceList.SetTooltipText("Click selects one device. Ctrl+click marks several devices; marked devices are used by actions in list order.")
 	placeholder := gtk.NewLabel("No devices discovered yet.\nPress Refresh or Ctrl+R to scan.")
 	placeholder.AddCSSClass("nc-muted")
 	placeholder.SetMarginTop(24)
@@ -212,6 +238,11 @@ func (a *App) buildDevicePanel() gtk.Widgetter {
 		if row == nil || row.Index() < 0 {
 			return
 		}
+		device := a.model.Devices[row.Index()]
+		if !(a.clickCtrl && a.clickID == device.ID) {
+			a.clearMarks()
+		}
+		a.clickCtrl = false
 		a.model.Select(row.Index())
 		a.refreshStatus()
 		a.updateActions()
@@ -345,9 +376,14 @@ func (a *App) refresh() {
 		a.headerState.AddCSSClass("nc-state-ok")
 	}
 	a.refreshHeader()
+	a.updateActions()
+	signature := a.model.Signature()
+	if signature == a.lastSignature {
+		return
+	}
+	a.lastSignature = signature
 	a.refreshDevices()
 	a.refreshStatus()
-	a.updateActions()
 }
 
 func (a *App) rescan() {
@@ -397,11 +433,15 @@ func (a *App) deviceRow(device httpapi.Device) *gtk.ListBoxRow {
 	grid.SetMarginEnd(6)
 
 	state := deviceState(device)
+	hostname := fallback(device.Hostname, "-")
+	if a.marked[device.ID] {
+		hostname = "✓ " + hostname
+	}
 	values := []struct {
 		text  string
 		class string
 	}{
-		{fallback(device.Hostname, "-"), ""},
+		{hostname, ""},
 		{deviceShortID(device), "nc-mono"},
 		{deviceAddress(device), ""},
 		{deviceKind(device), ""},
@@ -419,6 +459,25 @@ func (a *App) deviceRow(device httpapi.Device) *gtk.ListBoxRow {
 		grid.Attach(label, index, 0, 1, 1)
 	}
 	row.SetChild(grid)
+	click := gtk.NewGestureClick()
+	click.ConnectPressed(func(int, float64, float64) {
+		a.clickID = device.ID
+		a.clickCtrl = click.CurrentEventState()&gdk.ControlMask != 0
+		if !a.clickCtrl {
+			return
+		}
+		if a.marked[device.ID] {
+			delete(a.marked, device.ID)
+		} else {
+			a.marked[device.ID] = true
+		}
+		glib.IdleAdd(func() bool {
+			a.refreshDevices()
+			a.updateActions()
+			return false
+		})
+	})
+	row.AddController(click)
 	row.SetTooltipText(fmt.Sprintf(
 		"%s\nID: %s\nAddress: %s\nKind: %s\nRegistered: %t\nManaged: %t",
 		fallback(device.Hostname, "-"),
@@ -471,6 +530,19 @@ func (a *App) refreshStatus() {
 		field(a.statusBox, "Online", fmt.Sprintf("%t", device.Online), "")
 		field(a.statusBox, "Last seen", formatTimestamp(device.LastSeen), "")
 		field(a.statusBox, "Job", fallback(device.Job, "-"), "")
+		section(a.statusBox, "Device jobs")
+		count, active, latest := a.deviceJobs(device.ID)
+		field(a.statusBox, "Jobs", fmt.Sprintf("%d (%d active)", count, active), "")
+		if latest != nil {
+			field(a.statusBox, "Latest job", string(latest.State)+" "+string(latest.Kind), jobStateClass(latest.State))
+			if latest.Phase != "" {
+				field(a.statusBox, "Phase", latest.Phase, "")
+			}
+			if latest.Error != "" {
+				field(a.statusBox, "Error", latest.Error, "nc-state-error")
+			}
+		}
+		a.appendActivity()
 		return
 	}
 
@@ -521,6 +593,13 @@ func (a *App) refreshStatus() {
 	field(a.statusBox, "Mode", fallback(rollback.Mode, "automatic"), "")
 	field(a.statusBox, "Timeouts", fmt.Sprintf("%ds / %ds", rollback.AutomaticTimeout, rollback.ManualTimeout), "")
 
+	a.appendActivity()
+}
+
+// appendActivity always shows the local job list, including while a device is
+// selected. Without this the ISO build for the local device disappears as soon
+// as any row is selected.
+func (a *App) appendActivity() {
 	section(a.statusBox, "Activity")
 	active, latest := a.model.ActiveJobs()
 	field(a.statusBox, "Jobs", fmt.Sprintf("%d (%d active)", len(a.model.Jobs), active), "")
@@ -532,8 +611,42 @@ func (a *App) refreshStatus() {
 
 func (a *App) updateActions() {
 	for key, button := range a.actions {
-		button.SetSensitive(a.model.actionAvailable(key))
+		enabled := a.model.actionAvailable(key)
+		if key == "redeploy" && a.hasManagedSelection() {
+			enabled = true
+		}
+		button.SetSensitive(enabled)
 	}
+}
+
+func (a *App) hasManagedSelection() bool {
+	for _, device := range a.selectedDevices() {
+		if device.Managed && !device.Self {
+			return true
+		}
+	}
+	return false
+}
+
+// deviceJobs returns the jobs whose target is the given device.
+func (a *App) deviceJobs(id string) (int, int, *jobs.Job) {
+	count := 0
+	active := 0
+	var latest *jobs.Job
+	for index := range a.model.Jobs {
+		job := &a.model.Jobs[index]
+		if job.Target != id {
+			continue
+		}
+		count++
+		if !jobTerminal(job.State) {
+			active++
+		}
+		if latest == nil || job.Updated.After(latest.Updated) {
+			latest = job
+		}
+	}
+	return count, active, latest
 }
 
 func (a *App) showBanner(text string, isError bool) {
@@ -573,24 +686,35 @@ func (a *App) selectedDevice() (httpapi.Device, bool) {
 	return httpapi.Device{}, false
 }
 
-// selectedDevices returns every selected row in list order.
+// clearMarks drops the multi-selection without touching the focused row.
+func (a *App) clearMarks() {
+	if len(a.marked) == 0 {
+		return
+	}
+	a.marked = make(map[string]bool)
+	glib.IdleAdd(func() bool {
+		a.refreshDevices()
+		a.updateActions()
+		return false
+	})
+}
+
+// selectedDevices returns the marked devices in list order, or the focused row
+// when nothing is marked.
 func (a *App) selectedDevices() []httpapi.Device {
-	rows := a.deviceList.SelectedRows()
-	if len(rows) == 0 {
-		if device, ok := a.model.SelectedDevice(); ok {
-			return []httpapi.Device{device}
+	if len(a.marked) > 0 {
+		result := make([]httpapi.Device, 0, len(a.marked))
+		for _, device := range a.model.Devices {
+			if a.marked[device.ID] {
+				result = append(result, device)
+			}
 		}
-		return nil
+		return result
 	}
-	result := make([]httpapi.Device, 0, len(rows))
-	for _, row := range rows {
-		index := row.Index()
-		if index < 0 || index >= len(a.model.Devices) {
-			continue
-		}
-		result = append(result, a.model.Devices[index])
+	if device, ok := a.model.SelectedDevice(); ok {
+		return []httpapi.Device{device}
 	}
-	return result
+	return nil
 }
 
 func (a *App) withTimeout(seconds int) (context.Context, context.CancelFunc) {

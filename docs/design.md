@@ -207,16 +207,21 @@ otherwise be shown.
 The GUI is a GTK4 client over the same control API. The window has a header bar
 with the local identity and daemon state, a device table with HOST, ID, ADDRESS,
 KIND, STATE and STATUS columns, and a status panel that shows either the local
-device or the selected device. The device table supports multi-select; actions run
-on every selected device in list order. The actions are grouped as Manage,
-Connect and System. Every action has a tooltip and a keyboard accelerator. Jobs,
-trust, management keys and the deploytarget ISO use dedicated dialogs. The jobs
-dialog refreshes while it is open and shows the phase, error and confirmation
-deadline of the selected job. The trust dialog shows pending pairings, accepted
-manager keys and managed devices with confirm and remove actions. The keys dialog
-lists every held management key and allows select, rotate, share and receive. The
-ISO dialog accepts an output link and explains that the link points to
-`iso/<image>.iso`.
+device or the selected device. A plain click selects one device; Ctrl+click marks
+additional devices and actions run on the marked devices in list order. The
+dashboard polls the daemon every two seconds and rebuilds only when something it
+renders changed, so the focused row and selected text survive a refresh. The
+device detail shows both the advertised job and the jobs whose target is that
+device. The actions are grouped as Manage, Connect and System. Every action has a
+tooltip and a keyboard accelerator. Jobs, trust, management keys and the
+deploytarget ISO use dedicated dialogs. The jobs dialog aggregates local jobs,
+jobs started here on other devices, and the managed devices' own jobs. It
+preserves the selected job across refreshes and shows the phase, error and
+confirmation deadline. The trust dialog shows pending pairings, accepted manager
+keys and managed devices, preserves the selected row, and delays a refresh for
+500 ms after a selection. The keys dialog lists every held management key and
+allows select, rotate, share and receive. The ISO dialog accepts an output link
+and explains that the link points to `iso/<image>.iso`.
 
 ## 7. Planes and ports
 
@@ -569,6 +574,7 @@ requires one.
 - `POST /v1/targets/{id}/remove`
 - `POST /v1/panic`
 - `GET /v1/jobs`
+- `GET /v1/jobs/local`
 - `GET /v1/jobs/{id}`
 - `GET /v1/jobs/{id}/events`
 - `POST /v1/jobs/{id}/cancel`
@@ -578,6 +584,10 @@ requires one.
 
 `POST /v1/devices/{id}/ssh` returns connection parameters and a short-lived agent
 socket path. It does not proxy the session.
+
+`GET /v1/jobs` returns local jobs, jobs this manager started on other devices,
+and the own jobs of every online managed device. `GET /v1/jobs/local` returns
+only the caller's jobs, so aggregation does not recurse.
 
 `GET /v1/keys`, `POST /v1/keys/{id}/select`, `POST /v1/keys/rotate`,
 `POST /v1/keys/share/start`, `POST /v1/keys/receive`, `GET /v1/managers`,

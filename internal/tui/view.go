@@ -239,6 +239,15 @@ func (m model) statusPanel(width int) string {
 		if !device.LastSeen.IsZero() {
 			body.WriteString(field("Last seen", device.LastSeen.Format("2006-01-02 15:04")))
 		}
+		body.WriteString("\n")
+		body.WriteString(tableHeaderStyle.Render("Activity"))
+		body.WriteString("\n")
+		active, latest := activeJob(m.jobList)
+		body.WriteString(field("Jobs", fmt.Sprintf("%d (%d active)", len(m.jobList), active)))
+		if latest != nil {
+			body.WriteString(field("Latest job", truncate(string(latest.State)+" "+string(latest.Kind), inner-12)))
+		}
+		body.WriteString(field("Pending", fmt.Sprintf("%d", len(m.pending))))
 		return m.panel("Device", body.String(), width)
 	}
 

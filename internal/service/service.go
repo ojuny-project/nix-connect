@@ -39,6 +39,8 @@ const (
 	// PanicAction is the polkit action required to remove every manager key.
 	PanicAction  = "org.ojuny.nixconnect.panic"
 	shareTimeout = 5 * time.Minute
+	// remoteProbeTimeout bounds calls to discovered peers that may be offline.
+	remoteProbeTimeout = 2 * time.Second
 )
 
 type Service struct {
@@ -674,12 +676,30 @@ func (s *Service) SSH(ctx context.Context, id string) (httpapi.SSHInfo, error) {
 		return httpapi.SSHInfo{}, fmt.Errorf("service: unknown device %q", id)
 	}
 	port := peer.Payload.SSHPort
+	account := ""
+	if client, err := s.remoteClient(id); err == nil {
+		statusContext, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
+		status, statusErr := client.Status(statusContext)
+		cancel()
+		if statusErr == nil {
+			account = status.Account
+			if account == "" {
+				account = status.Registration.SSHUser
+			}
+			if status.Registration.SSHPort > 0 {
+				port = status.Registration.SSHPort
+			}
+		}
+	}
+	if account == "" {
+		account = s.Store.Config.SSHUser
+	}
 	if port == 0 {
 		port = s.Store.Config.SSHPort
 	}
 	return httpapi.SSHInfo{
 		Host:        peer.Address,
-		User:        s.Store.Config.SSHUser,
+		User:        account,
 		Port:        port,
 		AgentSocket: s.AgentSocket,
 	}, nil
@@ -690,17 +710,59 @@ func (s *Service) Jobs(ctx context.Context) []jobs.Job {
 		return nil
 	}
 	result := s.JobManager.List()
+	seen := make(map[string]bool, len(result))
+	for _, job := range result {
+		seen[job.ID] = true
+	}
 	for _, remote := range s.remoteJobList() {
 		client, err := s.remoteClient(remote.TargetID)
 		if err != nil {
 			continue
 		}
-		job, err := client.Job(ctx, remote.JobID)
-		if err == nil {
+		jobContext, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
+		job, err := client.Job(jobContext, remote.JobID)
+		cancel()
+		if err != nil || seen[job.ID] {
+			continue
+		}
+		seen[job.ID] = true
+		result = append(result, job)
+	}
+	for _, target := range s.Store.Trust.ListTargets() {
+		if _, ok := s.Registry.Get(target.Fingerprint); !ok {
+			continue
+		}
+		client, err := s.remoteClient(target.Fingerprint)
+		if err != nil {
+			continue
+		}
+		listContext, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
+		list, err := client.LocalJobs(listContext)
+		cancel()
+		if err != nil {
+			continue
+		}
+		for _, job := range list {
+			if seen[job.ID] {
+				continue
+			}
+			seen[job.ID] = true
 			result = append(result, job)
 		}
 	}
+	sort.SliceStable(result, func(i, j int) bool {
+		return result[i].Updated.After(result[j].Updated)
+	})
 	return result
+}
+
+// LocalJobs returns only this device's jobs. Managers use it to aggregate a
+// target's progress without recursing through that target's own targets.
+func (s *Service) LocalJobs(ctx context.Context) []jobs.Job {
+	if err := s.requireManager(ctx); err != nil {
+		return nil
+	}
+	return s.JobManager.List()
 }
 
 func (s *Service) Job(ctx context.Context, id string) (jobs.Job, error) {
@@ -1157,7 +1219,10 @@ func (s *Service) checkTargetSSH(targetID string, status httpapi.Status) error {
 	if !ok {
 		return fmt.Errorf("service: unknown device %q", targetID)
 	}
-	account := status.Registration.Account
+	account := status.Account
+	if account == "" {
+		account = status.Registration.Account
+	}
 	if account == "" {
 		account = status.Registration.SSHUser
 	}

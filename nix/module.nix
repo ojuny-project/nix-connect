@@ -248,7 +248,7 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
-      path = [ pkgs.polkit ];
+      path = [ pkgs.polkit "/run/current-system/sw" ];
       preStart = lib.concatStringsSep "\n" (
         lib.optional (cfg.adminAuthorizedKey != "") ''
           if [ ! -e ${cfg.adminAuthorizedKeyFile} ]; then

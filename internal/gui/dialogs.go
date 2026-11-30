@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	gtk "github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -215,6 +216,8 @@ func (a *App) openJobs() {
 
 	var items []jobs.Job
 	selected := -1
+	lastSignature := ""
+	lastInteraction := time.Time{}
 	showDetail := func() {
 		clearBox(detail)
 		if selected < 0 || selected >= len(items) {
@@ -243,23 +246,35 @@ func (a *App) openJobs() {
 			summary.SetText(err.Error())
 			return
 		}
+		active, _ := (&Model{Jobs: loaded}).ActiveJobs()
+		summary.SetText(fmt.Sprintf("%d jobs, %d active", len(loaded), active))
+		signature := ""
+		for _, job := range loaded {
+			signature += fmt.Sprintf("%s:%s:%s:%s:%d|", job.ID, job.State, job.Phase, job.Error, job.Updated.UnixNano())
+		}
+		if signature == lastSignature {
+			items = loaded
+			return
+		}
+		lastSignature = signature
+		previousID := ""
+		if selected >= 0 && selected < len(items) {
+			previousID = items[selected].ID
+		}
 		items = loaded
-		active, _ := (&Model{Jobs: items}).ActiveJobs()
-		summary.SetText(fmt.Sprintf("%d jobs, %d active", len(items), active))
-		previous := selected
+		selected = -1
 		list.RemoveAll()
-		for _, job := range items {
+		for index, job := range items {
 			list.Append(jobRow(job))
+			if job.ID == previousID {
+				selected = index
+				list.SelectRow(list.RowAtIndex(index))
+			}
 		}
-		if previous >= 0 && previous < len(items) {
-			selected = previous
-			list.SelectRow(list.RowAtIndex(previous))
-		} else {
-			selected = -1
-			showDetail()
-		}
+		showDetail()
 	}
 	list.ConnectRowSelected(func(row *gtk.ListBoxRow) {
+		lastInteraction = time.Now()
 		if row == nil {
 			selected = -1
 			showDetail()
@@ -304,6 +319,9 @@ func (a *App) openJobs() {
 	glib.TimeoutAdd(2000, func() bool {
 		if !window.Visible() {
 			return false
+		}
+		if time.Since(lastInteraction) < 500*time.Millisecond {
+			return true
 		}
 		refreshJobs()
 		return true
@@ -404,6 +422,32 @@ func (a *App) openTrust() {
 	var pending []pairing.Request
 	var managers []trust.Manager
 	var targets []trust.Target
+	selectedPending := ""
+	selectedManager := ""
+	selectedTarget := ""
+	lastSignature := ""
+	lastInteraction := time.Time{}
+	pendingList.ConnectRowSelected(func(row *gtk.ListBoxRow) {
+		if row == nil || row.Index() < 0 || row.Index() >= len(pending) {
+			return
+		}
+		selectedPending = pending[row.Index()].ID
+		lastInteraction = time.Now()
+	})
+	managerList.ConnectRowSelected(func(row *gtk.ListBoxRow) {
+		if row == nil || row.Index() < 0 || row.Index() >= len(managers) {
+			return
+		}
+		selectedManager = managers[row.Index()].Fingerprint
+		lastInteraction = time.Now()
+	})
+	targetList.ConnectRowSelected(func(row *gtk.ListBoxRow) {
+		if row == nil || row.Index() < 0 || row.Index() >= len(targets) {
+			return
+		}
+		selectedTarget = targets[row.Index()].Fingerprint
+		lastInteraction = time.Now()
+	})
 	refreshTrust := func() {
 		ctx, cancelContext := a.withTimeout(5)
 		loadedPending, err := a.client.PairPending(ctx)
@@ -424,21 +468,44 @@ func (a *App) openTrust() {
 			summary.SetText(err.Error())
 			return
 		}
+		signature := fmt.Sprintf("%d/%d/%d", len(loadedPending), len(loadedManagers), len(loadedTargets))
+		for _, request := range loadedPending {
+			signature += "|p:" + request.ID
+		}
+		for _, manager := range loadedManagers {
+			signature += "|m:" + manager.Fingerprint
+		}
+		for _, target := range loadedTargets {
+			signature += "|t:" + target.Fingerprint
+		}
 		pending = loadedPending
 		managers = loadedManagers
 		targets = loadedTargets
 		summary.SetText(fmt.Sprintf("%d pending, %d manager keys, %d managed devices", len(pending), len(managers), len(targets)))
+		if signature == lastSignature {
+			return
+		}
+		lastSignature = signature
 		pendingList.RemoveAll()
-		for _, request := range pending {
+		for index, request := range pending {
 			pendingList.Append(pendingRow(request))
+			if request.ID == selectedPending {
+				pendingList.SelectRow(pendingList.RowAtIndex(index))
+			}
 		}
 		managerList.RemoveAll()
-		for _, manager := range managers {
+		for index, manager := range managers {
 			managerList.Append(managerRow(manager))
+			if manager.Fingerprint == selectedManager {
+				managerList.SelectRow(managerList.RowAtIndex(index))
+			}
 		}
 		targetList.RemoveAll()
-		for _, target := range targets {
+		for index, target := range targets {
 			targetList.Append(targetRow(target))
+			if target.Fingerprint == selectedTarget {
+				targetList.SelectRow(targetList.RowAtIndex(index))
+			}
 		}
 	}
 	confirmPending.ConnectClicked(func() {
@@ -512,6 +579,9 @@ func (a *App) openTrust() {
 	glib.TimeoutAdd(3000, func() bool {
 		if !window.Visible() {
 			return false
+		}
+		if time.Since(lastInteraction) < 500*time.Millisecond {
+			return true
 		}
 		refreshTrust()
 		return true

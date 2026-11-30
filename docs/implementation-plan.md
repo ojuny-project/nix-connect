@@ -210,12 +210,14 @@ Work:
 1. Open a GTK4 window with a header bar, a device table, a status/detail panel and
    grouped Manage, Connect and System actions.
 2. Add tooltips, keyboard accelerators and empty states.
-3. Add typed dialogs for deploy, update, register, unregister and publish.
-4. Show jobs with phase, error and confirmation deadline, and refresh while the
-   dialog is open.
-5. Support multi-select and run device actions in list order.
+3. Plain click selects one device, Ctrl+click marks several, and the marked
+   devices drive the action. The dashboard polls every two seconds and rebuilds
+   only when rendered data changed.
+4. Add typed dialogs for deploy, update, register, unregister and publish.
+5. Show jobs with phase, error and confirmation deadline, aggregate the managed
+   devices' own jobs and preserve the selected job across refreshes.
 6. Show pending pairings, accepted manager keys and managed devices with confirm
-   and remove.
+   and remove, preserving the selected row and delaying refresh after a selection.
 7. Add the management key dialog: list, select, rotate, share and receive.
 8. Add re-deploy keys and the panic action.
 9. Build the deploytarget ISO from an output-link dialog.
@@ -325,9 +327,13 @@ Deploy:
   into the target home at `repos/nix-flake`; otherwise the flake is deployed
   as-is
 - the target daemon builds a wrapper flake with disko and the bootloader, runs
-  disko and nixos-install locally, stages the identity, management keys,
-  authorized-keys file, config, registration and job record into the new root,
-  marks the job succeeded and reboots
+  disko and nixos-install locally, verifies that the target root contains
+  `/etc/NIXOS`, stages the identity, management keys, authorized-keys file,
+  config, registration and job record into the new root, marks the job
+  succeeded and reboots
+- a live deploy never flips the running daemon's kind to `installed`; the next
+  boot's configuration supplies the installed kind, so a retry on the live
+  system always takes the install path
 - the installed system returns as the same device with the same registration and
   the same management keys; sshd reads `<stateDir>/admin_authorized_keys`
 

@@ -264,6 +264,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/jobs", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.service.Jobs(r.Context()))
 	})
+	mux.HandleFunc("GET /v1/jobs/local", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.service.LocalJobs(r.Context()))
+	})
 	mux.HandleFunc("GET /v1/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		job, err := s.service.Job(r.Context(), r.PathValue("id"))
 		if err != nil {

@@ -80,6 +80,10 @@ func (s *recordingService) Jobs(context.Context) []jobs.Job {
 	return s.jobs
 }
 
+func (s *recordingService) LocalJobs(context.Context) []jobs.Job {
+	return s.jobs
+}
+
 func (s *recordingService) Job(_ context.Context, id string) (jobs.Job, error) {
 	for _, job := range s.jobs {
 		if job.ID == id {

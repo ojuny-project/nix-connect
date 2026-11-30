@@ -125,6 +125,34 @@ func (m *Model) ActiveJobs() (int, *jobs.Job) {
 	return active, latest
 }
 
+// Signature changes only when something the dashboard renders changes. It is
+// used to avoid rebuilding widgets, and losing text selection, on every poll.
+func (m *Model) Signature() string {
+	var builder strings.Builder
+	for _, device := range m.Devices {
+		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%t:%t:%t:%s;", device.ID, device.Hostname, device.Address, device.Kind, device.Managed, device.Online, device.Registered, device.Job)
+	}
+	for _, job := range m.Jobs {
+		fmt.Fprintf(&builder, "j:%s:%s:%s:%s:%d;", job.ID, job.Kind, job.State, job.Phase, job.Updated.UnixNano())
+	}
+	for _, manager := range m.Managers {
+		fmt.Fprintf(&builder, "m:%s;", manager.Fingerprint)
+	}
+	for _, target := range m.Targets {
+		fmt.Fprintf(&builder, "t:%s;", target.Fingerprint)
+	}
+	for _, key := range m.Keys {
+		fmt.Fprintf(&builder, "k:%s:%t;", key.Fingerprint, key.Selected)
+	}
+	for _, request := range m.Pending {
+		fmt.Fprintf(&builder, "p:%s;", request.ID)
+	}
+	record := m.Status.Registration
+	fmt.Fprintf(&builder, "r:%s:%s:%s:%t:%s;", record.Repository, record.Branch, record.Host, record.UpdatesAllowed, record.InstallMode)
+	fmt.Fprintf(&builder, "s:%s:%s:%s:%d:%d:%d;", m.Status.Hostname, m.Status.SelectedKey, m.Status.Account, m.Status.Peers, m.Status.Managers, m.Status.Targets)
+	return builder.String()
+}
+
 func (m *Model) actionAvailable(action string) bool {
 	device, ok := m.SelectedDevice()
 	switch action {

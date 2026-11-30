@@ -146,6 +146,64 @@ func TestRemotePairingIsOneClickWhenTheTargetAcceptsTheKey(t *testing.T) {
 	}
 }
 
+func TestRemoteSSHUsesTheTargetAccount(t *testing.T) {
+	admin, adminStore := newTestService(t)
+	target, targetStore := newTestService(t)
+	targetStore.Config.Account = "nixos"
+	targetStore.Config.SSHUser = "nixos"
+	authorizeManager(t, targetStore, adminStore)
+	port := startTargetServer(t, target)
+	admin.Registry.Upsert(info.Payload{
+		ID:          targetStore.Identity.Fingerprint(),
+		Hostname:    "deploy-target",
+		Kind:        "live",
+		ControlPort: port,
+		SSHPort:     2200,
+		PublicKey:   targetStore.Identity.Public,
+	}, "127.0.0.1")
+	adminStore.Trust.AddTarget(trust.Target{Fingerprint: targetStore.Identity.Fingerprint()})
+
+	sshInfo, err := admin.SSH(localContext(), targetStore.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sshInfo.User != "nixos" || sshInfo.Port != 2200 {
+		t.Fatalf("the target account was not used: %+v", sshInfo)
+	}
+}
+
+func TestRemoteJobsIncludeTheTargetsOwnJobs(t *testing.T) {
+	admin, adminStore := newTestService(t)
+	target, targetStore := newTestService(t)
+	authorizeManager(t, targetStore, adminStore)
+	port := startTargetServer(t, target)
+	admin.Registry.Upsert(info.Payload{
+		ID:          targetStore.Identity.Fingerprint(),
+		Hostname:    "deploy-target",
+		Kind:        "live",
+		ControlPort: port,
+		PublicKey:   targetStore.Identity.Public,
+	}, "127.0.0.1")
+	adminStore.Trust.AddTarget(trust.Target{Fingerprint: targetStore.Identity.Fingerprint()})
+	remoteJob, err := target.JobManager.Create(jobs.KindDeploy, targetStore.Identity.Fingerprint(), targetStore.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	found := false
+	for _, job := range admin.Jobs(localContext()) {
+		if job.ID == remoteJob.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the target's own job was not aggregated: %+v", admin.Jobs(localContext()))
+	}
+	if list := admin.LocalJobs(localContext()); len(list) != 0 {
+		t.Fatalf("local jobs returned aggregated entries: %+v", list)
+	}
+}
+
 func TestRemoteUpdateForwardsTheSelectedKey(t *testing.T) {
 	admin, adminStore := newTestService(t)
 	target, targetStore := newTestService(t)

@@ -63,6 +63,12 @@ func TestRunLiveDeployStagesInstalledState(t *testing.T) {
 	service, store := newTestService(t)
 	store.Config.Kind = "live"
 	service.InstallRoot = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(service.InstallRoot, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(service.InstallRoot, "etc", "NIXOS"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	runner := &engineFakeRunner{closure: "/nix/store/abc-system"}
 	service.EngineRunner = runner
 	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
@@ -78,8 +84,8 @@ func TestRunLiveDeployStagesInstalledState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if store.Config.Kind != "installed" || store.Config.Account != "alice" {
-		t.Fatalf("config was not switched: %+v", store.Config)
+	if store.Config.Kind != "live" {
+		t.Fatalf("the running live daemon was switched to %q", store.Config.Kind)
 	}
 	if store.Registration.Repository != "https://example.invalid/flake" || !store.Registration.UpdatesAllowed {
 		t.Fatalf("registration was not written: %+v", store.Registration)
@@ -103,6 +109,27 @@ func TestRunLiveDeployStagesInstalledState(t *testing.T) {
 		if !found {
 			t.Fatalf("missing call %q in %v", expected, runner.calls)
 		}
+	}
+}
+
+func TestRunLiveDeployFailsWhenNothingWasInstalled(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	service.EngineRunner = &engineFakeRunner{closure: "/nix/store/abc-system"}
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository: "https://example.invalid/flake",
+		Branch:     "main",
+		Host:       "host",
+		Disk:       "/dev/sda",
+		Account:    "alice",
+	})
+	if err == nil || !strings.Contains(err.Error(), "did not write an installed system") {
+		t.Fatalf("an install that wrote nothing was reported as success: %v", err)
 	}
 }
 

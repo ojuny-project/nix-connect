@@ -87,6 +87,10 @@ func (f *fakeService) Jobs(ctx context.Context) []jobs.Job {
 	return f.jobs
 }
 
+func (f *fakeService) LocalJobs(ctx context.Context) []jobs.Job {
+	return f.jobs
+}
+
 func (f *fakeService) Job(ctx context.Context, id string) (jobs.Job, error) {
 	for _, job := range f.jobs {
 		if job.ID == id {
