@@ -247,7 +247,7 @@ func (a *App) openJobs() {
 			return
 		}
 		active, _ := (&Model{Jobs: loaded}).ActiveJobs()
-		summary.SetText(fmt.Sprintf("%d jobs, %d active", len(loaded), active))
+		summary.SetText(fmt.Sprintf("%d jobs across all devices, %d active", len(loaded), active))
 		signature := ""
 		for _, job := range loaded {
 			signature += fmt.Sprintf("%s:%s:%s:%s:%d|", job.ID, job.State, job.Phase, job.Error, job.Updated.UnixNano())

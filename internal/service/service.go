@@ -709,6 +709,9 @@ func (s *Service) Jobs(ctx context.Context) []jobs.Job {
 		return nil
 	}
 	result := s.JobManager.List()
+	for index := range result {
+		result[index].Local = true
+	}
 	seen := make(map[string]bool, len(result))
 	for _, job := range result {
 		seen[job.ID] = true
@@ -778,6 +781,7 @@ func (s *Service) Jobs(ctx context.Context) []jobs.Job {
 				if seen[job.ID] {
 					continue
 				}
+				job.Local = false
 				seen[job.ID] = true
 				result = append(result, job)
 			}
@@ -797,7 +801,11 @@ func (s *Service) LocalJobs(ctx context.Context) []jobs.Job {
 	if err := s.requireManager(ctx); err != nil {
 		return nil
 	}
-	return s.JobManager.List()
+	result := s.JobManager.List()
+	for index := range result {
+		result[index].Local = true
+	}
+	return result
 }
 
 func (s *Service) Job(ctx context.Context, id string) (jobs.Job, error) {
@@ -805,6 +813,7 @@ func (s *Service) Job(ctx context.Context, id string) (jobs.Job, error) {
 		return jobs.Job{}, err
 	}
 	if job, ok := s.JobManager.Get(id); ok {
+		job.Local = true
 		return job, nil
 	}
 	remote, ok := s.remoteJob(id)

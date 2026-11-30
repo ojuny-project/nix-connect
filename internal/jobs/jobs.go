@@ -59,6 +59,7 @@ type Job struct {
 	Confirmer       string    `json:"confirmer,omitempty"`
 	Rollback        string    `json:"rollback,omitempty"`
 	Error           string    `json:"error,omitempty"`
+	Local           bool      `json:"local,omitempty"`
 	Created         time.Time `json:"created"`
 	Updated         time.Time `json:"updated"`
 }

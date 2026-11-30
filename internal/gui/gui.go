@@ -36,6 +36,8 @@ type App struct {
 	anchorID      string
 	gestureHit    bool
 	refreshing    bool
+	refreshSince  time.Time
+	lastRefresh   time.Time
 	lastSignature string
 	bannerError   bool
 }
@@ -366,16 +368,18 @@ func (a *App) actionGroup(title string, entries []actionEntry) gtk.Widgetter {
 }
 
 func (a *App) refresh() {
-	if a.refreshing {
+	if a.refreshing && time.Since(a.refreshSince) < 15*time.Second {
 		return
 	}
 	a.refreshing = true
+	a.refreshSince = time.Now()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		snapshot, err := LoadSnapshot(ctx, a.client)
 		cancel()
 		glib.IdleAdd(func() bool {
 			a.refreshing = false
+			a.lastRefresh = time.Now()
 			if err != nil {
 				a.showBanner(err.Error(), true)
 				a.headerState.SetText("daemon error")
@@ -572,7 +576,7 @@ func (a *App) refreshStatus() {
 		field(a.statusBox, "Last seen", formatTimestamp(device.LastSeen), "")
 		field(a.statusBox, "Job", fallback(device.Job, "-"), "")
 		section(a.statusBox, "Device jobs")
-		count, active, latest := a.deviceJobs(device.ID)
+		count, active, latest := a.deviceJobs(device)
 		field(a.statusBox, "Jobs", fmt.Sprintf("%d (%d active)", count, active), "")
 		if latest != nil {
 			field(a.statusBox, "Latest job", string(latest.State)+" "+string(latest.Kind), jobStateClass(latest.State))
@@ -583,7 +587,6 @@ func (a *App) refreshStatus() {
 				field(a.statusBox, "Error", latest.Error, "nc-state-error")
 			}
 		}
-		a.appendActivity()
 		return
 	}
 
@@ -642,12 +645,38 @@ func (a *App) refreshStatus() {
 // as any row is selected.
 func (a *App) appendActivity() {
 	section(a.statusBox, "Activity")
-	active, latest := a.model.ActiveJobs()
-	field(a.statusBox, "Jobs", fmt.Sprintf("%d (%d active)", len(a.model.Jobs), active), "")
+	local := a.localJobs()
+	active := 0
+	var latest *jobs.Job
+	for index := range local {
+		job := &local[index]
+		if !jobTerminal(job.State) {
+			active++
+		}
+		if latest == nil || job.Updated.After(latest.Updated) {
+			latest = job
+		}
+	}
+	field(a.statusBox, "Local jobs", fmt.Sprintf("%d (%d active)", len(local), active), "")
 	if latest != nil {
 		field(a.statusBox, "Latest job", string(latest.State)+" "+string(latest.Kind), jobStateClass(latest.State))
 	}
+	field(a.statusBox, "All devices", fmt.Sprintf("%d", len(a.model.Jobs)), "")
 	field(a.statusBox, "Pending", fmt.Sprintf("%d", len(a.model.Pending)), "")
+	if !a.lastRefresh.IsZero() {
+		field(a.statusBox, "Updated", a.lastRefresh.Local().Format("15:04:05"), "")
+	}
+}
+
+// localJobs returns the jobs that belong to this device's own job manager.
+func (a *App) localJobs() []jobs.Job {
+	result := make([]jobs.Job, 0, len(a.model.Jobs))
+	for _, job := range a.model.Jobs {
+		if job.Local {
+			result = append(result, job)
+		}
+	}
+	return result
 }
 
 func (a *App) updateActions() {
@@ -669,14 +698,19 @@ func (a *App) hasManagedSelection() bool {
 	return false
 }
 
-// deviceJobs returns the jobs whose target is the given device.
-func (a *App) deviceJobs(id string) (int, int, *jobs.Job) {
+// deviceJobs returns the jobs that belong to the given device. The local device
+// uses its own job manager; other devices use jobs whose target is that device.
+func (a *App) deviceJobs(device httpapi.Device) (int, int, *jobs.Job) {
 	count := 0
 	active := 0
 	var latest *jobs.Job
 	for index := range a.model.Jobs {
 		job := &a.model.Jobs[index]
-		if job.Target != id {
+		if device.Self {
+			if !job.Local {
+				continue
+			}
+		} else if job.Target != device.ID {
 			continue
 		}
 		count++
@@ -1095,6 +1129,7 @@ func (a *App) buildISO() {
 		if err != nil {
 			return err
 		}
+		a.refresh()
 		a.setMessage("ISO job " + job + " -> " + destination)
 		return nil
 	})
