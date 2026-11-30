@@ -159,7 +159,14 @@ func ssh(ctx context.Context, client *httpapi.Client, args []string) error {
 	if info.AgentSocket != "" {
 		environment = append(environment, "SSH_AUTH_SOCK="+info.AgentSocket)
 	}
-	sshArgs := []string{"ssh", "-p", fmt.Sprint(info.Port), info.User + "@" + info.Host}
+	sshArgs := []string{
+		"ssh",
+		"-o", "StrictHostKeyChecking=no",
+		"-o", "UserKnownHostsFile=/dev/null",
+		"-o", "LogLevel=ERROR",
+		"-p", fmt.Sprint(info.Port),
+		info.User + "@" + info.Host,
+	}
 	return syscall.Exec(path, sshArgs, environment)
 }
 

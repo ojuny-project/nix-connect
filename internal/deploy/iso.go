@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,38 @@ import (
 type ISOSpec struct {
 	Flake              string
 	AdminAuthorizedKey string
+}
+
+// FlakeReference turns a browser URL into a flake reference. A plain
+// https://github.com/owner/repo URL is not a flake: Nix treats it as a tarball
+// and fails with "Unrecognized archive format".
+func FlakeReference(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return value
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return value
+	}
+	host := strings.TrimPrefix(parsed.Host, "www.")
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(segments) < 2 {
+		return value
+	}
+	owner := segments[0]
+	repo := strings.TrimSuffix(segments[1], ".git")
+	switch host {
+	case "github.com":
+		reference := "github:" + owner + "/" + repo
+		if len(segments) >= 4 && (segments[2] == "tree" || segments[2] == "blob") {
+			reference += "/" + segments[3]
+		}
+		return reference
+	case "gitlab.com":
+		return "gitlab:" + owner + "/" + repo
+	}
+	return value
 }
 
 func NormalizeISOFlake(value string) string {

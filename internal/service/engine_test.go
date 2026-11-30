@@ -25,6 +25,21 @@ type engineFakeRunner struct {
 
 func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name string, args ...string) (string, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	if name == "git" {
+		for _, argument := range args {
+			if argument != "clone" {
+				continue
+			}
+			destination := args[len(args)-1]
+			if err := os.MkdirAll(destination, 0o700); err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(filepath.Join(destination, "flake.nix"), []byte("{}"), 0o600); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	}
 	if name == "lsblk" {
 		return f.disks, nil
 	}
@@ -186,7 +201,10 @@ func TestPrepareSourceUsesTemplateCommand(t *testing.T) {
 	}
 	runner := &engineFakeRunner{closure: "/nix/store/abc-system"}
 	service.EngineRunner = runner
-	prepared := service.prepareSource(context.Background(), jobDirectory, "https://example.invalid/flake", "main", "host", "/dev/sda", "alice", "ssh-ed25519 AAAA", "efi")
+	prepared, err := service.prepareSource(context.Background(), jobDirectory, "https://example.invalid/flake", "main", "host", "/dev/sda", "alice", "ssh-ed25519 AAAA", "efi")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if prepared != "path:"+source {
 		t.Fatalf("unexpected prepared source %q", prepared)
 	}

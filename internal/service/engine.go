@@ -57,10 +57,14 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	if err := os.MkdirAll(jobDirectory, 0o700); err != nil {
 		return err
 	}
-	targetURL := s.prepareSource(ctx, jobDirectory, request.Repository, request.Branch, request.Host, request.Disk, account, adminKey, request.Firmware)
+	targetURL, err := s.prepareSource(ctx, jobDirectory, request.Repository, request.Branch, request.Host, request.Disk, account, adminKey, request.Firmware)
+	if err != nil {
+		return err
+	}
 	if targetURL == "" {
 		targetURL = request.Repository
 	}
+	targetURL = deploy.FlakeReference(targetURL)
 	spec := deploy.WrapperSpec{
 		TargetURL:    targetURL,
 		Host:         request.Host,
@@ -129,14 +133,14 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	return nil
 }
 
-func (s *Service) prepareSource(ctx context.Context, jobDirectory, repository, branch, host, disk, account, adminKey, firmware string) string {
+func (s *Service) prepareSource(ctx context.Context, jobDirectory, repository, branch, host, disk, account, adminKey, firmware string) (string, error) {
 	source := filepath.Join(jobDirectory, "source")
 	preparer := &ojuny.Preparer{Runner: s.runner(), Git: "git"}
 	if err := preparer.Clone(ctx, repository, branch, source); err != nil {
-		return ""
+		return "", fmt.Errorf("service: clone %s: %w", repository, err)
 	}
 	if _, err := os.Stat(filepath.Join(source, "flake.nix")); err != nil {
-		return ""
+		return "", fmt.Errorf("service: %s does not contain flake.nix", repository)
 	}
 	firmwareValue := "efi"
 	if firmware == "bios" {
@@ -154,12 +158,14 @@ func (s *Service) prepareSource(ctx context.Context, jobDirectory, repository, b
 		arguments = append(arguments, "--ssh-key", adminKey)
 	}
 	if _, err := s.runner().Run(ctx, source, nil, "nix", arguments...); err != nil {
-		return ""
+		// The flake may not use the Ojuny template and therefore not provide the
+		// preparation app. Fall back to the repository as it was cloned.
+		return "", nil
 	}
 	if _, err := os.Stat(filepath.Join(source, "flake.nix")); err != nil {
-		return ""
+		return "", fmt.Errorf("service: prepare remote repository removed flake.nix")
 	}
-	return "path:" + source
+	return "path:" + source, nil
 }
 
 func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISORequest) error {
@@ -316,7 +322,7 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 		return err
 	}
 	spec := deploy.WrapperSpec{
-		TargetURL:    repository,
+		TargetURL:    deploy.FlakeReference(repository),
 		Host:         host,
 		System:       "x86_64-linux",
 		Account:      account,

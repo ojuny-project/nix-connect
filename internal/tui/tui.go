@@ -386,9 +386,9 @@ const (
 
 func newForm(kind string) *form {
 	labels := map[string][]string{
-		"deploy":     {"flake URL", "branch", "host", "disk", "account", "consent password", "firmware"},
+		"deploy":     {"flake URL", "branch", "hostname", "disk", "account", "consent password", "firmware"},
 		"update":     {"consent password"},
-		"register":   {"flake URL", "branch", "host", "account", "consent password"},
+		"register":   {"flake URL", "branch", "hostname", "account", "consent password"},
 		"unregister": {"consent password"},
 		"publish":    {"new remote", "branch", "consent password"},
 		"iso":        {"template source", "output link"},
@@ -442,7 +442,7 @@ func newDeployForm(device httpapi.Device, status httpapi.Status) *form {
 	}
 	value.hints[deployRepository] = "git URL of the flake to deploy"
 	value.hints[deployBranch] = "branch to build"
-	value.hints[deployHost] = "nixosConfigurations.<host> in the flake"
+	value.hints[deployHost] = "nixosConfigurations.<hostname> in the flake"
 	value.hints[deployDisk] = "left/right select; type a device path to override the filters"
 	value.hints[deployAccount] = "account to create on the target"
 	value.hints[deployPassword] = "password for the target's sudo consent"
@@ -470,7 +470,7 @@ func newRegisterForm(device httpapi.Device, status httpapi.Status) *form {
 	value.hints = []string{
 		"git URL of the flake to register",
 		"branch to build",
-		"nixosConfigurations.<host> in the flake",
+		"nixosConfigurations.<hostname> in the flake",
 		"account that owns the flake on the target",
 		"password for the target's sudo consent",
 	}
@@ -839,7 +839,13 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.err = err
 			return m, nil
 		}
-		command := exec.Command("ssh", "-p", strconv.Itoa(info.Port), info.User+"@"+info.Host)
+		command := exec.Command("ssh",
+			"-o", "StrictHostKeyChecking=no",
+			"-o", "UserKnownHostsFile=/dev/null",
+			"-o", "LogLevel=ERROR",
+			"-p", strconv.Itoa(info.Port),
+			info.User+"@"+info.Host,
+		)
 		command.Env = append(os.Environ(), "SSH_AUTH_SOCK="+info.AgentSocket)
 		return m, tea.ExecProcess(command, func(err error) tea.Msg {
 			if err != nil {

@@ -849,7 +849,7 @@ func (a *App) deploy() {
 	a.formDialog("Deploy", "Deploy evaluates the selected flake and activates it on every selected device. A live device is repartitioned and installed; an installed device is switched with deploy-rs. The same values are used for every selected device.", []formField{
 		{"Flake URL", "", false, true, "Git URL of the flake, or a path: URL for a local flake."},
 		{"Branch", "main", false, true, "Git branch to evaluate."},
-		{"Host", "host", false, true, "nixosConfigurations.<host> in the flake."},
+		{"Hostname", "host", false, true, "nixosConfigurations.<hostname> in the flake."},
 		{"Disk", "", false, diskRequired, "Target disk for live installs. Leave empty for installed devices."},
 		{"Account", "", false, false, "Login account on the target. Empty uses the configured account."},
 		{"Password", "", true, false, "Sudo password for the target account, used only for the consent gate."},
@@ -901,7 +901,7 @@ func (a *App) register() {
 	a.formDialog("Register", "Registering tells nix-connect which flake, branch and host attribute manage the selected devices. Account is the login account on the target. Password is that account's sudo password, used only for the consent gate and never stored.", []formField{
 		{"Flake URL", repository, false, true, "Git URL of the flake, or path:/home/den/repos/nix-flake for a local Ojuny flake."},
 		{"Branch", branch, false, true, "Git branch to evaluate."},
-		{"Host", host, false, true, "nixosConfigurations.<host> in the flake."},
+		{"Hostname", host, false, true, "nixosConfigurations.<hostname> in the flake."},
 		{"Account", account, false, false, "Login account on the target, used for SSH and consent."},
 		{"Password", "", true, false, "Sudo password for that account. Used only for this consent check."},
 	}, func(values []string) error {

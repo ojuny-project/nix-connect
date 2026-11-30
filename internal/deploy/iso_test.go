@@ -47,6 +47,23 @@ func TestWriteISOWrapper(t *testing.T) {
 	}
 }
 
+func TestFlakeReference(t *testing.T) {
+	cases := map[string]string{
+		"https://github.com/SDG-Den/ojuny-ci-server-test":           "github:SDG-Den/ojuny-ci-server-test",
+		"https://github.com/SDG-Den/ojuny-ci-server-test.git":       "github:SDG-Den/ojuny-ci-server-test",
+		"https://github.com/SDG-Den/ojuny-ci-server-test/tree/main": "github:SDG-Den/ojuny-ci-server-test/main",
+		"https://gitlab.com/SDG-Den/ojuny-ci-server-test":           "gitlab:SDG-Den/ojuny-ci-server-test",
+		"github:SDG-Den/ojuny-ci-server-test":                       "github:SDG-Den/ojuny-ci-server-test",
+		"path:/home/den/repos/ojuny-ci-server-test":                 "path:/home/den/repos/ojuny-ci-server-test",
+		"https://example.invalid/flake.tar.gz":                      "https://example.invalid/flake.tar.gz",
+	}
+	for input, expected := range cases {
+		if got := FlakeReference(input); got != expected {
+			t.Fatalf("FlakeReference(%q) = %q, want %q", input, got, expected)
+		}
+	}
+}
+
 func TestNormalizeISOFlake(t *testing.T) {
 	if got := NormalizeISOFlake(" github:example/nix-connect#deploytarget "); got != "github:example/nix-connect" {
 		t.Fatalf("unexpected normalized flake %q", got)
