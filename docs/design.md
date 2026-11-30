@@ -904,6 +904,7 @@ A minimal NixOS live image:
 - block devices reported through the control plane;
 - the selected management public key;
 - hostname `deploy-target`;
+- `nix-command` and `flakes` enabled for the daemon's builds;
 - identity generated at boot, never baked into the image.
 
 Wired behavior is zero interaction: boot the target and it appears in

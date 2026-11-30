@@ -241,7 +241,8 @@ Work:
 2. Create the service user, group, state directory, socket and systemd unit.
 3. Add the PAM service and firewall rules.
 4. Build the deploytarget ISO expression with the daemon, SSH, DHCP,
-   NetworkManager, auto-login and the selected management public key.
+   NetworkManager, auto-login, `nix-command`, `flakes` and the selected
+   management public key.
 5. Add the managed authorized-keys file and the polkit policy for panic.
 6. Wire the package outputs.
 

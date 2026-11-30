@@ -225,6 +225,8 @@ in
 
     security.polkit.enable = true;
 
+    nix.settings.experimental-features = [ "nix-command" "flakes" ];
+
     environment.etc."polkit-1/actions/org.ojuny.nixconnect.panic.policy".text = ''
       <?xml version="1.0" encoding="UTF-8"?>
       <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
