@@ -103,7 +103,9 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 			return fmt.Errorf("deploy: %s: %w: %s", command[0], err, output)
 		}
 	}
-	rootDevice := "/dev/disk/by-partlabel/" + rootPartLabel
+	rootPartition := "/dev/disk/by-partlabel/" + rootPartLabel
+	rootDevice := rootPartition
+	keyPath := ""
 	if l.Encrypt {
 		passphrase := l.Passphrase
 		if passphrase == "" {
@@ -113,7 +115,7 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 		if err != nil {
 			return err
 		}
-		keyPath := keyFile.Name()
+		keyPath = keyFile.Name()
 		defer os.Remove(keyPath)
 		if _, err := keyFile.WriteString(passphrase + "\n"); err != nil {
 			keyFile.Close()
@@ -171,6 +173,14 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 		}
 	} else if output, err := runner.Run(ctx, "", nil, "mount", rootDevice, root); err != nil {
 		return fmt.Errorf("deploy: mount root: %w: %s", err, output)
+	}
+	// BIOS has no separate unencrypted boot partition, so GRUB reads the
+	// kernel from the encrypted root. Store a keyfile the initrd and GRUB can
+	// both use, matching the Calamares extra boot configuration.
+	if l.Encrypt && !l.EFI {
+		if err := writeBootKeyfile(ctx, runner, root, rootPartition, keyPath); err != nil {
+			return err
+		}
 	}
 	if l.EFI {
 		boot := filepath.Join(root, "boot")
@@ -243,13 +253,36 @@ func memoryMiB() int {
 	return 0
 }
 
-// BootConfig returns the extra module lines the installer needs for an
-// encrypted root, matching the Calamares extra boot configuration.
+// BootConfig returns the extra boot module lines the installer needs. The
+// LUKS device line itself is written by regenerate-hardware from the open
+// mapper, so only the BIOS keyfile configuration is added here.
 func (l DiskLayout) BootConfig() string {
-	if !l.Encrypt {
+	if !l.Encrypt || l.EFI {
 		return ""
 	}
 	return strings.Join([]string{
-		`boot.initrd.luks.devices."` + luksMapper + `".device = "/dev/disk/by-partlabel/` + rootPartLabel + `";`,
+		`boot.initrd.secrets."/boot/crypto_keyfile.bin" = null;`,
+		`boot.loader.grub.enableCryptodisk = true;`,
+		`boot.initrd.luks.devices."` + luksMapper + `".keyFile = "/boot/crypto_keyfile.bin";`,
 	}, "\n")
+}
+
+func writeBootKeyfile(ctx context.Context, runner Runner, root, partition, passphraseFile string) error {
+	boot := filepath.Join(root, "boot")
+	if err := os.MkdirAll(boot, 0o755); err != nil {
+		return err
+	}
+	keyfile := filepath.Join(boot, "crypto_keyfile.bin")
+	steps := [][]string{
+		{"dd", "bs=512", "count=4", "if=/dev/urandom", "of=" + keyfile, "iflag=fullblock"},
+		{"chmod", "600", keyfile},
+		{"cryptsetup", "luksConvertKey", "--hash", "sha256", "--pbkdf", "pbkdf2", "--key-file", passphraseFile, partition},
+		{"cryptsetup", "luksAddKey", "--key-file", passphraseFile, partition, keyfile},
+	}
+	for _, step := range steps {
+		if output, err := runner.Run(ctx, "", nil, step[0], step[1:]...); err != nil {
+			return fmt.Errorf("deploy: %s: %w: %s", step[0], err, output)
+		}
+	}
+	return nil
 }

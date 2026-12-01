@@ -112,7 +112,11 @@ func (w *deployWizard) open() {
 
 	w.switcher = gtk.NewStackSwitcher()
 	w.switcher.SetHAlign(gtk.AlignCenter)
-	content.Append(w.switcher)
+	switcherScroll := gtk.NewScrolledWindow()
+	switcherScroll.SetPolicy(gtk.PolicyAutomatic, gtk.PolicyNever)
+	switcherScroll.SetPropagateNaturalWidth(true)
+	switcherScroll.SetChild(w.switcher)
+	content.Append(switcherScroll)
 
 	w.stack = gtk.NewStack()
 	w.stack.SetVhomogeneous(false)
@@ -218,6 +222,28 @@ func (w *deployWizard) updateButtons() {
 	}
 }
 
+// fitTabs grows the window until the whole tab bar is visible. The tab set is
+// built after the dialog is shown, so the initial default size can be narrower
+// than the finished switcher.
+func (w *deployWizard) fitTabs() {
+	minimum, natural, _, _ := w.switcher.Measure(gtk.OrientationHorizontal, -1)
+	width := natural
+	if minimum > width {
+		width = minimum
+	}
+	if width <= 0 {
+		return
+	}
+	width += 56
+	_, height := w.dialog.DefaultSize()
+	if height <= 0 {
+		height = 660
+	}
+	w.dialog.SetDefaultSize(width, height)
+	w.dialog.SetSizeRequest(width, -1)
+	w.dialog.QueueResize()
+}
+
 func (w *deployWizard) previous() {
 	if w.index == 0 {
 		return
@@ -303,6 +329,10 @@ func (w *deployWizard) detect() {
 			}
 			w.index = 2
 			w.show()
+			glib.TimeoutAdd(0, func() bool {
+				w.fitTabs()
+				return false
+			})
 		})
 	}()
 }

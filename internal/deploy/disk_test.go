@@ -38,6 +38,37 @@ func TestDiskLayoutPartitionsAndMounts(t *testing.T) {
 	}
 }
 
+func TestBootConfigLeavesTheLuksDeviceLineToRegenerateHardware(t *testing.T) {
+	efi := DiskLayout{Encrypt: true, EFI: true}
+	if config := efi.BootConfig(); config != "" {
+		t.Fatalf("an EFI install added boot configuration: %q", config)
+	}
+	bios := DiskLayout{Encrypt: true, EFI: false}
+	config := bios.BootConfig()
+	if strings.Contains(config, `".device =`) || strings.Contains(config, "by-partlabel") {
+		t.Fatalf("the LUKS device line is duplicated: %q", config)
+	}
+	for _, expected := range []string{"crypto_keyfile.bin", "enableCryptodisk", "keyFile"} {
+		if !strings.Contains(config, expected) {
+			t.Fatalf("missing %q in %q", expected, config)
+		}
+	}
+}
+
+func TestDiskLayoutBiosLuksAddsAKeyfile(t *testing.T) {
+	runner := &diskRunner{}
+	layout := DiskLayout{Device: "/dev/sda", EFI: false, Root: t.TempDir(), Encrypt: true, Passphrase: "secret"}
+	if err := layout.Prepare(context.Background(), runner); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	for _, expected := range []string{"luksFormat", "luksConvertKey", "luksAddKey"} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q:\n%s", expected, joined)
+		}
+	}
+}
+
 func TestDiskLayoutSwapIsCreatedBeforeTheRootPartition(t *testing.T) {
 	runner := &diskRunner{}
 	layout := DiskLayout{Device: "/dev/sda", EFI: true, Root: t.TempDir(), Swap: "small"}
