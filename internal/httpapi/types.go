@@ -56,30 +56,32 @@ type UnregisterRequest struct {
 }
 
 type DeployRequest struct {
-	Repository     string `json:"repository"`
-	Branch         string `json:"branch"`
-	Host           string `json:"host"`
-	Disk           string `json:"disk,omitempty"`
-	Account        string `json:"account,omitempty"`
-	AdminKey       string `json:"adminKey,omitempty"`
-	Firmware       string `json:"firmware,omitempty"`
-	Password       string `json:"password,omitempty"`
-	Mode           string `json:"mode,omitempty"`
-	MagicRollback  *bool  `json:"magicRollback,omitempty"`
-	Timeout        int    `json:"timeout,omitempty"`
-	Ojuny          bool   `json:"ojuny,omitempty"`
-	User           string `json:"user,omitempty"`
-	Fullname       string `json:"fullname,omitempty"`
-	UserPassword   string `json:"userPassword,omitempty"`
-	Shell          string `json:"shell,omitempty"`
-	Timezone       string `json:"timezone,omitempty"`
-	Locale         string `json:"locale,omitempty"`
-	Keymap         string `json:"keymap,omitempty"`
-	FileSystem     string `json:"fileSystem,omitempty"`
-	Swap           string `json:"swap,omitempty"`
-	Encrypt        bool   `json:"encrypt,omitempty"`
-	DiskPassphrase string `json:"diskPassphrase,omitempty"`
-	ESPSize        string `json:"espSize,omitempty"`
+	Repository       string `json:"repository"`
+	Branch           string `json:"branch"`
+	TargetRepository string `json:"targetRepository,omitempty"`
+	ClonePath        string `json:"clonePath,omitempty"`
+	Host             string `json:"host"`
+	Disk             string `json:"disk,omitempty"`
+	Account          string `json:"account,omitempty"`
+	AdminKey         string `json:"adminKey,omitempty"`
+	Firmware         string `json:"firmware,omitempty"`
+	Password         string `json:"password,omitempty"`
+	Mode             string `json:"mode,omitempty"`
+	MagicRollback    *bool  `json:"magicRollback,omitempty"`
+	Timeout          int    `json:"timeout,omitempty"`
+	Ojuny            bool   `json:"ojuny,omitempty"`
+	User             string `json:"user,omitempty"`
+	Fullname         string `json:"fullname,omitempty"`
+	UserPassword     string `json:"userPassword,omitempty"`
+	Shell            string `json:"shell,omitempty"`
+	Timezone         string `json:"timezone,omitempty"`
+	Locale           string `json:"locale,omitempty"`
+	Keymap           string `json:"keymap,omitempty"`
+	FileSystem       string `json:"fileSystem,omitempty"`
+	Swap             string `json:"swap,omitempty"`
+	Encrypt          bool   `json:"encrypt,omitempty"`
+	DiskPassphrase   string `json:"diskPassphrase,omitempty"`
+	ESPSize          string `json:"espSize,omitempty"`
 }
 
 type UpdateRequest struct {

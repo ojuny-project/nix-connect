@@ -17,6 +17,20 @@ import (
 
 const cloneRelativePath = "repos/nix-flake"
 
+// targetClonePath keeps the clone inside the target home. An absolute or
+// escaping path falls back to the default.
+func targetClonePath(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return cloneRelativePath
+	}
+	cleaned := filepath.Clean(value)
+	if filepath.IsAbs(cleaned) || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return cloneRelativePath
+	}
+	return cleaned
+}
+
 // isOjunyTemplate reports whether the flake exposes the standardized Ojuny
 // preparation apps. A template always provides both.
 func (s *Service) isOjunyTemplate(ctx context.Context, source string) bool {
@@ -107,6 +121,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	if fullname == "" {
 		fullname = username
 	}
+	clonePath := targetClonePath(request.ClonePath)
 	if _, err := s.JobManager.SetState(jobID, jobs.StateInstalling); err != nil {
 		return err
 	}
@@ -147,7 +162,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		"--fullname", fullname,
 		"--hashed-password", hashed,
 		"--hostname", request.Host,
-		"--clone-relative", cloneRelativePath,
+		"--clone-relative", clonePath,
 		"--force",
 		"--non-interactive",
 	}
@@ -229,10 +244,16 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		return err
 	}
-	if err := deploy.StageTree(source, filepath.Join(home, cloneRelativePath)); err != nil {
+	if err := deploy.StageTree(source, filepath.Join(home, clonePath)); err != nil {
 		return err
 	}
-	if err := writeGUIState(home, username, request.Host, request.Shell); err != nil {
+	if request.TargetRepository != "" && request.TargetRepository != request.Repository {
+		if output, err := s.runner().Run(ctx, filepath.Join(home, clonePath), nil,
+			"git", "remote", "set-url", "origin", request.TargetRepository); err != nil {
+			return fmt.Errorf("service: set the target origin: %w: %s", err, output)
+		}
+	}
+	if err := writeGUIState(home, username, clonePath, request.Host, request.Shell); err != nil {
 		return err
 	}
 	// nixos-install runs home-manager as root, so the home tree can contain
@@ -260,7 +281,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 
 // writeGUIState writes the same nix-settings-gui configuration the Calamares
 // module writes, so a remotely installed target behaves like an ISO install.
-func writeGUIState(home, username, host, shell string) error {
+func writeGUIState(home, username, clonePath, host, shell string) error {
 	if shell == "" {
 		shell = "bash"
 	}
@@ -268,7 +289,7 @@ func writeGUIState(home, username, host, shell string) error {
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return err
 	}
-	runtimeClone := filepath.Join("/home", username, cloneRelativePath)
+	runtimeClone := filepath.Join("/home", username, clonePath)
 	payload := map[string]any{
 		"flake_path":       runtimeClone,
 		"terminal_command": "ghostty -e " + shell + " -c",

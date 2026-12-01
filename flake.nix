@@ -3,10 +3,14 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    nix-cache-discovery = {
+      url = "github:ojuny-project/nix-cache-discovery";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, nix-cache-discovery }:
     let
       systems = [
         "x86_64-linux"
@@ -171,6 +175,7 @@
         system = "x86_64-linux";
         modules = [
           ./nix/iso.nix
+          nix-cache-discovery.nixosModules.default
           {
             services.nix-connect.enable = true;
             services.nix-connect.kind = "live";

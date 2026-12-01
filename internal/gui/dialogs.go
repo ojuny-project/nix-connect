@@ -37,6 +37,8 @@ func (a *App) formDialog(title, description string, fields []formField, submit f
 		label := gtk.NewLabel(description)
 		label.SetXAlign(0)
 		label.SetWrap(true)
+		label.SetWrapMode(pango.WrapWordChar)
+		label.SetMaxWidthChars(64)
 		content.Append(label)
 	}
 
@@ -127,6 +129,8 @@ func (a *App) confirmDialog(title, text string, action func()) {
 	label := gtk.NewLabel(text)
 	label.SetXAlign(0)
 	label.SetWrap(true)
+	label.SetWrapMode(pango.WrapWordChar)
+	label.SetMaxWidthChars(64)
 	dialog.ContentArea().Append(label)
 
 	dialog.ConnectResponse(func(response int) {
@@ -148,6 +152,8 @@ func (a *App) messageDialog(title, text string) {
 	label := gtk.NewLabel(text)
 	label.SetXAlign(0)
 	label.SetWrap(true)
+	label.SetWrapMode(pango.WrapWordChar)
+	label.SetMaxWidthChars(64)
 	dialog.ContentArea().Append(label)
 
 	dialog.ConnectResponse(func(int) { dialog.Close() })

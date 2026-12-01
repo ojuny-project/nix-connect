@@ -118,9 +118,14 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 		return err
 	}
 	if targetURL != request.Repository {
-		home := filepath.Join(root, "home", account, "repos", "nix-flake")
+		home := filepath.Join(root, "home", account, targetClonePath(request.ClonePath))
 		if err := deploy.StageTree(filepath.Join(jobDirectory, "source"), home); err != nil {
 			return err
+		}
+		if request.TargetRepository != "" && request.TargetRepository != request.Repository {
+			if output, err := s.runner().Run(ctx, home, nil, "git", "remote", "set-url", "origin", request.TargetRepository); err != nil {
+				return fmt.Errorf("service: set the target origin: %w: %s", err, output)
+			}
 		}
 	}
 	if _, err := s.JobManager.SetPhase(jobID, "staging"); err != nil {

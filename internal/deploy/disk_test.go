@@ -38,6 +38,28 @@ func TestDiskLayoutPartitionsAndMounts(t *testing.T) {
 	}
 }
 
+func TestDiskLayoutSwapIsCreatedBeforeTheRootPartition(t *testing.T) {
+	runner := &diskRunner{}
+	layout := DiskLayout{Device: "/dev/sda", EFI: true, Root: t.TempDir(), Swap: "small"}
+	if err := layout.Prepare(context.Background(), runner); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	for _, expected := range []string{
+		"--new=2:0:+2G --typecode=2:8200 --change-name=2:nix-connect-swap",
+		"--new=3:0:0 --typecode=3:8300 --change-name=3:nix-connect-root",
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q:\n%s", expected, joined)
+		}
+	}
+	swapIndex := strings.Index(joined, "nix-connect-swap")
+	rootIndex := strings.Index(joined, "nix-connect-root")
+	if swapIndex == -1 || rootIndex == -1 || swapIndex > rootIndex {
+		t.Fatalf("the root partition was not created last:\n%s", joined)
+	}
+}
+
 func TestDiskLayoutBtrfsCreatesSubvolumes(t *testing.T) {
 	runner := &diskRunner{}
 	root := t.TempDir()

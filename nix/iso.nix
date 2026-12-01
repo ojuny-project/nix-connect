@@ -21,6 +21,25 @@ in
     adminAuthorizedKey = prepaired.adminAuthorizedKey or "";
   };
 
+  # Same LAN cache configuration as the Ojuny discovery ISO variant: the live
+  # system substitutes source-built paths from peers before falling back to the
+  # public cache, so an install does not rebuild the flake from source.
+  services.nix-cache-discovery = {
+    enable = true;
+    exclusive = true;
+    port = 5055;
+    discovery.auto = true;
+    discovery.interval = 60;
+    discovery.timeout = 2000;
+    proxy.wait = 240;
+  };
+
+  nix.settings = {
+    connect-timeout = 30;
+    download-attempts = 10;
+    stalled-download-timeout = 600;
+  };
+
   services.openssh = {
     enable = true;
     settings = {

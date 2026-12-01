@@ -403,7 +403,9 @@ func TestEligibleDisksAppliesOjunyFilters(t *testing.T) {
 		{Path: "/dev/loop", Type: "loop", Size: 100 << 30},
 	}
 	eligible := eligibleDisks(disks)
-	if len(eligible) != 1 || eligible[0].Path != "/dev/good" {
+	// A vfat child is usually an existing ESP on the internal disk, so it is
+	// kept: the installer is allowed to wipe it.
+	if len(eligible) != 2 || eligible[0].Path != "/dev/good" || eligible[1].Path != "/dev/vfat" {
 		t.Fatalf("unexpected eligible disks: %+v", eligible)
 	}
 }

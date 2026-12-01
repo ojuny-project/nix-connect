@@ -243,6 +243,8 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 	set := flag.NewFlagSet("deploy", flag.ContinueOnError)
 	repository := set.String("flake", "", "flake git URL")
 	branch := set.String("branch", "main", "flake branch")
+	targetRepository := set.String("target-repository", "", "origin URL for the installed clone")
+	clonePath := set.String("clone-path", "", "clone path inside the target home")
 	host := set.String("host", "", "nixosConfigurations host")
 	disk := set.String("disk", "", "target disk device for a live install")
 	account := set.String("account", "", "target account for a live install")
@@ -297,29 +299,31 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 		return nil
 	}
 	job, err := client.Deploy(ctx, id, httpapi.DeployRequest{
-		Repository:     *repository,
-		Branch:         *branch,
-		Host:           *host,
-		Disk:           *disk,
-		Account:        *account,
-		AdminKey:       *adminKey,
-		Firmware:       *firmware,
-		Password:       secret,
-		Mode:           *mode,
-		MagicRollback:  magic,
-		Timeout:        *timeout,
-		User:           *user,
-		Fullname:       *fullname,
-		UserPassword:   *userPassword,
-		Shell:          *shell,
-		Timezone:       *timezone,
-		Locale:         *locale,
-		Keymap:         *keymap,
-		FileSystem:     *fileSystem,
-		Swap:           *swap,
-		ESPSize:        *espSize,
-		Encrypt:        *encrypt,
-		DiskPassphrase: *diskPassphrase,
+		Repository:       *repository,
+		Branch:           *branch,
+		TargetRepository: *targetRepository,
+		ClonePath:        *clonePath,
+		Host:             *host,
+		Disk:             *disk,
+		Account:          *account,
+		AdminKey:         *adminKey,
+		Firmware:         *firmware,
+		Password:         secret,
+		Mode:             *mode,
+		MagicRollback:    magic,
+		Timeout:          *timeout,
+		User:             *user,
+		Fullname:         *fullname,
+		UserPassword:     *userPassword,
+		Shell:            *shell,
+		Timezone:         *timezone,
+		Locale:           *locale,
+		Keymap:           *keymap,
+		FileSystem:       *fileSystem,
+		Swap:             *swap,
+		ESPSize:          *espSize,
+		Encrypt:          *encrypt,
+		DiskPassphrase:   *diskPassphrase,
 	})
 	if err != nil {
 		return err

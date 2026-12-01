@@ -75,17 +75,23 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 		"--new=1:0:" + bootSize,
 		"--typecode=1:" + bootType,
 		"--change-name=1:" + bootLabel,
-		"--new=2:0:0",
-		"--typecode=2:8300",
-		"--change-name=2:" + rootPartLabel,
 	}
+	rootIndex := 2
 	if l.swapChoice() != "none" {
 		partitionArgs = append(partitionArgs,
-			"--new=3:0:"+l.swapSize(),
-			"--typecode=3:8200",
-			"--change-name=3:"+swapPartLabel,
+			"--new=2:0:"+l.swapSize(),
+			"--typecode=2:8200",
+			"--change-name=2:"+swapPartLabel,
 		)
+		rootIndex = 3
 	}
+	// The root partition is created last because sgdisk assigns the remaining
+	// space with 0:0. A later partition would have no free space left.
+	partitionArgs = append(partitionArgs,
+		fmt.Sprintf("--new=%d:0:0", rootIndex),
+		fmt.Sprintf("--typecode=%d:8300", rootIndex),
+		fmt.Sprintf("--change-name=%d:%s", rootIndex, rootPartLabel),
+	)
 	partitionArgs = append(partitionArgs, l.Device)
 	commands := [][]string{
 		{"sgdisk", "--zap-all", l.Device},
