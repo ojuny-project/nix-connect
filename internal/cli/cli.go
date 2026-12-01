@@ -248,6 +248,18 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 	account := set.String("account", "", "target account for a live install")
 	adminKey := set.String("admin-key", "", "management public key")
 	firmware := set.String("firmware", "efi", "target firmware: efi or bios")
+	user := set.String("user", "", "account to create on an Ojuny target")
+	fullname := set.String("fullname", "", "display name for the Ojuny account")
+	userPassword := set.String("user-password", "", "password for the Ojuny account")
+	shell := set.String("shell", "", "login shell for the Ojuny account: zsh, bash or fish")
+	timezone := set.String("timezone", "", "IANA timezone for an Ojuny target")
+	locale := set.String("locale", "", "locale for an Ojuny target")
+	keymap := set.String("keymap", "", "console keymap for an Ojuny target")
+	fileSystem := set.String("filesystem", "", "root filesystem for an Ojuny target: ext4, btrfs, xfs or f2fs")
+	swap := set.String("swap", "", "swap for an Ojuny target: none, small or suspend")
+	espSize := set.String("esp-size", "", "ESP size for an Ojuny target")
+	encrypt := set.Bool("encrypt", false, "encrypt the Ojuny root partition with LUKS2")
+	diskPassphrase := set.String("disk-passphrase", "", "LUKS2 passphrase for an Ojuny target")
 	password := set.String("password", "", "consent password")
 	passwordStdin := set.Bool("password-stdin", false, "read the consent password from stdin")
 	mode := set.String("mode", "", "magic rollback mode: automatic or manual")
@@ -285,17 +297,29 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 		return nil
 	}
 	job, err := client.Deploy(ctx, id, httpapi.DeployRequest{
-		Repository:    *repository,
-		Branch:        *branch,
-		Host:          *host,
-		Disk:          *disk,
-		Account:       *account,
-		AdminKey:      *adminKey,
-		Firmware:      *firmware,
-		Password:      secret,
-		Mode:          *mode,
-		MagicRollback: magic,
-		Timeout:       *timeout,
+		Repository:     *repository,
+		Branch:         *branch,
+		Host:           *host,
+		Disk:           *disk,
+		Account:        *account,
+		AdminKey:       *adminKey,
+		Firmware:       *firmware,
+		Password:       secret,
+		Mode:           *mode,
+		MagicRollback:  magic,
+		Timeout:        *timeout,
+		User:           *user,
+		Fullname:       *fullname,
+		UserPassword:   *userPassword,
+		Shell:          *shell,
+		Timezone:       *timezone,
+		Locale:         *locale,
+		Keymap:         *keymap,
+		FileSystem:     *fileSystem,
+		Swap:           *swap,
+		ESPSize:        *espSize,
+		Encrypt:        *encrypt,
+		DiskPassphrase: *diskPassphrase,
 	})
 	if err != nil {
 		return err

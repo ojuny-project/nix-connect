@@ -28,6 +28,7 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/identity"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
+	"github.com/ojuny-project/nix-connect/internal/ojuny"
 	"github.com/ojuny-project/nix-connect/internal/pairing"
 	"github.com/ojuny-project/nix-connect/internal/registration"
 	"github.com/ojuny-project/nix-connect/internal/registry"
@@ -575,6 +576,42 @@ func (s *Service) RemoveTarget(ctx context.Context, fingerprint string) error {
 	}
 	s.Store.Trust.RemoveTarget(fingerprint)
 	return s.Store.SaveTrust()
+}
+
+func (s *Service) InspectFlake(ctx context.Context, request httpapi.FlakeInspectRequest) (httpapi.FlakeInfo, error) {
+	if err := s.requireLocal(ctx); err != nil {
+		return httpapi.FlakeInfo{}, err
+	}
+	repository := strings.TrimSpace(request.Repository)
+	if repository == "" {
+		return httpapi.FlakeInfo{}, errors.New("service: a repository is required")
+	}
+	directory, err := os.MkdirTemp("", "nix-connect-inspect-*")
+	if err != nil {
+		return httpapi.FlakeInfo{}, err
+	}
+	defer os.RemoveAll(directory)
+	preparer := &ojuny.Preparer{Runner: s.runner(), Git: "git"}
+	if err := preparer.Clone(ctx, repository, request.Branch, directory); err != nil {
+		return httpapi.FlakeInfo{}, fmt.Errorf("service: clone %s: %w", repository, err)
+	}
+	info := httpapi.FlakeInfo{Repository: repository}
+	ojunyApps := 0
+	for _, app := range []string{"prepare-repo", "regenerate-hardware"} {
+		if _, err := s.runner().Run(ctx, directory, nil, "nix", "eval", "--raw",
+			"path:"+directory+"#apps.x86_64-linux."+app+".program"); err == nil {
+			ojunyApps++
+		}
+	}
+	info.Ojuny = ojunyApps == 2
+	if output, err := s.runner().Run(ctx, directory, nil, "nix", "eval", "--json",
+		"path:"+directory+"#nixosConfigurations", "--apply", "x: builtins.attrNames x"); err == nil {
+		var hosts []string
+		if json.Unmarshal([]byte(firstLine(output)), &hosts) == nil {
+			info.Hosts = hosts
+		}
+	}
+	return info, nil
 }
 
 func (s *Service) Deploy(ctx context.Context, id string, request httpapi.DeployRequest) (string, error) {

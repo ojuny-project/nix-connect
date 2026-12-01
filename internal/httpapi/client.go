@@ -68,6 +68,12 @@ func (c *Client) Devices(ctx context.Context) ([]Device, error) {
 	return result, err
 }
 
+func (c *Client) InspectFlake(ctx context.Context, request FlakeInspectRequest) (FlakeInfo, error) {
+	var result FlakeInfo
+	err := c.do(ctx, http.MethodPost, "/v1/flake/inspect", request, &result)
+	return result, err
+}
+
 func (c *Client) ScanDiscovery(ctx context.Context) (int, error) {
 	var result struct {
 		Found int `json:"found"`

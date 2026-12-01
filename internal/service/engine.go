@@ -41,6 +41,17 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	if request.Disk == "" {
 		return errors.New("service: the target disk is required")
 	}
+	jobDirectory := s.Store.JobDir(jobID)
+	if err := os.MkdirAll(jobDirectory, 0o700); err != nil {
+		return err
+	}
+	source, err := s.cloneSource(ctx, jobDirectory, request.Repository, request.Branch)
+	if err != nil {
+		return err
+	}
+	if s.isOjunyTemplate(ctx, source) {
+		return s.runOjunyInstall(ctx, jobID, request, source)
+	}
 	account := request.Account
 	if account == "" {
 		account = s.Store.Config.Account
@@ -53,16 +64,9 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 		}
 		adminKey = key
 	}
-	jobDirectory := s.Store.JobDir(jobID)
-	if err := os.MkdirAll(jobDirectory, 0o700); err != nil {
-		return err
-	}
-	prepared, source, err := s.prepareSource(ctx, jobDirectory, request.Repository, request.Branch, request.Host, request.Disk, account, adminKey, request.Firmware)
+	prepared, err := s.prepareGenericSource(ctx, source, request.Host, request.Disk, account, adminKey, request.Firmware)
 	if err != nil {
 		return err
-	}
-	if prepared && s.hasRegenerateHardware(ctx, source) {
-		return s.runTemplateInstall(ctx, jobID, request, source, account)
 	}
 	targetURL := request.Repository
 	if prepared {
@@ -137,15 +141,7 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	return nil
 }
 
-func (s *Service) prepareSource(ctx context.Context, jobDirectory, repository, branch, host, disk, account, adminKey, firmware string) (bool, string, error) {
-	source := filepath.Join(jobDirectory, "source")
-	preparer := &ojuny.Preparer{Runner: s.runner(), Git: "git"}
-	if err := preparer.Clone(ctx, repository, branch, source); err != nil {
-		return false, "", fmt.Errorf("service: clone %s: %w", repository, err)
-	}
-	if _, err := os.Stat(filepath.Join(source, "flake.nix")); err != nil {
-		return false, "", fmt.Errorf("service: %s does not contain flake.nix", repository)
-	}
+func (s *Service) prepareGenericSource(ctx context.Context, source, host, disk, account, adminKey, firmware string) (bool, error) {
 	firmwareValue := "efi"
 	if firmware == "bios" {
 		firmwareValue = "bios"
@@ -164,101 +160,12 @@ func (s *Service) prepareSource(ctx context.Context, jobDirectory, repository, b
 	if _, err := s.runner().Run(ctx, source, nil, "nix", arguments...); err != nil {
 		// The flake may not use the Ojuny template and therefore not provide the
 		// preparation app. Fall back to the repository as it was cloned.
-		return false, source, nil
+		return false, nil
 	}
 	if _, err := os.Stat(filepath.Join(source, "flake.nix")); err != nil {
-		return false, "", fmt.Errorf("service: prepare remote repository removed flake.nix")
+		return false, fmt.Errorf("service: prepare remote repository removed flake.nix")
 	}
-	return true, source, nil
-}
-
-// hasRegenerateHardware reports whether the flake exposes the standardized
-// hardware regeneration app.
-func (s *Service) hasRegenerateHardware(ctx context.Context, source string) bool {
-	_, err := s.runner().Run(ctx, source, nil, "nix", "eval", "--raw",
-		"path:"+source+"#apps.x86_64-linux.regenerate-hardware.program")
-	return err == nil
-}
-
-// runTemplateInstall follows the standardized template installer: partition and
-// format the disk without disko, regenerate the hardware module against the
-// mounted root, then run nixos-install.
-func (s *Service) runTemplateInstall(ctx context.Context, jobID string, request httpapi.DeployRequest, source, account string) error {
-	root := s.InstallRoot
-	if root == "" {
-		root = "/mnt"
-	}
-	firmware := "efi"
-	if request.Firmware == "bios" {
-		firmware = "bios"
-	}
-	if _, err := s.JobManager.SetState(jobID, jobs.StateInstalling); err != nil {
-		return err
-	}
-	if _, err := s.JobManager.SetPhase(jobID, "partitioning "+request.Disk); err != nil {
-		return err
-	}
-	layout := deploy.DiskLayout{
-		Device: request.Disk,
-		EFI:    firmware == "efi",
-		Root:   root,
-	}
-	if err := layout.Prepare(ctx, s.runner()); err != nil {
-		return err
-	}
-	if _, err := s.JobManager.SetPhase(jobID, "regenerating hardware"); err != nil {
-		return err
-	}
-	arguments := []string{
-		"run", "path:" + source + "#regenerate-hardware", "--",
-		"--root", source,
-		"--target-root", root,
-		"--firmware", firmware,
-		"--boot-device", request.Disk,
-	}
-	if output, err := s.runner().Run(ctx, source, nil, "nix", arguments...); err != nil {
-		return fmt.Errorf("service: regenerate hardware: %w: %s", err, output)
-	}
-	if _, err := os.Stat(filepath.Join(source, ".git")); err == nil {
-		if output, err := s.runner().Run(ctx, source, nil, "git", "add", "-A"); err != nil {
-			return fmt.Errorf("service: stage regenerated hardware: %w: %s", err, output)
-		}
-	}
-	if _, err := s.JobManager.SetPhase(jobID, "nixos-install"); err != nil {
-		return err
-	}
-	installArguments := []string{"--flake", "path:" + source + "#" + request.Host, "--root", root, "--no-root-passwd"}
-	if output, err := s.runner().Run(ctx, source, nil, "nixos-install", installArguments...); err != nil {
-		return fmt.Errorf("service: nixos-install: %w: %s", err, output)
-	}
-	if _, err := os.Stat(filepath.Join(root, "etc", "NIXOS")); err != nil {
-		return fmt.Errorf("service: install did not write an installed system to %s: %w", root, err)
-	}
-	closure, _ := s.runner().Run(ctx, "", nil, "readlink", "-f", filepath.Join(root, "nix", "var", "nix", "profiles", "system"))
-	s.Store.Registration.Apply(request.Repository, request.Branch, request.Host, true, "", firstLine(closure))
-	if err := s.Store.SaveRegistration(); err != nil {
-		return err
-	}
-	home := filepath.Join(root, "home", account, "repos", "nix-flake")
-	if err := deploy.StageTree(source, home); err != nil {
-		return err
-	}
-	if _, err := s.JobManager.SetPhase(jobID, "staging"); err != nil {
-		return err
-	}
-	if _, err := s.JobManager.SetState(jobID, jobs.StateSucceeded); err != nil {
-		return err
-	}
-	if err := deploy.StageState(s.Store.Dir, root, jobID); err != nil {
-		return err
-	}
-	if _, err := s.JobManager.SetPhase(jobID, "rebooting"); err != nil {
-		return err
-	}
-	if output, err := s.runner().Run(ctx, "", nil, "systemctl", "reboot"); err != nil {
-		return fmt.Errorf("service: reboot: %w: %s", err, output)
-	}
-	return nil
+	return true, nil
 }
 
 func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISORequest) error {

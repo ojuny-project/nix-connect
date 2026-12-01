@@ -28,9 +28,30 @@ func TestDiskLayoutPartitionsAndMounts(t *testing.T) {
 		"--change-name=2:nix-connect-root",
 		"partprobe /dev/nvme0n1",
 		"mkfs.ext4 -F -L nixos /dev/disk/by-partlabel/nix-connect-root",
-		"mkfs.fat -F 32 -n BOOT /dev/disk/by-partlabel/nix-connect-boot",
+		"mkfs.fat -F 32 -n EFI /dev/disk/by-partlabel/nix-connect-boot",
 		"mount /dev/disk/by-partlabel/nix-connect-root",
 		"mount /dev/disk/by-partlabel/nix-connect-boot",
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q:\n%s", expected, joined)
+		}
+	}
+}
+
+func TestDiskLayoutBtrfsCreatesSubvolumes(t *testing.T) {
+	runner := &diskRunner{}
+	root := t.TempDir()
+	layout := DiskLayout{Device: "/dev/sda", EFI: true, Root: root, FileSystem: "btrfs"}
+	if err := layout.Prepare(context.Background(), runner); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	for _, expected := range []string{
+		"mkfs.btrfs -f -L nixos",
+		"btrfs subvolume create",
+		"mount -o subvol=@ /dev/disk/by-partlabel/nix-connect-root",
+		"mount -o subvol=@home",
+		"mount -o subvol=@nix",
 	} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("missing %q:\n%s", expected, joined)

@@ -32,6 +32,10 @@ func (f *fakeService) Devices(context.Context) []httpapi.Device {
 	return []httpapi.Device{{ID: "peer", ShortID: "peer-id", Hostname: "peer"}}
 }
 
+func (f *fakeService) InspectFlake(_ context.Context, request httpapi.FlakeInspectRequest) (httpapi.FlakeInfo, error) {
+	return httpapi.FlakeInfo{Repository: request.Repository, Ojuny: true, Hosts: []string{"host"}}, nil
+}
+
 func (f *fakeService) Register(context.Context, string, httpapi.RegisterRequest) error { return nil }
 func (f *fakeService) Unregister(context.Context, string, string) error                { return nil }
 

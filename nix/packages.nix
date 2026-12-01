@@ -4,24 +4,30 @@ let
   src = pkgs.lib.cleanSource ../.;
 
   runtimeTools = with pkgs; [
+    btrfs-progs
     coreutils
-    findutils
-    git
-    gnugrep
-    gnused
-    nix
-    openssh
-    pamtester
-    rsync
-    sudo
-    util-linux
+    cryptsetup
     deploy-rs
     disko
     dosfstools
     e2fsprogs
+    f2fs-tools
+    findutils
     gptfdisk
+    git
+    gnugrep
+    gnused
+    mkpasswd
+    nix
     nixos-anywhere
+    nixos-install-tools
+    openssh
+    pamtester
     parted
+    rsync
+    sudo
+    util-linux
+    xfsprogs
   ];
 
   wrapRuntime = ''

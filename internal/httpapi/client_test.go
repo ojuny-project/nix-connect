@@ -46,6 +46,10 @@ func (s *recordingService) Devices(context.Context) []Device {
 	return s.devices
 }
 
+func (s *recordingService) InspectFlake(_ context.Context, request FlakeInspectRequest) (FlakeInfo, error) {
+	return FlakeInfo{Repository: request.Repository, Ojuny: true, Hosts: []string{"host"}}, nil
+}
+
 func (s *recordingService) Register(_ context.Context, _ string, request RegisterRequest) error {
 	s.register = request
 	if s.failRegister {

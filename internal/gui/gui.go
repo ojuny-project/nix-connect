@@ -834,45 +834,6 @@ func (a *App) forEachSelected(run func(httpapi.Device) error, done string) {
 	}()
 }
 
-func (a *App) deploy() {
-	devices := a.selectedDevices()
-	if len(devices) == 0 {
-		a.showBanner("Select a device first.", true)
-		return
-	}
-	diskRequired := false
-	for _, device := range devices {
-		if device.Kind == "live" {
-			diskRequired = true
-		}
-	}
-	a.formDialog("Deploy", "Deploy evaluates the selected flake and activates it on every selected device. A live device is repartitioned and installed; an installed device is switched with deploy-rs. The same values are used for every selected device.", []formField{
-		{"Flake URL", "", false, true, "Git URL of the flake, or a path: URL for a local flake."},
-		{"Branch", "main", false, true, "Git branch to evaluate."},
-		{"Hostname", "host", false, true, "nixosConfigurations.<hostname> in the flake."},
-		{"Disk", "", false, diskRequired, "Target disk for live installs. Leave empty for installed devices."},
-		{"Account", "", false, false, "Login account on the target. Empty uses the configured account."},
-		{"Password", "", true, false, "Sudo password for the target account, used only for the consent gate."},
-		{"Firmware", "efi", false, false, "Boot firmware for live installs: efi or bios."},
-	}, func(values []string) error {
-		a.forEachSelected(func(device httpapi.Device) error {
-			ctx, cancel := a.withTimeout(30)
-			defer cancel()
-			_, err := a.client.Deploy(ctx, device.ID, httpapi.DeployRequest{
-				Repository: values[0],
-				Branch:     values[1],
-				Host:       values[2],
-				Disk:       values[3],
-				Account:    values[4],
-				Password:   values[5],
-				Firmware:   values[6],
-			})
-			return err
-		}, "deploy accepted")
-		return nil
-	})
-}
-
 func (a *App) update() {
 	devices := a.selectedDevices()
 	if len(devices) == 0 {

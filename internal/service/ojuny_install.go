@@ -1,0 +1,310 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/ojuny-project/nix-connect/internal/deploy"
+	"github.com/ojuny-project/nix-connect/internal/httpapi"
+	"github.com/ojuny-project/nix-connect/internal/jobs"
+	"github.com/ojuny-project/nix-connect/internal/ojuny"
+)
+
+const cloneRelativePath = "repos/nix-flake"
+
+// isOjunyTemplate reports whether the flake exposes the standardized Ojuny
+// preparation apps. A template always provides both.
+func (s *Service) isOjunyTemplate(ctx context.Context, source string) bool {
+	return s.hasFlakeApp(ctx, source, "prepare-repo") && s.hasFlakeApp(ctx, source, "regenerate-hardware")
+}
+
+func (s *Service) hasFlakeApp(ctx context.Context, source, name string) bool {
+	_, err := s.runner().Run(ctx, source, nil, "nix", "eval", "--raw",
+		"path:"+source+"#apps.x86_64-linux."+name+".program")
+	return err == nil
+}
+
+func (s *Service) cloneSource(ctx context.Context, jobDirectory, repository, branch string) (string, error) {
+	source := filepath.Join(jobDirectory, "source")
+	preparer := &ojuny.Preparer{Runner: s.runner(), Git: "git"}
+	if err := preparer.Clone(ctx, repository, branch, source); err != nil {
+		return "", fmt.Errorf("service: clone %s: %w", repository, err)
+	}
+	if _, err := os.Stat(filepath.Join(source, "flake.nix")); err != nil {
+		return "", fmt.Errorf("service: %s does not contain flake.nix", repository)
+	}
+	return source, nil
+}
+
+func (s *Service) installRoot() string {
+	if s.InstallRoot != "" {
+		return s.InstallRoot
+	}
+	return "/mnt"
+}
+
+// hashPassword mirrors the Calamares Ojuny module: the plaintext never reaches
+// the target repository, only a yescrypt (or sha-512) hash.
+func (s *Service) hashPassword(ctx context.Context, password string) (string, error) {
+	if password == "" {
+		return "!", nil
+	}
+	for _, method := range []string{"yescrypt", "sha-512"} {
+		output, err := s.runner().Run(ctx, "", nil, "mkpasswd", "-m", method, "--", password)
+		if err == nil && strings.TrimSpace(output) != "" {
+			return strings.TrimSpace(output), nil
+		}
+	}
+	return "", errors.New("service: mkpasswd failed")
+}
+
+// stateVersion mirrors the Calamares installer: the release of the live
+// system, not a hard-coded value.
+func stateVersion() string {
+	data, err := os.ReadFile("/etc/os-release")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(line, "VERSION_ID=") {
+			continue
+		}
+		value := strings.Trim(strings.TrimPrefix(line, "VERSION_ID="), `"`)
+		parts := strings.SplitN(value, ".", 3)
+		if len(parts) >= 2 {
+			return parts[0] + "." + parts[1]
+		}
+		return value
+	}
+	return ""
+}
+
+// runOjunyInstall is the remote equivalent of the Calamares Ojuny module:
+// prepare-repo writes the user, host and hardware modules, regenerate-hardware
+// records the real disks, then nixos-install writes the system.
+func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request httpapi.DeployRequest, source string) error {
+	root := s.installRoot()
+	username := request.User
+	if username == "" {
+		username = request.Account
+	}
+	if username == "" {
+		username = s.Store.Config.Account
+	}
+	if username == "" {
+		return errors.New("service: a user name is required")
+	}
+	hashed, err := s.hashPassword(ctx, request.UserPassword)
+	if err != nil {
+		return err
+	}
+	fullname := request.Fullname
+	if fullname == "" {
+		fullname = username
+	}
+	if _, err := s.JobManager.SetState(jobID, jobs.StateInstalling); err != nil {
+		return err
+	}
+	if _, err := s.JobManager.SetPhase(jobID, "partitioning "+request.Disk); err != nil {
+		return err
+	}
+	firmware := request.Firmware
+	if firmware != "bios" {
+		firmware = "efi"
+	}
+	layout := deploy.DiskLayout{
+		Device:     request.Disk,
+		EFI:        firmware == "efi",
+		Root:       root,
+		FileSystem: request.FileSystem,
+		Swap:       request.Swap,
+		ESPSize:    request.ESPSize,
+		Encrypt:    request.Encrypt,
+		Passphrase: request.DiskPassphrase,
+	}
+	if err := layout.Prepare(ctx, s.runner()); err != nil {
+		return err
+	}
+	extraFile := ""
+	if bootConfig := layout.BootConfig(); bootConfig != "" {
+		extraFile = filepath.Join(s.Store.JobDir(jobID), "extra-boot-config.nix")
+		if err := os.WriteFile(extraFile, []byte(bootConfig+"\n"), 0o600); err != nil {
+			return err
+		}
+	}
+	if _, err := s.JobManager.SetPhase(jobID, "preparing template"); err != nil {
+		return err
+	}
+	arguments := []string{
+		"run", "path:" + source + "#prepare-repo", "--",
+		"--root", source,
+		"--username", username,
+		"--fullname", fullname,
+		"--hashed-password", hashed,
+		"--hostname", request.Host,
+		"--clone-relative", cloneRelativePath,
+		"--force",
+		"--non-interactive",
+	}
+	if version := stateVersion(); version != "" {
+		arguments = append(arguments, "--state-version", version)
+	}
+	if request.Shell != "" {
+		arguments = append(arguments, "--shell", request.Shell)
+	}
+	if request.Timezone != "" {
+		arguments = append(arguments, "--timezone", request.Timezone)
+	}
+	if request.Locale != "" {
+		arguments = append(arguments, "--locale", request.Locale)
+	}
+	if request.Keymap != "" {
+		arguments = append(arguments, "--keymap", request.Keymap)
+	}
+	if output, err := s.runner().Run(ctx, source, nil, "nix", arguments...); err != nil {
+		return fmt.Errorf("service: prepare-repo: %w: %s", err, output)
+	}
+	if _, err := s.JobManager.SetPhase(jobID, "regenerating hardware"); err != nil {
+		return err
+	}
+	hardwareArguments := []string{
+		"run", "path:" + source + "#regenerate-hardware", "--",
+		"--root", source,
+		"--target-root", root,
+		"--firmware", firmware,
+		"--boot-device", request.Disk,
+	}
+	if extraFile != "" {
+		hardwareArguments = append(hardwareArguments, "--extra-boot-config", extraFile)
+	}
+	if output, err := s.runner().Run(ctx, source, nil, "nix", hardwareArguments...); err != nil {
+		return fmt.Errorf("service: regenerate hardware: %w: %s", err, output)
+	}
+	if _, err := os.Stat(filepath.Join(source, ".git")); err == nil {
+		if output, err := s.runner().Run(ctx, source, nil, "git", "add", "-A"); err != nil {
+			return fmt.Errorf("service: stage regenerated hardware: %w: %s", err, output)
+		}
+		commit := []string{"-c", "user.name=Ojuny Installer", "-c", "user.email=installer@ojuny.local",
+			"commit", "-qm", "Prepare the custom template for this machine", "--allow-empty"}
+		if output, err := s.runner().Run(ctx, source, nil, "git", commit...); err != nil {
+			return fmt.Errorf("service: commit the prepared template: %w: %s", err, output)
+		}
+	}
+	if _, err := s.JobManager.SetPhase(jobID, "building system"); err != nil {
+		return err
+	}
+	systemPath, err := s.buildPath(ctx, source, request.Host)
+	if err != nil {
+		return err
+	}
+	if _, err := s.JobManager.SetPhase(jobID, "nixos-install"); err != nil {
+		return err
+	}
+	installArguments := []string{
+		"--no-root-passwd",
+		"--root", root,
+		"--system", systemPath,
+		"--option", "require-sigs", "false",
+		"--option", "build-dir", "/nix/var/nix/builds",
+	}
+	if output, err := s.runner().Run(ctx, source, nil, "nixos-install", installArguments...); err != nil {
+		return fmt.Errorf("service: nixos-install: %w: %s", err, output)
+	}
+	if _, err := os.Stat(filepath.Join(root, "etc", "NIXOS")); err != nil {
+		return fmt.Errorf("service: install did not write an installed system to %s: %w", root, err)
+	}
+	if err := s.runBootorder(ctx, jobID, source, root); err != nil {
+		s.JobManager.AppendLog(jobID, "bootorder: "+err.Error())
+	}
+	s.Store.Registration.Apply(request.Repository, request.Branch, request.Host, true, "", systemPath)
+	if err := s.Store.SaveRegistration(); err != nil {
+		return err
+	}
+	home := filepath.Join(root, "home", username)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return err
+	}
+	if err := deploy.StageTree(source, filepath.Join(home, cloneRelativePath)); err != nil {
+		return err
+	}
+	if err := writeGUIState(home, username, request.Host, request.Shell); err != nil {
+		return err
+	}
+	// nixos-install runs home-manager as root, so the home tree can contain
+	// root-owned files. Hand it back to the first user, as the installer does.
+	if output, err := s.runner().Run(ctx, "", nil, "chown", "-R", "1000:100", home); err != nil {
+		return fmt.Errorf("service: fix home ownership: %w: %s", err, output)
+	}
+	if _, err := s.JobManager.SetPhase(jobID, "staging"); err != nil {
+		return err
+	}
+	if _, err := s.JobManager.SetState(jobID, jobs.StateSucceeded); err != nil {
+		return err
+	}
+	if err := deploy.StageState(s.Store.Dir, root, jobID); err != nil {
+		return err
+	}
+	if _, err := s.JobManager.SetPhase(jobID, "rebooting"); err != nil {
+		return err
+	}
+	if output, err := s.runner().Run(ctx, "", nil, "systemctl", "reboot"); err != nil {
+		return fmt.Errorf("service: reboot: %w: %s", err, output)
+	}
+	return nil
+}
+
+// writeGUIState writes the same nix-settings-gui configuration the Calamares
+// module writes, so a remotely installed target behaves like an ISO install.
+func writeGUIState(home, username, host, shell string) error {
+	if shell == "" {
+		shell = "bash"
+	}
+	directory := filepath.Join(home, ".config", "nix-settings-gui")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return err
+	}
+	runtimeClone := filepath.Join("/home", username, cloneRelativePath)
+	payload := map[string]any{
+		"flake_path":       runtimeClone,
+		"terminal_command": "ghostty -e " + shell + " -c",
+		"rebuild_command": "sudo echo \"starting rebuild\"; sudo nixos-rebuild switch --flake " +
+			runtimeClone + "#" + host +
+			" |& nom; echo \"finished build, press any button to close the window\"; read -n 1",
+		"reload_dms_on_rebuild": true,
+	}
+	data, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(directory, "config.json"), append(data, '\n'), 0o644)
+}
+
+// runBootorder snapshots the firmware boot order before the install and
+// installs the new entry after it, using the template's own app.
+func (s *Service) runBootorder(ctx context.Context, jobID, source, root string) error {
+	if !s.hasFlakeApp(ctx, source, "ojuny-bootorder") {
+		return nil
+	}
+	bootMount := filepath.Join(root, "boot")
+	previous := filepath.Join(s.Store.JobDir(jobID), "bootorder.txt")
+	snapshot, err := s.runner().Run(ctx, source, []string{"OJUNY_BOOTORDER_MODE=snapshot"}, "nix", "run", "path:"+source+"#ojuny-bootorder")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(previous, []byte(snapshot), 0o600); err != nil {
+		return err
+	}
+	environment := []string{
+		"OJUNY_BOOTORDER_MODE=install",
+		"OJUNY_BOOT_MOUNT=" + bootMount,
+		"OJUNY_RECOVERY_ENABLED=true",
+		"OJUNY_BOOTORDER_PREVIOUS=" + previous,
+	}
+	_, err = s.runner().Run(ctx, source, environment, "nix", "run", "path:"+source+"#ojuny-bootorder")
+	return err
+}

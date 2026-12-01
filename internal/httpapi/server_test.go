@@ -60,6 +60,10 @@ func (f *fakeService) Devices(ctx context.Context) []Device {
 	return f.devices
 }
 
+func (f *fakeService) InspectFlake(ctx context.Context, request FlakeInspectRequest) (FlakeInfo, error) {
+	return FlakeInfo{Repository: request.Repository, Ojuny: true, Hosts: []string{"host"}}, nil
+}
+
 func (f *fakeService) Register(ctx context.Context, id string, request RegisterRequest) error {
 	return nil
 }

@@ -104,6 +104,18 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]int{"found": scanner.ScanDiscovery(r.Context())})
 	})
+	mux.HandleFunc("POST /v1/flake/inspect", func(w http.ResponseWriter, r *http.Request) {
+		var request FlakeInspectRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		info, err := s.service.InspectFlake(r.Context(), request)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, info)
+	})
 	mux.HandleFunc("POST /v1/devices/{id}/register", func(w http.ResponseWriter, r *http.Request) {
 		var request RegisterRequest
 		if !decode(w, r, &request) {
