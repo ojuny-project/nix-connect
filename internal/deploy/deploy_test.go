@@ -77,57 +77,40 @@ func TestWaitForCanaryTimesOut(t *testing.T) {
 
 func TestWrapperContainsTargetSettings(t *testing.T) {
 	spec := WrapperSpec{
-		TargetURL:    "https://example.invalid/flake",
-		Host:         "workstation",
-		System:       "x86_64-linux",
-		Account:      "alice",
-		DiskDevice:   "/dev/disk/by-id/disk",
-		FirmwareEFI:  true,
-		IncludeDisko: true,
+		TargetURL: "https://example.invalid/flake",
+		Host:      "workstation",
+		System:    "x86_64-linux",
+		Account:   "alice",
 	}
 	wrapper := InstallWrapper(spec)
-	for _, expected := range []string{"workstation", "alice", "x86_64-linux", "disko.nixosModules.disko"} {
+	for _, expected := range []string{"workstation", "alice", "x86_64-linux", "deploy-rs"} {
 		if !strings.Contains(wrapper, expected) {
 			t.Fatalf("wrapper is missing %q:\n%s", expected, wrapper)
 		}
 	}
-	disko := DiskoModule(spec)
-	if !strings.Contains(disko, "/dev/disk/by-id/disk") || !strings.Contains(disko, "systemd-boot") {
-		t.Fatalf("unexpected disko module:\n%s", disko)
-	}
-	for _, expected := range []string{
-		`fileSystems = lib.mkForce`,
-		`/dev/disk/by-partlabel/disk-main-root`,
-		`swapDevices = lib.mkForce`,
-		`/dev/disk/by-partlabel/disk-main-ESP`,
-	} {
-		if !strings.Contains(disko, expected) {
-			t.Fatalf("the disko layout does not override the target filesystems (%q):\n%s", expected, disko)
-		}
+	if strings.Contains(wrapper, "disko") {
+		t.Fatalf("the wrapper still injects a disk layout:\n%s", wrapper)
 	}
 }
 
 func TestWriteWrapper(t *testing.T) {
 	dir := t.TempDir()
 	spec := WrapperSpec{
-		TargetURL:    "https://example.invalid/flake",
-		Host:         "host",
-		System:       "x86_64-linux",
-		Account:      "alice",
-		DiskDevice:   "/dev/sda",
-		FirmwareEFI:  true,
-		IncludeDisko: true,
+		TargetURL: "https://example.invalid/flake",
+		Host:      "host",
+		System:    "x86_64-linux",
+		Account:   "alice",
 	}
 	if err := WriteWrapper(dir, spec, true); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"flake.nix", "disko.nix"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := os.Stat(filepath.Join(dir, "flake.nix")); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "admin-key.nix")); !os.IsNotExist(err) {
-		t.Fatal("install wrapper wrote an administrator key module")
+	for _, name := range []string{"disko.nix", "admin-key.nix"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("the install wrapper wrote %s", name)
+		}
 	}
 }
 

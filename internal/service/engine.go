@@ -74,13 +74,10 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	}
 	targetURL = deploy.FlakeReference(targetURL)
 	spec := deploy.WrapperSpec{
-		TargetURL:    targetURL,
-		Host:         request.Host,
-		System:       "x86_64-linux",
-		Account:      account,
-		DiskDevice:   request.Disk,
-		FirmwareEFI:  request.Firmware != "bios",
-		IncludeDisko: !prepared,
+		TargetURL: targetURL,
+		Host:      request.Host,
+		System:    "x86_64-linux",
+		Account:   account,
 	}
 	if err := deploy.WriteWrapper(jobDirectory, spec, true); err != nil {
 		return err
@@ -327,11 +324,10 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 		return err
 	}
 	spec := deploy.WrapperSpec{
-		TargetURL:    deploy.FlakeReference(repository),
-		Host:         host,
-		System:       "x86_64-linux",
-		Account:      account,
-		IncludeDisko: false,
+		TargetURL: deploy.FlakeReference(repository),
+		Host:      host,
+		System:    "x86_64-linux",
+		Account:   account,
 	}
 	if err := deploy.WriteWrapper(jobDirectory, spec, false); err != nil {
 		return err

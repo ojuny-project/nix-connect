@@ -2,8 +2,6 @@ package ojuny
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -17,38 +15,6 @@ func (f *fakeRunner) Run(ctx context.Context, dir string, env []string, name str
 	key := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, key)
 	return f.output[key], nil
-}
-
-func TestWriteModules(t *testing.T) {
-	dir := t.TempDir()
-	preparer := &Preparer{Runner: &fakeRunner{}}
-	files, err := preparer.Prepare(context.Background(), dir, Options{
-		Hostname:    "host",
-		Account:     "alice",
-		DiskDevice:  "/dev/disk/by-id/disk",
-		FirmwareEFI: true,
-		AdminKey:    "ssh-ed25519 AAAA",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) != 3 {
-		t.Fatalf("unexpected files %v", files)
-	}
-	hardware, err := os.ReadFile(filepath.Join(dir, "modules", "00-hardware.nix"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(hardware), "/dev/disk/by-id/disk") {
-		t.Fatal("hardware module is missing the disk")
-	}
-	user, err := os.ReadFile(filepath.Join(dir, "modules", "00-user.nix"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(user), "ssh-ed25519 AAAA") {
-		t.Fatal("user module is missing the admin key")
-	}
 }
 
 func TestCloneCommitPush(t *testing.T) {
@@ -98,28 +64,6 @@ func TestPublishPushes(t *testing.T) {
 	preparer := &Preparer{Runner: runner}
 	if err := preparer.Publish(context.Background(), t.TempDir(), "https://example.invalid/new", "main"); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestPrepareCommand(t *testing.T) {
-	runner := &fakeRunner{}
-	preparer := &Preparer{Runner: runner, PrepareCommand: []string{"prepare-repo"}}
-	if _, err := preparer.Prepare(context.Background(), t.TempDir(), Options{
-		Hostname:    "host",
-		Account:     "alice",
-		DiskDevice:  "/dev/disk/by-id/disk",
-		FirmwareEFI: true,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if len(runner.calls) != 1 {
-		t.Fatalf("unexpected calls %v", runner.calls)
-	}
-	call := runner.calls[0]
-	for _, expected := range []string{"prepare-repo", "--root", "--hostname host", "--username alice", "--disk /dev/disk/by-id/disk", "--firmware efi"} {
-		if !strings.Contains(call, expected) {
-			t.Fatalf("call %q is missing %q", call, expected)
-		}
 	}
 }
 

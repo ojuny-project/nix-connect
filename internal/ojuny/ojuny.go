@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -14,19 +12,9 @@ type Runner interface {
 	Run(ctx context.Context, dir string, env []string, name string, args ...string) (string, error)
 }
 
-type Options struct {
-	Hostname     string
-	Account      string
-	DiskDevice   string
-	FirmwareEFI  bool
-	AdminKey     string
-	StateVersion string
-}
-
 type Preparer struct {
-	Runner         Runner
-	Git            string
-	PrepareCommand []string
+	Runner Runner
+	Git    string
 }
 
 func (p *Preparer) Clone(ctx context.Context, url, branch, dir string) error {
@@ -49,131 +37,6 @@ func (p *Preparer) BackupRef(ctx context.Context, dir, jobID string) (string, er
 		return "", fmt.Errorf("ojuny: backup ref: %w: %s", err, output)
 	}
 	return ref, nil
-}
-
-func (p *Preparer) Prepare(ctx context.Context, dir string, options Options) ([]string, error) {
-	if len(p.PrepareCommand) > 0 {
-		args := append([]string(nil), p.PrepareCommand[1:]...)
-		args = append(args, "--root", dir, "--hostname", options.Hostname, "--username", options.Account, "--disk", options.DiskDevice)
-		if options.FirmwareEFI {
-			args = append(args, "--firmware", "efi")
-		} else {
-			args = append(args, "--firmware", "bios")
-		}
-		if output, err := p.Runner.Run(ctx, dir, nil, p.PrepareCommand[0], args...); err != nil {
-			return nil, fmt.Errorf("ojuny: prepare: %w: %s", err, output)
-		}
-		return nil, nil
-	}
-	return p.writeModules(dir, options)
-}
-
-func (p *Preparer) writeModules(dir string, options Options) ([]string, error) {
-	modules := filepath.Join(dir, "modules")
-	if err := os.MkdirAll(modules, 0o700); err != nil {
-		return nil, err
-	}
-	hardwarePath := filepath.Join(modules, "00-hardware.nix")
-	userPath := filepath.Join(modules, "00-user.nix")
-	importsPath := filepath.Join(modules, "00-imports.nix")
-
-	hardware := fmt.Sprintf(`{ self, inputs, ... }:
-{
-  flake.modules.nixos.system-hardware = { lib, ... }:
-  {
-    imports = [ inputs.disko.nixosModules.disko ];
-
-    boot.initrd.availableKernelModules = [
-      "ahci"
-      "dm_mod"
-      "hid_generic"
-      "nvme"
-      "sd_mod"
-      "sr_mod"
-      "usb_storage"
-      "usbhid"
-      "xhci_pci"
-    ];
-
-    disko.devices.disk.main = {
-      device = %q;
-      type = "disk";
-      content = {
-        type = "gpt";
-        partitions = {
-          boot = { size = "1M"; type = "EF02"; priority = 1; };
-          ESP = {
-            size = "1G";
-            type = "EF00";
-            priority = 2;
-            content = {
-              type = "filesystem";
-              format = "vfat";
-              mountpoint = "/boot";
-              mountOptions = [ "umask=0077" ];
-            };
-          };
-          root = {
-            size = "100%%";
-            priority = 4;
-            content = {
-              type = "filesystem";
-              format = "ext4";
-              mountpoint = "/";
-            };
-          };
-        };
-      };
-    };
-
-    boot.loader.systemd-boot.enable = lib.mkForce %t;
-    boot.loader.efi.canTouchEfiVariables = lib.mkForce %t;
-    boot.loader.grub.enable = lib.mkForce %t;
-    boot.loader.grub.devices = lib.mkIf %t [ %q ];
-    boot.loader.grub.efiSupport = lib.mkForce %t;
-    boot.loader.grub.efiInstallAsRemovable = lib.mkForce %t;
-
-    ojuny.network.deploy-rs.enable = lib.mkDefault true;
-    nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
-  };
-}
-`, options.DiskDevice, options.FirmwareEFI, options.FirmwareEFI, !options.FirmwareEFI, !options.FirmwareEFI, options.DiskDevice, options.FirmwareEFI, options.FirmwareEFI)
-
-	user := fmt.Sprintf(`{ self, inputs, ... }:
-{
-  flake.modules.nixos.users = { ... }:
-  {
-    users.users.%q = {
-      isNormalUser = true;
-      extraGroups = [ "wheel" "networkmanager" ];
-      openssh.authorizedKeys.keys = [ %q ];
-    };
-  };
-}
-`, options.Account, options.AdminKey)
-
-	imports := fmt.Sprintf(`{ self, ... }:
-{
-  flake.modules.nixos.host-imports = { ... }:
-  {
-    imports = [
-      self.modules.nixos.system-hardware
-      self.modules.nixos.users
-    ];
-  };
-}
-`)
-
-	for path, content := range map[string]string{
-		hardwarePath: hardware,
-		userPath:     user,
-		importsPath:  imports,
-	} {
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			return nil, err
-		}
-	}
-	return []string{hardwarePath, userPath, importsPath}, nil
 }
 
 func (p *Preparer) Commit(ctx context.Context, dir, message string) error {
