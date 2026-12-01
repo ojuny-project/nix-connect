@@ -51,6 +51,7 @@ type deployWizard struct {
 	targetDisks      []httpapi.Disk
 	targetFirmware   string
 	targetHostname   string
+	targetModel      string
 	targetError      string
 
 	host      *gtk.DropDown
@@ -289,6 +290,7 @@ func (w *deployWizard) detect() {
 		if device.Kind == "live" {
 			liveDevice = device.ID
 			w.targetHostname = device.Hostname
+			w.targetModel = device.Model
 			break
 		}
 	}
@@ -576,9 +578,9 @@ func (w *deployWizard) buildDiskPicker(box *gtk.Box) {
 	if w.targetError != "" {
 		hint = "Could not read the target disks: " + w.targetError
 	} else if len(eligible) == 1 {
-		hint = "Detected on " + w.targetHostname + ". One whole disk is available."
+		hint = "Detected on " + w.targetName() + ". One whole disk is available."
 	} else if len(eligible) > 1 {
-		hint = "Detected on " + w.targetHostname + ". The live USB is excluded."
+		hint = "Detected on " + w.targetName() + ". The live USB is excluded."
 	}
 	w.diskPicker = wizardDropDown(box, "Disk", labels, hint)
 
@@ -623,6 +625,13 @@ func (w *deployWizard) selectedDiskIndex() int {
 		return -1
 	}
 	return int(w.diskPicker.Selected())
+}
+
+func (w *deployWizard) targetName() string {
+	if w.targetModel != "" {
+		return w.targetModel
+	}
+	return fallback(w.targetHostname, "the target")
 }
 
 func (w *deployWizard) diskValue() string {

@@ -401,7 +401,7 @@ func (a *App) openTrust() {
 	root.Append(tableScroll(managerList))
 
 	root.Append(tableTitle("Managed devices"))
-	targetHeader := tableHeader([]string{"FINGERPRINT", "HOST", "ADDRESS", "ADDED"})
+	targetHeader := tableHeader([]string{"FINGERPRINT", "HOST", "MODEL", "ADDRESS", "ADDED"})
 	root.Append(targetHeader)
 	targetList := gtk.NewListBox()
 	targetList.SetSelectionMode(gtk.SelectionSingle)
@@ -757,11 +757,12 @@ func targetRow(target trust.Target) *gtk.ListBoxRow {
 	}{
 		{target.Fingerprint, "nc-mono"},
 		{fallback(target.Hostname, "-"), ""},
+		{fallback(target.Model, "-"), ""},
 		{fallback(target.Address, "-"), ""},
 		{target.AddedAt.Local().Format("2006-01-02 15:04"), ""},
 	}
 	row := gridRow(values)
-	row.SetTooltipText(target.Fingerprint + "\n" + fallback(target.Hostname, "-") + "\n" + fallback(target.Address, "-"))
+	row.SetTooltipText(target.Fingerprint + "\n" + fallback(target.Hostname, "-") + "\n" + fallback(target.Model, "-") + "\n" + fallback(target.Address, "-"))
 	return row
 }
 

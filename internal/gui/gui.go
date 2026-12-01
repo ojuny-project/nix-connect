@@ -218,7 +218,7 @@ func (a *App) buildDevicePanel() gtk.Widgetter {
 	header.SetColumnHomogeneous(true)
 	header.SetMarginStart(6)
 	header.SetMarginEnd(6)
-	columns := []string{"HOST", "ID", "ADDRESS", "KIND", "STATE", "STATUS"}
+	columns := []string{"HOST", "MODEL", "ID", "ADDRESS", "KIND", "STATE", "STATUS"}
 	for index, column := range columns {
 		label := gtk.NewLabel(column)
 		label.AddCSSClass("nc-table-header")
@@ -430,6 +430,9 @@ func (a *App) refreshHeader() {
 	if a.model.Status.ShortID != "" {
 		host += "  " + a.model.Status.ShortID
 	}
+	if a.model.Status.Model != "" {
+		host += "  " + a.model.Status.Model
+	}
 	a.headerHost.SetText(host)
 }
 
@@ -460,6 +463,7 @@ func (a *App) deviceRow(device httpapi.Device) *gtk.ListBoxRow {
 		class string
 	}{
 		{fallback(device.Hostname, "-"), ""},
+		{fallback(device.Model, "-"), ""},
 		{deviceShortID(device), "nc-mono"},
 		{deviceAddress(device), ""},
 		{deviceKind(device), ""},
@@ -524,8 +528,9 @@ func (a *App) deviceRow(device httpapi.Device) *gtk.ListBoxRow {
 	})
 	row.AddController(click)
 	row.SetTooltipText(fmt.Sprintf(
-		"%s\nID: %s\nAddress: %s\nKind: %s\nRegistered: %t\nManaged: %t",
+		"%s\nModel: %s\nID: %s\nAddress: %s\nKind: %s\nRegistered: %t\nManaged: %t",
 		fallback(device.Hostname, "-"),
+		fallback(device.Model, "-"),
 		device.ID,
 		deviceAddress(device),
 		deviceKind(device),
@@ -565,6 +570,7 @@ func (a *App) refreshStatus() {
 
 		section(a.statusBox, "Selected device")
 		field(a.statusBox, "Hostname", fallback(device.Hostname, "-"), "")
+		field(a.statusBox, "Model", fallback(device.Model, "-"), "")
 		field(a.statusBox, "ID", device.ID, "nc-mono")
 		field(a.statusBox, "Short ID", deviceShortID(device), "nc-mono")
 		field(a.statusBox, "Address", deviceAddress(device), "")
@@ -603,6 +609,7 @@ func (a *App) refreshStatus() {
 		kind = deviceKind(self)
 	}
 	field(a.statusBox, "Address", address, "")
+	field(a.statusBox, "Model", fallback(a.model.Status.Model, "-"), "")
 	field(a.statusBox, "Kind", kind, "")
 	field(a.statusBox, "Info port", fmt.Sprintf("%d", a.model.Status.InfoPort), "")
 	field(a.statusBox, "Control port", fmt.Sprintf("%d", a.model.Status.ControlPort), "")

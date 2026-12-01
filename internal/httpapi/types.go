@@ -15,6 +15,7 @@ type Status struct {
 	ID            string                    `json:"id"`
 	ShortID       string                    `json:"shortId"`
 	Hostname      string                    `json:"hostname"`
+	Model         string                    `json:"model,omitempty"`
 	InfoPort      int                       `json:"infoPort"`
 	ControlPort   int                       `json:"controlPort"`
 	Account       string                    `json:"account,omitempty"`
@@ -30,6 +31,7 @@ type Device struct {
 	ID         string    `json:"id"`
 	ShortID    string    `json:"shortId"`
 	Hostname   string    `json:"hostname"`
+	Model      string    `json:"model,omitempty"`
 	Address    string    `json:"address,omitempty"`
 	Kind       string    `json:"kind,omitempty"`
 	Job        string    `json:"job,omitempty"`

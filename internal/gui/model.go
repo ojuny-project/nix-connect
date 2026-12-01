@@ -161,7 +161,7 @@ func (m *Model) ActiveJobs() (int, *jobs.Job) {
 func (m *Model) Signature() string {
 	var builder strings.Builder
 	for _, device := range m.Devices {
-		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%t:%t:%t:%s;", device.ID, device.Hostname, device.Address, device.Kind, device.Managed, device.Online, device.Registered, device.Job)
+		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%s:%t:%t:%t:%s;", device.ID, device.Hostname, device.Model, device.Address, device.Kind, device.Managed, device.Online, device.Registered, device.Job)
 	}
 	for _, job := range m.Jobs {
 		fmt.Fprintf(&builder, "j:%s:%s:%s:%s:%d;", job.ID, job.Kind, job.State, job.Phase, job.Updated.UnixNano())
@@ -180,7 +180,7 @@ func (m *Model) Signature() string {
 	}
 	record := m.Status.Registration
 	fmt.Fprintf(&builder, "r:%s:%s:%s:%t:%s;", record.Repository, record.Branch, record.Host, record.UpdatesAllowed, record.InstallMode)
-	fmt.Fprintf(&builder, "s:%s:%s:%s:%d:%d:%d;", m.Status.Hostname, m.Status.SelectedKey, m.Status.Account, m.Status.Peers, m.Status.Managers, m.Status.Targets)
+	fmt.Fprintf(&builder, "s:%s:%s:%s:%s:%d:%d:%d;", m.Status.Hostname, m.Status.Model, m.Status.SelectedKey, m.Status.Account, m.Status.Peers, m.Status.Managers, m.Status.Targets)
 	return builder.String()
 }
 

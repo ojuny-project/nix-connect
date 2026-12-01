@@ -138,6 +138,7 @@ func run() error {
 	if err != nil {
 		hostname = "unknown"
 	}
+	model := service.ModelName()
 
 	agentServer, err := agent.Start(*agentSocket, store.ManagementPrivateKeys())
 	if err != nil {
@@ -172,6 +173,7 @@ func run() error {
 		AgentSocket:  *agentSocket,
 		Version:      version,
 		Hostname:     hostname,
+		Model:        model,
 		DiscoveryTTL: discoveryTTL,
 	}
 	core.DeployFunc = core.RunDeploy
@@ -192,7 +194,7 @@ func run() error {
 	defer stop()
 
 	infoHandler := func(w http.ResponseWriter, r *http.Request) {
-		payload := buildInfo(store, jobManager, hostname, version)
+		payload := buildInfo(store, jobManager, hostname, model, version)
 		data, err := payload.Encode(store.Identity.Private)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -258,7 +260,7 @@ func run() error {
 	return nil
 }
 
-func buildInfo(store *state.Store, manager *jobs.Manager, hostname, version string) info.Payload {
+func buildInfo(store *state.Store, manager *jobs.Manager, hostname, model, version string) info.Payload {
 	capabilities := []string{"ssh", "deploy", "update"}
 	if store.Config.MagicRollback.Enable {
 		capabilities = append(capabilities, "magic-rollback")
@@ -275,6 +277,7 @@ func buildInfo(store *state.Store, manager *jobs.Manager, hostname, version stri
 		ID:           store.Identity.Fingerprint(),
 		Version:      info.Version,
 		Hostname:     hostname,
+		Model:        model,
 		Kind:         store.Config.Kind,
 		Addresses:    localAddresses(),
 		SSHPort:      store.Config.SSHPort,

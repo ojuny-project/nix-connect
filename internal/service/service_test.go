@@ -80,6 +80,7 @@ func newTestService(t *testing.T) (*Service, *state.Store) {
 		Gate:        &consent.Gate{Runner: allowRunner{}},
 		AgentSocket: filepath.Join(directory, "agent.sock"),
 		Hostname:    "test-host",
+		Model:       "test-model",
 		Version:     "0.1.0",
 	}
 	return service, store

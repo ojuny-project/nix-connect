@@ -24,6 +24,7 @@ type Target struct {
 	Fingerprint string    `json:"fingerprint"`
 	PublicKey   string    `json:"publicKey,omitempty"`
 	Hostname    string    `json:"hostname,omitempty"`
+	Model       string    `json:"model,omitempty"`
 	Address     string    `json:"address,omitempty"`
 	AddedAt     time.Time `json:"addedAt"`
 }

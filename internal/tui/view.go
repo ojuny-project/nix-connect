@@ -128,12 +128,13 @@ func (m model) devicesPanel(width int) string {
 	stateWidth := 9
 	statusWidth := 8
 	kindWidth := 7
-	remaining := inner - stateWidth - statusWidth - kindWidth - 8
+	modelWidth := 16
+	remaining := inner - stateWidth - statusWidth - kindWidth - modelWidth - 8
 	if remaining < 24 {
 		remaining = 24
 	}
-	hostWidth := maxInt(8, remaining*33/100)
-	idWidth := maxInt(8, remaining*33/100)
+	hostWidth := maxInt(8, remaining*35/100)
+	idWidth := maxInt(8, remaining*25/100)
 	addressWidth := remaining - hostWidth - idWidth
 	if addressWidth < 8 {
 		addressWidth = 8
@@ -141,8 +142,9 @@ func (m model) devicesPanel(width int) string {
 
 	var body strings.Builder
 	body.WriteString(tableHeaderStyle.Render(fmt.Sprintf(
-		"  %-*s %-*s %-*s %-*s %-*s %-*s",
+		"  %-*s %-*s %-*s %-*s %-*s %-*s %-*s",
 		hostWidth, "HOST",
+		modelWidth, "MODEL",
 		idWidth, "ID",
 		addressWidth, "ADDRESS",
 		kindWidth, "KIND",
@@ -188,8 +190,9 @@ func (m model) devicesPanel(width int) string {
 		if m.marked[device.ID] {
 			marker = "* "
 		}
-		line := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s %-*s",
+		line := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s %-*s %-*s",
 			hostWidth, truncate(device.Hostname, hostWidth),
+			modelWidth, truncate(device.Model, modelWidth),
 			idWidth, truncate(device.ShortID, idWidth),
 			addressWidth, truncate(address, addressWidth),
 			kindWidth, truncate(kind, kindWidth),
@@ -230,6 +233,7 @@ func (m model) statusPanel(width int) string {
 		body.WriteString("\n")
 		body.WriteString(field("Device", truncate(device.ID, inner-9)))
 		body.WriteString(field("Hostname", fallback(device.Hostname, "-")))
+		body.WriteString(field("Model", fallback(device.Model, "-")))
 		body.WriteString(field("Address", fallback(device.Address, "-")))
 		body.WriteString(field("Kind", fallback(device.Kind, "unknown")))
 		body.WriteString(field("SSH port", fmt.Sprintf("%d", device.SSHPort)))
@@ -254,6 +258,7 @@ func (m model) statusPanel(width int) string {
 	body.WriteString(accentStyle.Render(fallback(m.status.Hostname, "local device") + "  " + m.status.ShortID))
 	body.WriteString("\n")
 	body.WriteString(field("Address", fallback(m.selfAddress(), "-")))
+	body.WriteString(field("Model", fallback(m.status.Model, "-")))
 	body.WriteString(field("Kind", fallback(m.selfKind(), "installed")))
 	body.WriteString(field("Info port", fmt.Sprintf("%d", m.status.InfoPort)))
 	body.WriteString(field("Control port", fmt.Sprintf("%d", m.status.ControlPort)))

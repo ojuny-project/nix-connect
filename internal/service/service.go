@@ -53,6 +53,7 @@ type Service struct {
 	AgentSocket  string
 	Version      string
 	Hostname     string
+	Model        string
 	Logger       *slog.Logger
 	EngineRunner deploy.Runner
 	InstallRoot  string
@@ -105,6 +106,7 @@ func (s *Service) Status(ctx context.Context) httpapi.Status {
 		ID:            s.Store.Identity.Fingerprint(),
 		ShortID:       s.Store.Identity.ShortID(),
 		Hostname:      s.hostname(),
+		Model:         s.model(),
 		InfoPort:      s.Store.Config.InfoPort,
 		ControlPort:   s.Store.Config.ControlPort,
 		Account:       s.Store.Config.Account,
@@ -123,6 +125,7 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 		ID:         s.Store.Identity.Fingerprint(),
 		ShortID:    s.Store.Identity.ShortID(),
 		Hostname:   s.hostname(),
+		Model:      s.model(),
 		Address:    "127.0.0.1",
 		Kind:       s.Store.Config.Kind,
 		SSHPort:    s.Store.Config.SSHPort,
@@ -138,6 +141,7 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 			ID:         peer.Payload.ID,
 			ShortID:    shortID(peer.Payload.ID),
 			Hostname:   peer.Payload.Hostname,
+			Model:      peer.Payload.Model,
 			Address:    peer.Address,
 			Kind:       peer.Payload.Kind,
 			Job:        peer.Payload.Job,
@@ -156,6 +160,7 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 			ID:       target.Fingerprint,
 			ShortID:  shortID(target.Fingerprint),
 			Hostname: target.Hostname,
+			Model:    target.Model,
 			Address:  target.Address,
 			Managed:  true,
 			Online:   false,
@@ -165,7 +170,10 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 		left := result[1+i]
 		right := result[1+j]
 		if left.Hostname == right.Hostname {
-			return left.ID < right.ID
+			if left.Model == right.Model {
+				return left.ID < right.ID
+			}
+			return left.Model < right.Model
 		}
 		return left.Hostname < right.Hostname
 	})
@@ -995,6 +1003,7 @@ func (s *Service) recordTarget(targetID string) error {
 	if peer, ok := s.Registry.Get(targetID); ok {
 		record.PublicKey = identity.PublicKeyText(peer.Payload.PublicKey)
 		record.Hostname = peer.Payload.Hostname
+		record.Model = peer.Payload.Model
 		record.Address = peer.Address
 	}
 	s.Store.Trust.AddTarget(record)
@@ -1432,6 +1441,13 @@ func (s *Service) hostname() string {
 		return "unknown"
 	}
 	return hostname
+}
+
+func (s *Service) model() string {
+	if s.Model != "" {
+		return s.Model
+	}
+	return ModelName()
 }
 
 func shortID(fingerprint string) string {
