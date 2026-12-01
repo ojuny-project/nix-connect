@@ -128,8 +128,25 @@ func DiskoModule(spec WrapperSpec) string {
   boot.loader.grub.devices = lib.mkIf %t [ %q ];
   boot.loader.grub.efiSupport = lib.mkForce %t;
   boot.loader.grub.efiInstallAsRemovable = lib.mkForce %t;
+
+  # The target's hardware module may carry the previous filesystem UUIDs. The
+  # disko layout replaces the drive definitions for an install instead of
+  # sitting next to them.
+  fileSystems = lib.mkForce {
+    "/" = {
+      device = "/dev/disk/by-partlabel/disk-main-root";
+      fsType = "ext4";
+    };
+    "/boot" = {
+      device = "/dev/disk/by-partlabel/disk-main-ESP";
+      fsType = "vfat";
+      options = [ "umask=0077" ];
+    };
+  };
+  swapDevices = lib.mkForce [ ];
 }
-`, spec.DiskDevice, spec.FirmwareEFI, spec.FirmwareEFI, !spec.FirmwareEFI, !spec.FirmwareEFI, spec.DiskDevice, spec.FirmwareEFI, spec.FirmwareEFI)
+`,
+		spec.DiskDevice, spec.FirmwareEFI, spec.FirmwareEFI, !spec.FirmwareEFI, !spec.FirmwareEFI, spec.DiskDevice, spec.FirmwareEFI, spec.FirmwareEFI)
 }
 
 func WriteWrapper(dir string, spec WrapperSpec, install bool) error {

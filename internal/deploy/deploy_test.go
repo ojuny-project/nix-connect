@@ -95,6 +95,16 @@ func TestWrapperContainsTargetSettings(t *testing.T) {
 	if !strings.Contains(disko, "/dev/disk/by-id/disk") || !strings.Contains(disko, "systemd-boot") {
 		t.Fatalf("unexpected disko module:\n%s", disko)
 	}
+	for _, expected := range []string{
+		`fileSystems = lib.mkForce`,
+		`/dev/disk/by-partlabel/disk-main-root`,
+		`swapDevices = lib.mkForce`,
+		`/dev/disk/by-partlabel/disk-main-ESP`,
+	} {
+		if !strings.Contains(disko, expected) {
+			t.Fatalf("the disko layout does not override the target filesystems (%q):\n%s", expected, disko)
+		}
+	}
 }
 
 func TestWriteWrapper(t *testing.T) {

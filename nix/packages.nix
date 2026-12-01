@@ -17,7 +17,11 @@ let
     util-linux
     deploy-rs
     disko
+    dosfstools
+    e2fsprogs
+    gptfdisk
     nixos-anywhere
+    parted
   ];
 
   wrapRuntime = ''

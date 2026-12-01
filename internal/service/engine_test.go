@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,11 +17,12 @@ import (
 )
 
 type engineFakeRunner struct {
-	calls      []string
-	closure    string
-	activation string
-	warning    string
-	disks      string
+	calls           []string
+	closure         string
+	activation      string
+	warning         string
+	disks           string
+	allowRegenerate bool
 }
 
 func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name string, args ...string) (string, error) {
@@ -44,6 +46,13 @@ func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name str
 		return f.disks, nil
 	}
 	if name == "nix" {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "eval") && strings.Contains(joined, "regenerate-hardware") {
+			if f.allowRegenerate {
+				return "app", nil
+			}
+			return "", errors.New("no regenerate-hardware app")
+		}
 		for index, argument := range args {
 			if argument != "-o" || index+1 >= len(args) {
 				continue
@@ -62,6 +71,24 @@ func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name str
 			if strings.Contains(argument, "config.system.build.toplevel") {
 				return f.closure + "\n", nil
 			}
+		}
+		return "", nil
+	}
+	if name == "nixos-install" {
+		root := ""
+		for index, argument := range args {
+			if argument == "--root" && index+1 < len(args) {
+				root = args[index+1]
+			}
+		}
+		if root == "" {
+			return "", nil
+		}
+		if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(root, "etc", "NIXOS"), nil, 0o644); err != nil {
+			return "", err
 		}
 		return "", nil
 	}
@@ -148,6 +175,41 @@ func TestRunLiveDeployFailsWhenNothingWasInstalled(t *testing.T) {
 	}
 }
 
+func TestRunLiveDeployUsesTheTemplateInstallerWithoutDisko(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	runner := &engineFakeRunner{closure: "/nix/store/abc-system", allowRegenerate: true}
+	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository: "https://example.invalid/flake",
+		Branch:     "main",
+		Host:       "host",
+		Disk:       "/dev/sda",
+		Account:    "alice",
+		Firmware:   "efi",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := service.JobManager.Get(job.ID)
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	for _, expected := range []string{"sgdisk --zap-all /dev/sda", "mkfs.ext4", "mkfs.fat", "regenerate-hardware", "nixos-install", "systemctl reboot"} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q in the template install:\n%s", expected, joined)
+		}
+	}
+	if strings.Contains(joined, "disko") {
+		t.Fatalf("the template install still invoked disko:\n%s", joined)
+	}
+}
+
 func TestRunUpdateActivatesAndKeepsRegistration(t *testing.T) {
 	service, store := newTestService(t)
 	store.Config.Kind = "installed"
@@ -201,12 +263,15 @@ func TestPrepareSourceUsesTemplateCommand(t *testing.T) {
 	}
 	runner := &engineFakeRunner{closure: "/nix/store/abc-system"}
 	service.EngineRunner = runner
-	prepared, err := service.prepareSource(context.Background(), jobDirectory, "https://example.invalid/flake", "main", "host", "/dev/sda", "alice", "ssh-ed25519 AAAA", "efi")
+	preparedSource, preparedPath, err := service.prepareSource(context.Background(), jobDirectory, "https://example.invalid/flake", "main", "host", "/dev/sda", "alice", "ssh-ed25519 AAAA", "efi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prepared != "path:"+source {
-		t.Fatalf("unexpected prepared source %q", prepared)
+	if !preparedSource {
+		t.Fatal("the template preparation app was not detected")
+	}
+	if preparedPath != source {
+		t.Fatalf("unexpected prepared source %q", preparedPath)
 	}
 	found := false
 	for _, call := range runner.calls {
