@@ -188,7 +188,7 @@ func (m *Model) actionAvailable(action string) bool {
 	device, ok := m.SelectedDevice()
 	switch action {
 	case "deploy":
-		return ok
+		return ok && (device.Managed || device.Self || device.Kind == "live")
 	case "update", "unregister":
 		return ok && device.Registered
 	case "register":

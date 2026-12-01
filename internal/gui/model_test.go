@@ -41,6 +41,7 @@ func TestModelActionAvailability(t *testing.T) {
 		{ID: "self", Self: true, Managed: true, Registered: true},
 		{ID: "peer", Managed: true, Registered: true},
 		{ID: "live", Kind: "live"},
+		{ID: "installed-unmanaged", Kind: "installed"},
 	}
 	value.Select(0)
 	if !value.actionAvailable("ssh") || !value.actionAvailable("register") || value.actionAvailable("pair") {
@@ -56,6 +57,10 @@ func TestModelActionAvailability(t *testing.T) {
 	}
 	if !value.actionAvailable("deploy") || !value.actionAvailable("register") {
 		t.Fatalf("live deploy actions are unavailable")
+	}
+	value.Select(3)
+	if value.actionAvailable("deploy") {
+		t.Fatalf("deploy was enabled for an unmanaged installed device")
 	}
 }
 

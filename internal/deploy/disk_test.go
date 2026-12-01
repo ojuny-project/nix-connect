@@ -25,16 +25,20 @@ func TestDiskLayoutPartitionsAndMounts(t *testing.T) {
 	for _, expected := range []string{
 		"sgdisk --zap-all /dev/nvme0n1",
 		"--typecode=1:EF00",
-		"--change-name=2:nix-connect-root",
+		"--typecode=2:8300",
 		"partprobe /dev/nvme0n1",
-		"mkfs.ext4 -F -L nixos /dev/disk/by-partlabel/nix-connect-root",
-		"mkfs.fat -F 32 -n EFI /dev/disk/by-partlabel/nix-connect-boot",
-		"mount /dev/disk/by-partlabel/nix-connect-root",
-		"mount /dev/disk/by-partlabel/nix-connect-boot",
+		"udevadm settle",
+		"mkfs.ext4 -F -L nixos /dev/nvme0n1p2",
+		"mkfs.fat -F 32 -n EFI /dev/nvme0n1p1",
+		"mount /dev/nvme0n1p2",
+		"mount /dev/nvme0n1p1",
 	} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("missing %q:\n%s", expected, joined)
 		}
+	}
+	if strings.Contains(joined, "by-partlabel") || strings.Contains(joined, "nix-connect-root") {
+		t.Fatalf("the layout still uses invented partition labels:\n%s", joined)
 	}
 }
 
@@ -77,15 +81,15 @@ func TestDiskLayoutSwapIsCreatedBeforeTheRootPartition(t *testing.T) {
 	}
 	joined := strings.Join(runner.calls, "\n")
 	for _, expected := range []string{
-		"--new=2:0:+2G --typecode=2:8200 --change-name=2:nix-connect-swap",
-		"--new=3:0:0 --typecode=3:8300 --change-name=3:nix-connect-root",
+		"--new=2:0:+2G --typecode=2:8200",
+		"--new=3:0:0 --typecode=3:8300",
 	} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("missing %q:\n%s", expected, joined)
 		}
 	}
-	swapIndex := strings.Index(joined, "nix-connect-swap")
-	rootIndex := strings.Index(joined, "nix-connect-root")
+	swapIndex := strings.Index(joined, "--new=2:0:+2G")
+	rootIndex := strings.Index(joined, "--new=3:0:0")
 	if swapIndex == -1 || rootIndex == -1 || swapIndex > rootIndex {
 		t.Fatalf("the root partition was not created last:\n%s", joined)
 	}
@@ -102,7 +106,7 @@ func TestDiskLayoutBtrfsCreatesSubvolumes(t *testing.T) {
 	for _, expected := range []string{
 		"mkfs.btrfs -f -L nixos",
 		"btrfs subvolume create",
-		"mount -o subvol=@ /dev/disk/by-partlabel/nix-connect-root",
+		"mount -o subvol=@ /dev/sda2",
 		"mount -o subvol=@home",
 		"mount -o subvol=@nix",
 	} {
@@ -122,7 +126,7 @@ func TestDiskLayoutBiosUsesNoEsp(t *testing.T) {
 	if !strings.Contains(joined, "--typecode=1:EF02") {
 		t.Fatalf("missing the BIOS boot partition:\n%s", joined)
 	}
-	if strings.Contains(joined, "mkfs.fat") || strings.Contains(joined, "nix-connect-boot") {
+	if strings.Contains(joined, "mkfs.fat") || strings.Contains(joined, "nix-connect") {
 		t.Fatalf("the BIOS layout created an ESP:\n%s", joined)
 	}
 }

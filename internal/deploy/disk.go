@@ -22,13 +22,18 @@ type DiskLayout struct {
 	Passphrase string
 }
 
-const (
-	rootPartLabel = "nix-connect-root"
-	bootPartLabel = "nix-connect-boot"
-	biosPartLabel = "nix-connect-bios"
-	swapPartLabel = "nix-connect-swap"
-	luksMapper    = "nix-connect-root"
-)
+const luksMapper = "cryptroot"
+
+// partitionDevice returns the kernel device node for a partition. It avoids
+// the udev-managed /dev/disk/by-partlabel links, which are created
+// asynchronously after the partition table is rewritten.
+func partitionDevice(disk string, index int) string {
+	base := filepath.Base(disk)
+	if base != "" && base[len(base)-1] >= '0' && base[len(base)-1] <= '9' {
+		return fmt.Sprintf("%sp%d", disk, index)
+	}
+	return fmt.Sprintf("%s%d", disk, index)
+}
 
 func (l DiskLayout) fileSystem() string {
 	switch l.FileSystem {
@@ -65,23 +70,19 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 	}
 	bootType := "EF02"
 	bootSize := "+1M"
-	bootLabel := biosPartLabel
 	if l.EFI {
 		bootType = "EF00"
 		bootSize = "+" + l.espSize()
-		bootLabel = bootPartLabel
 	}
 	partitionArgs := []string{
 		"--new=1:0:" + bootSize,
 		"--typecode=1:" + bootType,
-		"--change-name=1:" + bootLabel,
 	}
 	rootIndex := 2
 	if l.swapChoice() != "none" {
 		partitionArgs = append(partitionArgs,
 			"--new=2:0:"+l.swapSize(),
 			"--typecode=2:8200",
-			"--change-name=2:"+swapPartLabel,
 		)
 		rootIndex = 3
 	}
@@ -90,7 +91,6 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 	partitionArgs = append(partitionArgs,
 		fmt.Sprintf("--new=%d:0:0", rootIndex),
 		fmt.Sprintf("--typecode=%d:8300", rootIndex),
-		fmt.Sprintf("--change-name=%d:%s", rootIndex, rootPartLabel),
 	)
 	partitionArgs = append(partitionArgs, l.Device)
 	commands := [][]string{
@@ -103,7 +103,11 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 			return fmt.Errorf("deploy: %s: %w: %s", command[0], err, output)
 		}
 	}
-	rootPartition := "/dev/disk/by-partlabel/" + rootPartLabel
+	// partprobe updates the kernel, but udev may still be creating nodes.
+	// settle is best effort; the kernel partition nodes are what we use below.
+	_, _ = runner.Run(ctx, "", nil, "udevadm", "settle", "--timeout=10")
+	bootPartition := partitionDevice(l.Device, 1)
+	rootPartition := partitionDevice(l.Device, rootIndex)
 	rootDevice := rootPartition
 	keyPath := ""
 	if l.Encrypt {
@@ -151,7 +155,7 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 		return fmt.Errorf("deploy: %s: %w: %s", format[0], err, output)
 	}
 	if l.swapChoice() != "none" {
-		swapDevice := "/dev/disk/by-partlabel/" + swapPartLabel
+		swapDevice := partitionDevice(l.Device, 2)
 		if output, err := runner.Run(ctx, "", nil, "mkswap", swapDevice); err != nil {
 			return fmt.Errorf("deploy: mkswap: %w: %s", err, output)
 		}
@@ -160,7 +164,7 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 		}
 	}
 	if l.EFI {
-		if output, err := runner.Run(ctx, "", nil, "mkfs.fat", "-F", "32", "-n", "EFI", "/dev/disk/by-partlabel/"+bootPartLabel); err != nil {
+		if output, err := runner.Run(ctx, "", nil, "mkfs.fat", "-F", "32", "-n", "EFI", bootPartition); err != nil {
 			return fmt.Errorf("deploy: mkfs.fat: %w: %s", err, output)
 		}
 	}
@@ -187,7 +191,7 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 		if err := os.MkdirAll(boot, 0o755); err != nil {
 			return err
 		}
-		if output, err := runner.Run(ctx, "", nil, "mount", "/dev/disk/by-partlabel/"+bootPartLabel, boot); err != nil {
+		if output, err := runner.Run(ctx, "", nil, "mount", bootPartition, boot); err != nil {
 			return fmt.Errorf("deploy: mount boot: %w: %s", err, output)
 		}
 	}

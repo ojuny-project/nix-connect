@@ -32,12 +32,12 @@ type deployWizard struct {
 	devices []httpapi.Device
 	live    bool
 
-	dialog   *gtk.Dialog
-	stack    *gtk.Stack
-	switcher *gtk.StackSwitcher
-	back     *gtk.Button
-	next     *gtk.Button
-	error    *gtk.Label
+	dialog  *gtk.Dialog
+	stack   *gtk.Stack
+	sidebar *gtk.StackSidebar
+	back    *gtk.Button
+	next    *gtk.Button
+	error   *gtk.Label
 
 	steps   []wizardStep
 	widgets []gtk.Widgetter
@@ -104,24 +104,24 @@ func (w *deployWizard) open() {
 	w.dialog.SetTitle("Deploy")
 	w.dialog.SetTransientFor(&w.app.window.Window)
 	w.dialog.SetModal(true)
-	w.dialog.SetDefaultSize(900, 660)
+	w.dialog.SetDefaultSize(780, 640)
 	w.dialog.AddButton("Cancel", int(gtk.ResponseCancel))
 	w.dialog.ConnectResponse(func(int) { w.dialog.Close() })
 
 	content := w.dialog.ContentArea()
 	content.SetSpacing(10)
 
-	w.switcher = gtk.NewStackSwitcher()
-	w.switcher.SetHAlign(gtk.AlignCenter)
-	switcherScroll := gtk.NewScrolledWindow()
-	switcherScroll.SetPolicy(gtk.PolicyAutomatic, gtk.PolicyNever)
-	switcherScroll.SetPropagateNaturalWidth(true)
-	switcherScroll.SetChild(w.switcher)
-	content.Append(switcherScroll)
+	body := gtk.NewBox(gtk.OrientationHorizontal, 14)
+	body.SetVExpand(true)
+
+	w.sidebar = gtk.NewStackSidebar()
+	w.sidebar.SetSizeRequest(170, -1)
+	body.Append(w.sidebar)
 
 	w.stack = gtk.NewStack()
 	w.stack.SetVhomogeneous(false)
-	w.switcher.SetStack(w.stack)
+	w.stack.SetHExpand(true)
+	w.sidebar.SetStack(w.stack)
 	w.stack.NotifyProperty("visible-child", func() {
 		name := w.stack.VisibleChildName()
 		for index, step := range w.steps {
@@ -134,8 +134,10 @@ func (w *deployWizard) open() {
 	scrolled := gtk.NewScrolledWindow()
 	scrolled.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
 	scrolled.SetVExpand(true)
+	scrolled.SetHExpand(true)
 	scrolled.SetChild(w.stack)
-	content.Append(scrolled)
+	body.Append(scrolled)
+	content.Append(body)
 
 	w.error = gtk.NewLabel("")
 	w.error.AddCSSClass("nc-state-error")
@@ -221,28 +223,6 @@ func (w *deployWizard) updateButtons() {
 	} else {
 		w.next.SetLabel("Next")
 	}
-}
-
-// fitTabs grows the window until the whole tab bar is visible. The tab set is
-// built after the dialog is shown, so the initial default size can be narrower
-// than the finished switcher.
-func (w *deployWizard) fitTabs() {
-	minimum, natural, _, _ := w.switcher.Measure(gtk.OrientationHorizontal, -1)
-	width := natural
-	if minimum > width {
-		width = minimum
-	}
-	if width <= 0 {
-		return
-	}
-	width += 56
-	_, height := w.dialog.DefaultSize()
-	if height <= 0 {
-		height = 660
-	}
-	w.dialog.SetDefaultSize(width, height)
-	w.dialog.SetSizeRequest(width, -1)
-	w.dialog.QueueResize()
 }
 
 func (w *deployWizard) previous() {
@@ -331,10 +311,6 @@ func (w *deployWizard) detect() {
 			}
 			w.index = 2
 			w.show()
-			glib.TimeoutAdd(0, func() bool {
-				w.fitTabs()
-				return false
-			})
 		})
 	}()
 }

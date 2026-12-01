@@ -354,6 +354,7 @@ func TestRemoteDeployForwardsAndAggregatesJob(t *testing.T) {
 		ControlPort: port,
 		PublicKey:   targetStore.Identity.Public,
 	}, "127.0.0.1")
+	adminStore.Trust.AddTarget(trust.Target{Fingerprint: targetStore.Identity.Fingerprint()})
 
 	magic := false
 	jobID, err := admin.Deploy(localContext(), targetStore.Identity.Fingerprint(), httpapi.DeployRequest{
@@ -388,6 +389,29 @@ func TestRemoteDeployForwardsAndAggregatesJob(t *testing.T) {
 	list := admin.Jobs(localContext())
 	if len(list) != 1 || list[0].ID != jobID {
 		t.Fatalf("unexpected aggregated jobs: %+v", list)
+	}
+}
+
+func TestRemoteDeployRejectsUnmanagedInstalledDevice(t *testing.T) {
+	admin, adminStore := newTestService(t)
+	target, targetStore := newTestService(t)
+	authorizeManager(t, targetStore, adminStore)
+	port := startTargetServer(t, target)
+	admin.Registry.Upsert(info.Payload{
+		ID:          targetStore.Identity.Fingerprint(),
+		Hostname:    "target",
+		Kind:        "installed",
+		ControlPort: port,
+		PublicKey:   targetStore.Identity.Public,
+	}, "127.0.0.1")
+
+	_, err := admin.Deploy(localContext(), targetStore.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository: "https://example.invalid/flake",
+		Branch:     "main",
+		Host:       "host",
+	})
+	if err == nil || !strings.Contains(err.Error(), "pair the device") {
+		t.Fatalf("an unmanaged installed device was accepted: %v", err)
 	}
 }
 

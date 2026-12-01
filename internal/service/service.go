@@ -632,6 +632,16 @@ func (s *Service) Deploy(ctx context.Context, id string, request httpapi.DeployR
 		}
 	}
 	if id != s.Store.Identity.Fingerprint() {
+		peer, ok := s.Registry.Get(id)
+		if !ok {
+			return "", fmt.Errorf("service: unknown device %q", id)
+		}
+		// A live ISO may have been seeded with this manager's public key, so it
+		// can be installed before it is recorded as a target. Any other device
+		// must be paired first; its trust store otherwise rejects the request.
+		if peer.Payload.Kind != "live" && !s.Store.Trust.HasTarget(id) {
+			return "", errors.New("service: pair the device before deploying to it")
+		}
 		client, err := s.remoteClient(id)
 		if err != nil {
 			return "", err

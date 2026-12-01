@@ -40,6 +40,39 @@ in
     stalled-download-timeout = 600;
   };
 
+  # The live console is the only way to read the identity of a headless target.
+  # Print the same short ID the manager lists when the login shell starts.
+  environment.etc."profile.d/nix-connect-banner.sh" = {
+    mode = "0755";
+    text = ''
+      if [ -t 1 ] && [ -z "''${NIX_CONNECT_BANNER_SHOWN:-}" ]; then
+        export NIX_CONNECT_BANNER_SHOWN=1
+        status=""
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+          if status="$(${config.services.nix-connect.cliPackage}/bin/nixconnect --socket ${config.services.nix-connect.socket} status 2>/dev/null)"; then
+            break
+          fi
+          sleep 0.5
+        done
+        if [ -n "$status" ]; then
+          short="$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.shortId // "unknown"')"
+          id="$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.id // "unknown"')"
+          model="$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.model // ""')"
+          host="$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.hostname // "deploy-target"')"
+          echo
+          echo "nix-connect deploy target"
+          echo "  Hostname:  $host"
+          if [ -n "$model" ]; then
+            echo "  Model:     $model"
+          fi
+          echo "  Device ID: $short"
+          echo "  Full ID:   $id"
+          echo
+        fi
+      fi
+    '';
+  };
+
   services.openssh = {
     enable = true;
     settings = {
