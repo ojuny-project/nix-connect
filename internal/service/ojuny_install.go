@@ -213,9 +213,40 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	if _, err := s.JobManager.SetPhase(jobID, "building system"); err != nil {
 		return err
 	}
-	systemPath, err := s.buildPath(ctx, source, "nixosConfigurations."+request.Host+".config.system.build.toplevel")
-	if err != nil {
-		return err
+	// Build into the target store, not the live ISO's RAM-backed overlay.
+	// The attended installer uses the same --store/--eval-store pair and binds
+	// the build directory to the target disk so temporary build files stay off
+	// the live tmpfs.
+	buildDirectory := "/nix/var/nix/builds"
+	targetBuildDirectory := filepath.Join(root, "nix/var/nix/builds")
+	scratch := filepath.Join(root, "var/tmp/nix-connect-install")
+	for _, directory := range []string{
+		buildDirectory,
+		targetBuildDirectory,
+		scratch,
+		filepath.Join(scratch, "cache"),
+		filepath.Join(scratch, "state"),
+	} {
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			return err
+		}
+	}
+	if output, err := s.runner().Run(ctx, "", nil, "mount", "--bind", targetBuildDirectory, buildDirectory); err != nil {
+		return fmt.Errorf("service: bind the build directory: %w: %s", err, output)
+	}
+	environment := []string{
+		"TMPDIR=" + scratch,
+		"XDG_CACHE_HOME=" + filepath.Join(scratch, "cache"),
+		"XDG_STATE_HOME=" + filepath.Join(scratch, "state"),
+	}
+	systemPath, buildErr := s.buildTargetSystem(ctx, root, source,
+		"nixosConfigurations."+request.Host+".config.system.build.toplevel",
+		buildDirectory, environment)
+	if output, err := s.runner().Run(ctx, "", nil, "umount", buildDirectory); err != nil {
+		s.JobManager.AppendLog(jobID, "umount build directory: "+err.Error()+": "+strings.TrimSpace(output))
+	}
+	if buildErr != nil {
+		return buildErr
 	}
 	if _, err := s.JobManager.SetPhase(jobID, "nixos-install"); err != nil {
 		return err
@@ -224,10 +255,13 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		"--no-root-passwd",
 		"--root", root,
 		"--system", systemPath,
+		"--option", "substituters", "local?root=/ http://127.0.0.1:5055",
 		"--option", "require-sigs", "false",
 		"--option", "build-dir", "/nix/var/nix/builds",
+		"--option", "max-jobs", "1",
+		"--option", "cores", "2",
 	}
-	if output, err := s.runner().Run(ctx, source, nil, "nixos-install", installArguments...); err != nil {
+	if output, err := s.runner().Run(ctx, source, environment, "nixos-install", installArguments...); err != nil {
 		return fmt.Errorf("service: nixos-install: %w: %s", err, output)
 	}
 	if _, err := os.Stat(filepath.Join(root, "etc", "NIXOS")); err != nil {
@@ -236,7 +270,8 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	if err := s.runBootorder(ctx, jobID, source, root); err != nil {
 		s.JobManager.AppendLog(jobID, "bootorder: "+err.Error())
 	}
-	s.Store.Registration.Apply(request.Repository, request.Branch, request.Host, true, "", systemPath)
+	installedSystemPath := strings.TrimPrefix(systemPath, root)
+	s.Store.Registration.Apply(request.Repository, request.Branch, request.Host, true, "", installedSystemPath)
 	if err := s.Store.SaveRegistration(); err != nil {
 		return err
 	}
@@ -277,6 +312,33 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		return fmt.Errorf("service: reboot: %w: %s", err, output)
 	}
 	return nil
+}
+
+// buildTargetSystem evaluates and builds the target configuration directly in
+// the target store. The live ISO's /nix/.rw-store is a tmpfs, so building there
+// fails on large closures; the target disk has the space.
+func (s *Service) buildTargetSystem(ctx context.Context, root, source, attribute, buildDirectory string, environment []string) (string, error) {
+	arguments := []string{
+		"build",
+		"--store", root,
+		"--eval-store", root,
+		"--option", "substituters", "local?root=/ http://127.0.0.1:5055",
+		"--option", "require-sigs", "false",
+		"--option", "build-dir", buildDirectory,
+		"--option", "max-jobs", "1",
+		"--option", "cores", "2",
+		"--print-out-paths",
+		"path:" + source + "#" + attribute,
+	}
+	output, err := s.runner().Run(ctx, source, environment, "nix", arguments...)
+	if err != nil {
+		return "", fmt.Errorf("service: build %s: %w: %s", attribute, err, output)
+	}
+	path := firstLine(output)
+	if path == "" {
+		return "", fmt.Errorf("service: build %s produced no path", attribute)
+	}
+	return path, nil
 }
 
 // writeGUIState writes the same nix-settings-gui configuration the Calamares

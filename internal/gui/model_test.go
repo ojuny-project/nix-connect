@@ -3,6 +3,7 @@ package gui
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,23 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/registration"
 )
+
+func TestErrorPreviewBoundsLongBuildLogs(t *testing.T) {
+	if errorPreview("short error") != "short error" {
+		t.Fatal("a short error was changed")
+	}
+	long := strings.Repeat("build output line\n", 10000)
+	preview := errorPreview(long)
+	if len(preview) > errorPreviewLimit+200 {
+		t.Fatalf("preview is %d bytes", len(preview))
+	}
+	if !strings.Contains(preview, "Save error") {
+		t.Fatal("preview does not point at the full log")
+	}
+	if !strings.HasSuffix(preview, long[len(long)-10:]) {
+		t.Fatal("preview does not keep the end of the log")
+	}
+}
 
 func TestDeviceStateAndShortID(t *testing.T) {
 	self := httpapi.Device{Self: true}

@@ -2,6 +2,8 @@ package gui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
@@ -20,6 +22,19 @@ type formField struct {
 	password     bool
 	required     bool
 	hint         string
+}
+
+const errorPreviewLimit = 1200
+
+// errorPreview keeps the tail of a build error. Rendering a whole build log in
+// a GtkLabel freezes the window, so the UI shows a bounded tail and writes the
+// complete text only when the operator asks for it.
+func errorPreview(message string) string {
+	if len(message) <= errorPreviewLimit {
+		return message
+	}
+	note := fmt.Sprintf("… %d bytes total, showing the last %d bytes. Use Save error for the full log.\n\n", len(message), errorPreviewLimit)
+	return note + message[len(message)-errorPreviewLimit:]
 }
 
 func (a *App) formDialog(title, description string, fields []formField, submit func([]string) error) {
@@ -202,18 +217,26 @@ func (a *App) openJobs() {
 
 	detail := gtk.NewBox(gtk.OrientationVertical, 3)
 	detail.SetMarginTop(6)
-	root.Append(detail)
+	detailScroll := gtk.NewScrolledWindow()
+	detailScroll.SetPolicy(gtk.PolicyNever, gtk.PolicyAutomatic)
+	detailScroll.SetChild(detail)
+	detailScroll.SetSizeRequest(-1, 220)
+	detailScroll.SetVisible(false)
+	root.Append(detailScroll)
 
 	buttons := gtk.NewBox(gtk.OrientationHorizontal, 6)
 	confirm := gtk.NewButtonWithLabel("Confirm selected")
 	confirm.SetTooltipText("Confirm the selected magic rollback job")
 	cancel := gtk.NewButtonWithLabel("Cancel selected")
 	cancel.SetTooltipText("Cancel the selected job")
+	saveError := gtk.NewButtonWithLabel("Save error")
+	saveError.SetTooltipText("Write the full error of the selected job to your home directory")
 	reload := gtk.NewButtonWithLabel("Refresh")
 	reload.SetTooltipText("Reload the job list")
 	closeButton := gtk.NewButtonWithLabel("Close")
 	buttons.Append(confirm)
 	buttons.Append(cancel)
+	buttons.Append(saveError)
 	buttons.Append(reload)
 	buttons.Append(closeButton)
 	root.Append(buttons)
@@ -227,15 +250,17 @@ func (a *App) openJobs() {
 	showDetail := func() {
 		clearBox(detail)
 		if selected < 0 || selected >= len(items) {
+			detailScroll.SetVisible(false)
 			return
 		}
+		detailScroll.SetVisible(true)
 		job := items[selected]
 		field(detail, "Kind", string(job.Kind), "")
 		field(detail, "Target", job.Target, "nc-mono")
 		field(detail, "Phase", fallback(job.Phase, "-"), "")
 		field(detail, "State", string(job.State), jobStateClass(job.State))
 		if job.Error != "" {
-			field(detail, "Error", job.Error, "nc-state-error")
+			field(detail, "Error", errorPreview(job.Error), "nc-state-error")
 		}
 		if !job.ConfirmDeadline.IsZero() {
 			field(detail, "Confirm by", formatTimestamp(job.ConfirmDeadline), "nc-state-warn")
@@ -317,6 +342,28 @@ func (a *App) openJobs() {
 		}
 		a.setMessage("job cancelled: " + items[selected].ID)
 		refreshJobs()
+	})
+	saveError.ConnectClicked(func() {
+		if selected < 0 || selected >= len(items) {
+			summary.SetText("Select a job first.")
+			return
+		}
+		job := items[selected]
+		if job.Error == "" {
+			summary.SetText("The selected job has no error.")
+			return
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			summary.SetText(err.Error())
+			return
+		}
+		path := filepath.Join(home, "nix-connect-"+job.ID+"-error.log")
+		if err := os.WriteFile(path, []byte(job.Error), 0o600); err != nil {
+			summary.SetText(err.Error())
+			return
+		}
+		summary.SetText("saved " + path)
 	})
 	reload.ConnectClicked(refreshJobs)
 	closeButton.ConnectClicked(func() { window.Close() })

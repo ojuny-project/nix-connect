@@ -67,7 +67,7 @@ func (f *fakeService) Job(_ context.Context, id string) (jobs.Job, error) {
 	if id != "job" {
 		return jobs.Job{}, errors.New("unknown job")
 	}
-	return jobs.Job{ID: "job", State: jobs.StateSucceeded}, nil
+	return jobs.Job{ID: "job", State: jobs.StateSucceeded, Error: "build failed\n"}, nil
 }
 
 func (f *fakeService) Confirm(context.Context, string, string) error { return nil }
@@ -229,6 +229,14 @@ func TestRunReadCommands(t *testing.T) {
 	output, err = runCLI(t, socket, "job", "job")
 	if err != nil || !strings.Contains(output, "job") {
 		t.Fatalf("job: %q %v", output, err)
+	}
+	output, err = runCLI(t, socket, "job", "--error", "job")
+	if err != nil || output != "build failed\n" {
+		t.Fatalf("job error: %q %v", output, err)
+	}
+	output, err = runCLI(t, socket, "jobs", "--json")
+	if err != nil || !strings.Contains(output, `"id": "job"`) {
+		t.Fatalf("jobs json: %q %v", output, err)
 	}
 	output, err = runCLI(t, socket, "job", "missing")
 	if err == nil {

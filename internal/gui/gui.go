@@ -590,7 +590,7 @@ func (a *App) refreshStatus() {
 				field(a.statusBox, "Phase", latest.Phase, "")
 			}
 			if latest.Error != "" {
-				field(a.statusBox, "Error", latest.Error, "nc-state-error")
+				field(a.statusBox, "Error", errorPreview(latest.Error), "nc-state-error")
 			}
 		}
 		return

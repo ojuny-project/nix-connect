@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/pathutil"
@@ -52,7 +53,7 @@ func Run(args []string) error {
 	case "ssh":
 		return ssh(ctx, client, arguments)
 	case "jobs":
-		return printJSON(client.Jobs(ctx))
+		return listJobs(ctx, client, arguments)
 	case "job":
 		return job(ctx, client, arguments)
 	case "confirm":
@@ -99,8 +100,9 @@ Commands:
   devices                    list discovered devices
   info <id>                  show a device
   ssh <id>                   open an SSH session through the daemon agent
-  jobs                       list jobs
+  jobs [--json]              list jobs with error sizes
   job <id>                   show a job
+  job --error <id>           print only the job error
   confirm <id>               confirm a magic rollback job
   cancel <id>                cancel a job
   register <id>              register a flake with a device
@@ -170,13 +172,66 @@ func ssh(ctx context.Context, client *httpapi.Client, args []string) error {
 	return syscall.Exec(path, sshArgs, environment)
 }
 
-func job(ctx context.Context, client *httpapi.Client, args []string) error {
-	if len(args) != 1 {
-		return errors.New("nixconnect: job requires a job id")
+func listJobs(ctx context.Context, client *httpapi.Client, args []string) error {
+	set := flag.NewFlagSet("jobs", flag.ContinueOnError)
+	asJSON := set.Bool("json", false, "print raw job JSON")
+	if err := set.Parse(args); err != nil {
+		return err
 	}
-	job, err := client.Job(ctx, args[0])
+	list, err := client.Jobs(ctx)
 	if err != nil {
 		return err
+	}
+	if *asJSON {
+		return printJSON(list)
+	}
+	writer := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(writer, "ID\tKIND\tSTATE\tTARGET\tUPDATED\tERROR BYTES")
+	for _, job := range list {
+		target := job.Target
+		if job.Local {
+			target = "local"
+		} else if target == "" {
+			target = "-"
+		}
+		updated := "-"
+		if !job.Updated.IsZero() {
+			updated = job.Updated.Local().Format("2006-01-02 15:04:05")
+		}
+		fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%d\n",
+			job.ID, job.Kind, job.State, target, updated, len(job.Error))
+	}
+	return writer.Flush()
+}
+
+func job(ctx context.Context, client *httpapi.Client, args []string) error {
+	onlyError := false
+	positional := make([]string, 0, len(args))
+	for _, argument := range args {
+		switch argument {
+		case "--error", "-error":
+			onlyError = true
+		default:
+			positional = append(positional, argument)
+		}
+	}
+	if len(positional) != 1 {
+		return errors.New("nixconnect: job requires a job id")
+	}
+	job, err := client.Job(ctx, positional[0])
+	if err != nil {
+		return err
+	}
+	if onlyError {
+		if job.Error == "" {
+			fmt.Println("no error")
+			return nil
+		}
+		fmt.Print(job.Error)
+		if !strings.HasSuffix(job.Error, "\n") {
+			fmt.Println()
+		}
+		return nil
 	}
 	return printJSON(job)
 }

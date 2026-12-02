@@ -50,7 +50,7 @@ func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name str
 	}
 	if name == "nix" {
 		joined := strings.Join(args, " ")
-		if strings.Contains(joined, "eval") {
+		if len(args) > 0 && args[0] == "eval" {
 			if strings.Contains(joined, "nixosConfigurations") {
 				return "[\"host\"]\n", nil
 			}
@@ -233,7 +233,12 @@ func TestRunLiveDeployUsesTheTemplateInstallerWithoutDisko(t *testing.T) {
 		"--locale en_US.UTF-8",
 		"--keymap de",
 		"nix run path:" + source + "#regenerate-hardware -- --root " + source + " --target-root " + service.InstallRoot + " --firmware efi --boot-device /dev/sda",
-		"nix build --no-link --print-out-paths path:" + source + "#nixosConfigurations.host.config.system.build.toplevel",
+		"mount --bind " + service.InstallRoot + "/nix/var/nix/builds /nix/var/nix/builds",
+		"nix build --store " + service.InstallRoot + " --eval-store " + service.InstallRoot,
+		"--option substituters local?root=/ http://127.0.0.1:5055",
+		"--option build-dir /nix/var/nix/builds",
+		"path:" + source + "#nixosConfigurations.host.config.system.build.toplevel",
+		"umount /nix/var/nix/builds",
 		"nixos-install --no-root-passwd --root " + service.InstallRoot + " --system /nix/store/abc-system",
 		"systemctl reboot",
 	} {
