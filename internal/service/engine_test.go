@@ -218,19 +218,23 @@ func TestRunLiveDeployUsesTheTemplateInstallerWithoutDisko(t *testing.T) {
 		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
 	}
 	joined := strings.Join(runner.calls, "\n")
+	source := filepath.Join(store.JobDir(job.ID), "source")
 	for _, expected := range []string{
 		"sgdisk --zap-all /dev/sda",
 		"mkfs.btrfs",
 		"mkfs.fat",
-		"prepare-repo --",
+		"nix run path:" + source + "#prepare-repo -- --root " + source + " --username alice",
 		"--hashed-password $y$j9T$hash",
 		"--fullname Alice",
+		"--hostname host",
+		"--clone-relative repos/nix-flake",
 		"--shell zsh",
 		"--timezone Europe/Berlin",
 		"--locale en_US.UTF-8",
 		"--keymap de",
-		"regenerate-hardware",
-		"nixos-install",
+		"nix run path:" + source + "#regenerate-hardware -- --root " + source + " --target-root " + service.InstallRoot + " --firmware efi --boot-device /dev/sda",
+		"nix build --no-link --print-out-paths path:" + source + "#nixosConfigurations.host.config.system.build.toplevel",
+		"nixos-install --no-root-passwd --root " + service.InstallRoot + " --system /nix/store/abc-system",
 		"systemctl reboot",
 	} {
 		if !strings.Contains(joined, expected) {

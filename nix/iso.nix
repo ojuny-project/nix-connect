@@ -35,9 +35,21 @@ in
   };
 
   nix.settings = {
+    # A source build on an unknown target must not run several derivations at
+    # once. One derivation with two compile threads keeps peak memory bounded;
+    # the LAN cache should supply most paths before a build is needed.
+    max-jobs = 1;
+    cores = 2;
     connect-timeout = 30;
     download-attempts = 10;
     stalled-download-timeout = 600;
+  };
+
+  # Compressed swap gives a low-RAM target room for a source build and for the
+  # live store. It costs no disk space on the target.
+  zramSwap = {
+    enable = true;
+    memoryPercent = 50;
   };
 
   # The live console is the only way to read the identity of a headless target.

@@ -213,7 +213,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	if _, err := s.JobManager.SetPhase(jobID, "building system"); err != nil {
 		return err
 	}
-	systemPath, err := s.buildPath(ctx, source, request.Host)
+	systemPath, err := s.buildPath(ctx, source, "nixosConfigurations."+request.Host+".config.system.build.toplevel")
 	if err != nil {
 		return err
 	}
