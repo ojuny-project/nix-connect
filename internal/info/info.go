@@ -20,6 +20,7 @@ type Payload struct {
 	Version      string
 	Hostname     string
 	Model        string
+	Account      string
 	Kind         string
 	Addresses    []string
 	SSHPort      int
@@ -50,6 +51,7 @@ func (p Payload) Encode(private ed25519.PrivateKey) ([]byte, error) {
 		"version=" + p.Version,
 		"hostname=" + p.Hostname,
 		"model=" + p.Model,
+		"account=" + p.Account,
 		"kind=" + p.Kind,
 		"addresses=" + strings.Join(p.Addresses, ","),
 		"ssh-port=" + strconv.Itoa(p.SSHPort),
@@ -104,6 +106,7 @@ func Decode(data []byte) (Payload, error) {
 		Version:      fields["version"],
 		Hostname:     fields["hostname"],
 		Model:        fields["model"],
+		Account:      fields["account"],
 		Kind:         fields["kind"],
 		Addresses:    splitList(fields["addresses"]),
 		SSHPort:      port,

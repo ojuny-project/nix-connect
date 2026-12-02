@@ -722,15 +722,20 @@ func (s *Service) SSH(ctx context.Context, id string) (httpapi.SSHInfo, error) {
 			AgentSocket: s.AgentSocket,
 		}, nil
 	}
-	if !s.Store.Trust.HasTarget(id) {
-		return httpapi.SSHInfo{}, fmt.Errorf("service: device %q is not managed", id)
-	}
 	peer, ok := s.Registry.Get(id)
 	if !ok {
+		if !s.Store.Trust.HasTarget(id) {
+			return httpapi.SSHInfo{}, fmt.Errorf("service: device %q is not managed", id)
+		}
 		return httpapi.SSHInfo{}, fmt.Errorf("service: unknown device %q", id)
 	}
+	// A live ISO may be seeded with this manager's key, so it can be reached
+	// before it is recorded as a target. Installed devices must be paired.
+	if !s.Store.Trust.HasTarget(id) && peer.Payload.Kind != "live" {
+		return httpapi.SSHInfo{}, fmt.Errorf("service: device %q is not managed", id)
+	}
 	port := peer.Payload.SSHPort
-	account := ""
+	account := peer.Payload.Account
 	if client, err := s.remoteClient(id); err == nil {
 		statusContext, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
 		status, statusErr := client.Status(statusContext)

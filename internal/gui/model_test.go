@@ -12,6 +12,27 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/registration"
 )
 
+func TestDeviceSummaryNamesTheTargetAndAction(t *testing.T) {
+	label, value := deviceSummary(httpapi.Device{
+		ShortID:  "SHORT",
+		Hostname: "deploy-target",
+		Model:    "QEMU",
+		Kind:     "live",
+	})
+	if label != "SHORT" {
+		t.Fatalf("unexpected label %q", label)
+	}
+	for _, expected := range []string{"deploy-target", "QEMU", "install (live)"} {
+		if !strings.Contains(value, expected) {
+			t.Fatalf("live summary is missing %q: %q", expected, value)
+		}
+	}
+	_, value = deviceSummary(httpapi.Device{ShortID: "OTHER", Hostname: "ojuny", Kind: "installed"})
+	if !strings.Contains(value, "update (deploy-rs)") {
+		t.Fatalf("installed summary is wrong: %q", value)
+	}
+}
+
 func TestErrorPreviewBoundsLongBuildLogs(t *testing.T) {
 	if errorPreview("short error") != "short error" {
 		t.Fatal("a short error was changed")
@@ -70,7 +91,7 @@ func TestModelActionAvailability(t *testing.T) {
 		t.Fatalf("unexpected managed action availability")
 	}
 	value.Select(2)
-	if value.actionAvailable("ssh") || value.actionAvailable("redeploy") || value.actionAvailable("update") {
+	if !value.actionAvailable("ssh") || value.actionAvailable("redeploy") || value.actionAvailable("update") {
 		t.Fatalf("unexpected live action availability")
 	}
 	if !value.actionAvailable("deploy") || !value.actionAvailable("register") {

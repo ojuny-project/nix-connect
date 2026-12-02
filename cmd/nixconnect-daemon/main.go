@@ -278,6 +278,7 @@ func buildInfo(store *state.Store, manager *jobs.Manager, hostname, model, versi
 		Version:      info.Version,
 		Hostname:     hostname,
 		Model:        model,
+		Account:      store.Config.Account,
 		Kind:         store.Config.Kind,
 		Addresses:    localAddresses(),
 		SSHPort:      store.Config.SSHPort,

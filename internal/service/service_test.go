@@ -513,6 +513,14 @@ func TestSSH(t *testing.T) {
 	if _, err := service.SSH(localContext(), "peer"); err == nil || err.Error() != `service: device "peer" is not managed` {
 		t.Fatalf("unmanaged SSH was accepted: %v", err)
 	}
+	service.Registry.Upsert(info.Payload{ID: "live", Hostname: "deploy-target", Kind: "live", SSHPort: 22, Account: "nixos"}, "10.0.0.4")
+	live, err := service.SSH(localContext(), "live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live.Host != "10.0.0.4" || live.Port != 22 || live.User != "nixos" {
+		t.Fatalf("unexpected unmanaged live SSH info: %+v", live)
+	}
 	trustTarget(store, "peer")
 	peer, err := service.SSH(localContext(), "peer")
 	if err != nil {

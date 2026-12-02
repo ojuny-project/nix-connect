@@ -20,6 +20,7 @@ func TestPayloadRoundTrip(t *testing.T) {
 		Version:      Version,
 		Hostname:     "target",
 		Model:        "ThinkPad X1 Carbon 6th",
+		Account:      "nixos",
 		Kind:         "installed",
 		Addresses:    []string{"10.0.0.10", "10.0.0.11"},
 		SSHPort:      22,
@@ -38,7 +39,7 @@ func TestPayloadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decoded.ID != payload.ID || decoded.Hostname != payload.Hostname || decoded.Model != payload.Model {
+	if decoded.ID != payload.ID || decoded.Hostname != payload.Hostname || decoded.Model != payload.Model || decoded.Account != payload.Account {
 		t.Fatalf("unexpected payload: %+v", decoded)
 	}
 	if !decoded.Registered || decoded.SSHPort != 22 || len(decoded.Addresses) != 2 {

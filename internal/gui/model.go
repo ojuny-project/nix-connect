@@ -196,7 +196,7 @@ func (m *Model) actionAvailable(action string) bool {
 	case "pair":
 		return ok && !device.Self
 	case "ssh":
-		return ok && (device.Managed || device.Self)
+		return ok && (device.Managed || device.Self || device.Kind == "live")
 	case "redeploy":
 		return ok && !device.Self && device.Managed
 	default:

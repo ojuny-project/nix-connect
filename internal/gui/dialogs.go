@@ -269,40 +269,54 @@ func (a *App) openJobs() {
 		field(detail, "Owner", job.Owner, "nc-mono")
 		field(detail, "Updated", formatTimestamp(job.Updated), "")
 	}
+	refreshing := false
 	refreshJobs := func() {
-		ctx, cancelContext := a.withTimeout(5)
-		loaded, err := a.client.Jobs(ctx)
-		cancelContext()
-		if err != nil {
-			summary.SetText(err.Error())
+		if refreshing {
 			return
 		}
-		active, _ := (&Model{Jobs: loaded}).ActiveJobs()
-		summary.SetText(fmt.Sprintf("%d jobs across all devices, %d active", len(loaded), active))
-		signature := ""
-		for _, job := range loaded {
-			signature += fmt.Sprintf("%s:%s:%s:%s:%d|", job.ID, job.State, job.Phase, job.Error, job.Updated.UnixNano())
-		}
-		if signature == lastSignature {
-			items = loaded
-			return
-		}
-		lastSignature = signature
-		previousID := ""
-		if selected >= 0 && selected < len(items) {
-			previousID = items[selected].ID
-		}
-		items = loaded
-		selected = -1
-		list.RemoveAll()
-		for index, job := range items {
-			list.Append(jobRow(job))
-			if job.ID == previousID {
-				selected = index
-				list.SelectRow(list.RowAtIndex(index))
-			}
-		}
-		showDetail()
+		refreshing = true
+		go func() {
+			ctx, cancelContext := a.withTimeout(10)
+			loaded, err := a.client.Jobs(ctx)
+			cancelContext()
+			glib.IdleAdd(func() bool {
+				refreshing = false
+				if !window.Visible() {
+					return false
+				}
+				if err != nil {
+					summary.SetText(err.Error())
+					return false
+				}
+				active, _ := (&Model{Jobs: loaded}).ActiveJobs()
+				summary.SetText(fmt.Sprintf("%d jobs across all devices, %d active", len(loaded), active))
+				signature := ""
+				for _, job := range loaded {
+					signature += fmt.Sprintf("%s:%s:%s:%d:%d|", job.ID, job.State, job.Phase, len(job.Error), job.Updated.UnixNano())
+				}
+				if signature == lastSignature {
+					items = loaded
+					return false
+				}
+				lastSignature = signature
+				previousID := ""
+				if selected >= 0 && selected < len(items) {
+					previousID = items[selected].ID
+				}
+				items = loaded
+				selected = -1
+				list.RemoveAll()
+				for index, job := range items {
+					list.Append(jobRow(job))
+					if job.ID == previousID {
+						selected = index
+						list.SelectRow(list.RowAtIndex(index))
+					}
+				}
+				showDetail()
+				return false
+			})
+		}()
 	}
 	list.ConnectRowSelected(func(row *gtk.ListBoxRow) {
 		lastInteraction = time.Now()
@@ -320,28 +334,42 @@ func (a *App) openJobs() {
 			summary.SetText("Select a job first.")
 			return
 		}
-		ctx, cancelContext := a.withTimeout(30)
-		defer cancelContext()
-		if err := a.client.Confirm(ctx, items[selected].ID); err != nil {
-			summary.SetText(err.Error())
-			return
-		}
-		a.setMessage("job confirmed: " + items[selected].ID)
-		refreshJobs()
+		id := items[selected].ID
+		go func() {
+			ctx, cancelContext := a.withTimeout(30)
+			defer cancelContext()
+			err := a.client.Confirm(ctx, id)
+			glib.IdleAdd(func() bool {
+				if err != nil {
+					summary.SetText(err.Error())
+					return false
+				}
+				a.setMessage("job confirmed: " + id)
+				refreshJobs()
+				return false
+			})
+		}()
 	})
 	cancel.ConnectClicked(func() {
 		if selected < 0 || selected >= len(items) {
 			summary.SetText("Select a job first.")
 			return
 		}
-		ctx, cancelContext := a.withTimeout(30)
-		defer cancelContext()
-		if err := a.client.Cancel(ctx, items[selected].ID); err != nil {
-			summary.SetText(err.Error())
-			return
-		}
-		a.setMessage("job cancelled: " + items[selected].ID)
-		refreshJobs()
+		id := items[selected].ID
+		go func() {
+			ctx, cancelContext := a.withTimeout(30)
+			defer cancelContext()
+			err := a.client.Cancel(ctx, id)
+			glib.IdleAdd(func() bool {
+				if err != nil {
+					summary.SetText(err.Error())
+					return false
+				}
+				a.setMessage("job cancelled: " + id)
+				refreshJobs()
+				return false
+			})
+		}()
 	})
 	saveError.ConnectClicked(func() {
 		if selected < 0 || selected >= len(items) {

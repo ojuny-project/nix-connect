@@ -664,6 +664,7 @@ func (w *deployWizard) fillSummary() {
 		{"Clone path", strings.TrimSpace(w.clonePath.Buffer().Text())},
 		{"Flow", flow},
 		{"Hostname", w.selectedHost()},
+		{"Devices", fmt.Sprintf("%d selected", len(w.devices))},
 	}
 	if w.live && w.info.Ojuny {
 		rows = append(rows,
@@ -686,6 +687,25 @@ func (w *deployWizard) fillSummary() {
 	for _, row := range rows {
 		w.summary.Append(summaryRow(row[0], row[1]))
 	}
+	section(w.summary, "Targets")
+	for _, device := range w.devices {
+		label, value := deviceSummary(device)
+		w.summary.Append(summaryRow(label, value))
+	}
+}
+
+// deviceSummary is the line shown for one selected device in the deploy
+// summary: short ID, hostname, model and whether it will be installed or updated.
+func deviceSummary(device httpapi.Device) (string, string) {
+	name := fallback(device.Hostname, "unknown hostname")
+	if device.Model != "" {
+		name += "  " + device.Model
+	}
+	action := "update (deploy-rs)"
+	if device.Kind == "live" {
+		action = "install (live)"
+	}
+	return deviceShortID(device), name + "  " + action
 }
 
 func (w *deployWizard) request() httpapi.DeployRequest {
