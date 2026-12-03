@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,20 @@ type diskRunner struct {
 func (r *diskRunner) Run(_ context.Context, _ string, _ []string, name string, args ...string) (string, error) {
 	r.calls = append(r.calls, name+" "+strings.Join(args, " "))
 	return "", nil
+}
+
+func TestLuksKeyFileHasNoTrailingNewline(t *testing.T) {
+	path := t.TempDir() + "/luks.key"
+	if err := writeLuksKey(path, "correct horse battery staple"); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "correct horse battery staple" {
+		t.Fatalf("key file is %q, want the passphrase alone", string(content))
+	}
 }
 
 func TestDiskLayoutPartitionsAndMounts(t *testing.T) {
@@ -31,7 +46,7 @@ func TestDiskLayoutPartitionsAndMounts(t *testing.T) {
 		"mkfs.ext4 -F -L nixos /dev/nvme0n1p2",
 		"mkfs.fat -F 32 -n EFI /dev/nvme0n1p1",
 		"mount /dev/nvme0n1p2",
-		"mount /dev/nvme0n1p1",
+		"mount -o umask=0077 /dev/nvme0n1p1",
 	} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("missing %q:\n%s", expected, joined)

@@ -120,15 +120,9 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 			return err
 		}
 		keyPath = keyFile.Name()
+		keyFile.Close()
 		defer os.Remove(keyPath)
-		if _, err := keyFile.WriteString(passphrase + "\n"); err != nil {
-			keyFile.Close()
-			return err
-		}
-		if err := keyFile.Close(); err != nil {
-			return err
-		}
-		if err := os.Chmod(keyPath, 0o600); err != nil {
+		if err := writeLuksKey(keyPath, passphrase); err != nil {
 			return err
 		}
 		if output, err := runner.Run(ctx, "", nil, "cryptsetup", "luksFormat", "--type", "luks2", "--batch-mode", "--key-file", keyPath, rootDevice); err != nil {
@@ -191,7 +185,7 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 		if err := os.MkdirAll(boot, 0o755); err != nil {
 			return err
 		}
-		if output, err := runner.Run(ctx, "", nil, "mount", bootPartition, boot); err != nil {
+		if output, err := runner.Run(ctx, "", nil, "mount", "-o", "umask=0077", bootPartition, boot); err != nil {
 			return fmt.Errorf("deploy: mount boot: %w: %s", err, output)
 		}
 	}
@@ -269,6 +263,16 @@ func (l DiskLayout) BootConfig() string {
 		`boot.loader.grub.enableCryptodisk = true;`,
 		`boot.initrd.luks.devices."` + luksMapper + `".keyFile = "/boot/crypto_keyfile.bin";`,
 	}, "\n")
+}
+
+// writeLuksKey stores the passphrase exactly as a person types it. A trailing
+// newline would leave the stored key different from what the initrd prompt
+// reads, so the installed system could never unlock its own disk.
+func writeLuksKey(path, passphrase string) error {
+	if err := os.WriteFile(path, []byte(passphrase), 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }
 
 func writeBootKeyfile(ctx context.Context, runner Runner, root, partition, passphraseFile string) error {

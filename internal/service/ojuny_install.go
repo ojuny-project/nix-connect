@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/ojuny-project/nix-connect/internal/deploy"
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
@@ -16,6 +17,12 @@ import (
 )
 
 const cloneRelativePath = "repos/nix-flake"
+
+const (
+	installScratch = "var/tmp/nix-connect-install"
+	buildLogChunk  = 8 * 1024
+	errorTailBytes = 4 * 1024
+)
 
 // targetClonePath keeps the clone inside the target home. An absolute or
 // escaping path falls back to the default.
@@ -214,22 +221,29 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		return err
 	}
 	// Build into the target store, not the live ISO's RAM-backed overlay.
-	// The attended installer uses the same --store/--eval-store pair and binds
-	// the build directory to the target disk so temporary build files stay off
-	// the live tmpfs.
+	// The prepared tree is staged on the target and built from there, which is
+	// what the attended and unattended installers do.
 	buildDirectory := "/nix/var/nix/builds"
 	targetBuildDirectory := filepath.Join(root, "nix/var/nix/builds")
-	scratch := filepath.Join(root, "var/tmp/nix-connect-install")
+	scratch := filepath.Join(root, installScratch)
+	staging := filepath.Join(scratch, "flake")
+	outLink := filepath.Join(scratch, "toplevel")
+	evalStore := filepath.Join(scratch, "eval-store")
 	for _, directory := range []string{
 		buildDirectory,
 		targetBuildDirectory,
 		scratch,
+		staging,
+		evalStore,
 		filepath.Join(scratch, "cache"),
 		filepath.Join(scratch, "state"),
 	} {
 		if err := os.MkdirAll(directory, 0o755); err != nil {
 			return err
 		}
+	}
+	if err := deploy.StageTree(source, staging); err != nil {
+		return fmt.Errorf("service: stage the prepared flake on the target: %w", err)
 	}
 	if output, err := s.runner().Run(ctx, "", nil, "mount", "--bind", targetBuildDirectory, buildDirectory); err != nil {
 		return fmt.Errorf("service: bind the build directory: %w: %s", err, output)
@@ -239,7 +253,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		"XDG_CACHE_HOME=" + filepath.Join(scratch, "cache"),
 		"XDG_STATE_HOME=" + filepath.Join(scratch, "state"),
 	}
-	systemPath, buildErr := s.buildTargetSystem(ctx, root, source,
+	systemPath, buildErr := s.buildTargetSystem(ctx, jobID, root, staging, outLink, evalStore,
 		"nixosConfigurations."+request.Host+".config.system.build.toplevel",
 		buildDirectory, environment)
 	if output, err := s.runner().Run(ctx, "", nil, "umount", buildDirectory); err != nil {
@@ -270,7 +284,9 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	if err := s.runBootorder(ctx, jobID, source, root); err != nil {
 		s.JobManager.AppendLog(jobID, "bootorder: "+err.Error())
 	}
-	installedSystemPath := strings.TrimPrefix(systemPath, root)
+	// The out-link target is the logical store path, which is what the target
+	// system sees under /nix/store and what the registration must record.
+	installedSystemPath := systemPath
 	s.Store.Registration.Apply(request.Repository, request.Branch, request.Host, true, "", installedSystemPath)
 	if err := s.Store.SaveRegistration(); err != nil {
 		return err
@@ -314,31 +330,199 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	return nil
 }
 
-// buildTargetSystem evaluates and builds the target configuration directly in
-// the target store. The live ISO's /nix/.rw-store is a tmpfs, so building there
-// fails on large closures; the target disk has the space.
-func (s *Service) buildTargetSystem(ctx context.Context, root, source, attribute, buildDirectory string, environment []string) (string, error) {
+// buildRoutes mirrors the Ojuny installers: share the eval store with the
+// build store first, then use a separate eval store, then none. Only a signal
+// death moves on to the next route, which is the failure the first route
+// produces.
+func buildRoutes(root, evalStore string) [][]string {
+	return [][]string{
+		{"--eval-store", root},
+		{"--eval-store", evalStore},
+		{},
+	}
+}
+
+func buildArguments(root, source, attribute, buildDirectory, outLink string, evalArgs []string) []string {
 	arguments := []string{
+		"--extra-experimental-features", "nix-command flakes",
 		"build",
 		"--store", root,
-		"--eval-store", root,
+	}
+	arguments = append(arguments, evalArgs...)
+	arguments = append(arguments,
 		"--option", "substituters", "local?root=/ http://127.0.0.1:5055",
 		"--option", "require-sigs", "false",
 		"--option", "build-dir", buildDirectory,
 		"--option", "max-jobs", "1",
 		"--option", "cores", "2",
-		"--print-out-paths",
-		"path:" + source + "#" + attribute,
+		"--out-link", outLink,
+		source+"#"+attribute,
+	)
+	return arguments
+}
+
+// buildTargetSystem evaluates and builds the target configuration in the
+// target store. It escalates to a separate eval store when Nix is killed by a
+// signal, as the attended installer does.
+func (s *Service) buildTargetSystem(ctx context.Context, jobID, root, source, outLink, evalStore, attribute, buildDirectory string, environment []string) (string, error) {
+	routes := buildRoutes(root, evalStore)
+	var lastErr error
+	for index, evalArgs := range routes {
+		label := "shared eval store"
+		if len(evalArgs) == 2 {
+			label = "eval store " + evalArgs[1]
+		}
+		if err := os.Remove(outLink); err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+		s.JobManager.AppendLog(jobID, fmt.Sprintf("build attempt %d/%d with %s", index+1, len(routes), label))
+		arguments := buildArguments(root, source, attribute, buildDirectory, outLink, evalArgs)
+		output, err := s.runBuild(ctx, jobID, source, environment, arguments)
+		if err == nil {
+			path, linkErr := os.Readlink(outLink)
+			if linkErr != nil {
+				return "", fmt.Errorf("service: build %s produced no out-link: %w", attribute, linkErr)
+			}
+			if !filepath.IsAbs(path) {
+				return "", fmt.Errorf("service: build %s produced a relative out-link: %s", attribute, path)
+			}
+			return path, nil
+		}
+		lastErr = err
+		signal, signaled := deploy.SignalOf(err)
+		if signaled {
+			s.JobManager.AppendLog(jobID, fmt.Sprintf("build attempt %d was killed by %s", index+1, signal))
+		}
+		if !signaled || index == len(routes)-1 {
+			s.recordBuildDiagnostics(ctx, jobID, root)
+			return "", fmt.Errorf("service: build %s: %w: %s", attribute, err, outputTail(output, errorTailBytes))
+		}
 	}
-	output, err := s.runner().Run(ctx, source, environment, "nix", arguments...)
+	return "", lastErr
+}
+
+// runBuild streams build output into the job log so a long build is visible
+// while it runs, and so the whole log does not end up in the job error.
+func (s *Service) runBuild(ctx context.Context, jobID, dir string, environment, arguments []string) (string, error) {
+	runner := s.runner()
+	streamer, ok := runner.(deploy.StreamRunner)
+	if !ok {
+		return runner.Run(ctx, dir, environment, "nix", arguments...)
+	}
+	var pending strings.Builder
+	flush := func() {
+		if pending.Len() == 0 {
+			return
+		}
+		s.JobManager.AppendLog(jobID, pending.String())
+		pending.Reset()
+	}
+	output, err := streamer.RunStream(ctx, dir, environment, func(line string) {
+		pending.WriteString(line)
+		pending.WriteString("\n")
+		if pending.Len() >= buildLogChunk {
+			flush()
+		}
+	}, "nix", arguments...)
+	flush()
+	return output, err
+}
+
+func (s *Service) recordBuildDiagnostics(ctx context.Context, jobID, root string) {
+	for _, line := range buildDiagnostics(ctx, s.runner(), root) {
+		s.JobManager.AppendLog(jobID, line)
+	}
+}
+
+func buildDiagnostics(ctx context.Context, runner deploy.Runner, root string) []string {
+	lines := []string{}
+	for _, path := range []string{root, "/"} {
+		free, err := freeBytes(path)
+		if err != nil {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("diagnostics: free space on %s: %s", path, humanBytes(free)))
+	}
+	if available, total, err := memoryAvailable(); err == nil {
+		lines = append(lines, fmt.Sprintf("diagnostics: memory available: %s of %s", humanBytes(available), humanBytes(total)))
+	}
+	if output, err := runner.Run(ctx, "", nil, "dmesg", "--color=never"); err == nil {
+		tail := tailLines(output, 40)
+		if len(tail) > 0 {
+			lines = append(lines, "diagnostics: dmesg tail:")
+			for _, line := range tail {
+				lines = append(lines, "  "+line)
+			}
+		}
+	}
+	return lines
+}
+
+func freeBytes(path string) (uint64, error) {
+	var stats syscall.Statfs_t
+	if err := syscall.Statfs(path, &stats); err != nil {
+		return 0, err
+	}
+	return stats.Bavail * uint64(stats.Bsize), nil
+}
+
+func memoryAvailable() (uint64, uint64, error) {
+	data, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
-		return "", fmt.Errorf("service: build %s: %w: %s", attribute, err, output)
+		return 0, 0, err
 	}
-	path := firstLine(output)
-	if path == "" {
-		return "", fmt.Errorf("service: build %s produced no path", attribute)
+	var available, total uint64
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		var value uint64
+		if _, err := fmt.Sscanf(fields[1], "%d", &value); err != nil {
+			continue
+		}
+		switch fields[0] {
+		case "MemAvailable:":
+			available = value * 1024
+		case "MemTotal:":
+			total = value * 1024
+		}
 	}
-	return path, nil
+	if total == 0 {
+		return 0, 0, errors.New("meminfo is missing MemTotal")
+	}
+	return available, total, nil
+}
+
+func humanBytes(value uint64) string {
+	const unit = 1024
+	if value < unit {
+		return fmt.Sprintf("%d B", value)
+	}
+	divisor, exponent := uint64(unit), 0
+	for value/divisor >= unit && exponent < 5 {
+		divisor *= unit
+		exponent++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(value)/float64(divisor), "KMGTPE"[exponent])
+}
+
+func tailLines(text string, count int) []string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if len(lines) == 1 && lines[0] == "" {
+		return nil
+	}
+	if len(lines) > count {
+		lines = lines[len(lines)-count:]
+	}
+	return lines
+}
+
+func outputTail(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	return text[len(text)-limit:]
 }
 
 // writeGUIState writes the same nix-settings-gui configuration the Calamares

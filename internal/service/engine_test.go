@@ -60,7 +60,7 @@ func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name str
 			return "", errors.New("no flake app")
 		}
 		for index, argument := range args {
-			if argument != "-o" || index+1 >= len(args) {
+			if (argument != "-o" && argument != "--out-link") || index+1 >= len(args) {
 				continue
 			}
 			if err := os.Symlink(f.closure, args[index+1]); err != nil {
@@ -234,10 +234,11 @@ func TestRunLiveDeployUsesTheTemplateInstallerWithoutDisko(t *testing.T) {
 		"--keymap de",
 		"nix run path:" + source + "#regenerate-hardware -- --root " + source + " --target-root " + service.InstallRoot + " --firmware efi --boot-device /dev/sda",
 		"mount --bind " + service.InstallRoot + "/nix/var/nix/builds /nix/var/nix/builds",
-		"nix build --store " + service.InstallRoot + " --eval-store " + service.InstallRoot,
+		"build --store " + service.InstallRoot + " --eval-store " + service.InstallRoot,
 		"--option substituters local?root=/ http://127.0.0.1:5055",
 		"--option build-dir /nix/var/nix/builds",
-		"path:" + source + "#nixosConfigurations.host.config.system.build.toplevel",
+		"--out-link " + service.InstallRoot + "/var/tmp/nix-connect-install/toplevel",
+		service.InstallRoot + "/var/tmp/nix-connect-install/flake#nixosConfigurations.host.config.system.build.toplevel",
 		"umount /nix/var/nix/builds",
 		"nixos-install --no-root-passwd --root " + service.InstallRoot + " --system /nix/store/abc-system",
 		"systemctl reboot",

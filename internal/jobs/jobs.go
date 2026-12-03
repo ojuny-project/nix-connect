@@ -206,7 +206,7 @@ func (m *Manager) SetPhase(id, phase string) (Job, error) {
 func (m *Manager) Fail(id, message string) (Job, error) {
 	return m.Update(id, func(job *Job) {
 		job.State = StateFailed
-		job.Error = message
+		job.Error = tailText(message, errorLimit)
 	})
 }
 
@@ -250,6 +250,17 @@ func (m *Manager) Cancel(id string) (Job, error) {
 		}
 		job.State = StateCancelled
 	})
+}
+
+// errorLimit bounds the error kept on a job. The full build output goes to the
+// job log, so the record only carries a tail that fits the UI.
+const errorLimit = 4096
+
+func tailText(value string, limit int) string {
+	if len(value) <= limit {
+		return value
+	}
+	return value[len(value)-limit:]
 }
 
 func (m *Manager) AppendLog(id, line string) {

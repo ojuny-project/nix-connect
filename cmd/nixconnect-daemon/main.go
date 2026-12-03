@@ -40,6 +40,25 @@ func (s *stringList) Set(value string) error {
 	return nil
 }
 
+// writeConsoleBanner records the identity where the console and the login
+// shell can read it without a control socket or a running daemon.
+func writeConsoleBanner(stateDir, hostname, model, fingerprint, shortID string) error {
+	lines := []string{
+		"",
+		"nix-connect deploy target",
+		"  Hostname:  " + hostname,
+	}
+	if model != "" {
+		lines = append(lines, "  Model:     "+model)
+	}
+	lines = append(lines,
+		"  Device ID: "+shortID,
+		"  Full ID:   "+fingerprint,
+		"",
+	)
+	return os.WriteFile(filepath.Join(stateDir, "console-banner"), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+}
+
 func main() {
 	if err := run(); err != nil {
 		slog.Error("nix-connect failed", "error", err)
@@ -139,6 +158,9 @@ func run() error {
 		hostname = "unknown"
 	}
 	model := service.ModelName()
+	if err := writeConsoleBanner(*stateDir, hostname, model, store.Identity.Fingerprint(), store.Identity.ShortID()); err != nil {
+		slog.Warn("cannot write the console banner", "error", err)
+	}
 
 	agentServer, err := agent.Start(*agentSocket, store.ManagementPrivateKeys())
 	if err != nil {

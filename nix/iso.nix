@@ -53,34 +53,40 @@ in
   };
 
   # The live console is the only way to read the identity of a headless target.
-  # Print the same short ID the manager lists when the login shell starts.
+  # The daemon writes the banner at startup, so showing it does not depend on
+  # the control socket or on the login shell reaching the daemon in time.
   environment.etc."profile.d/nix-connect-banner.sh" = {
     mode = "0755";
     text = ''
       if [ -t 1 ] && [ -z "''${NIX_CONNECT_BANNER_SHOWN:-}" ]; then
         export NIX_CONNECT_BANNER_SHOWN=1
-        status=""
-        for attempt in 1 2 3 4 5 6 7 8 9 10; do
-          if status="$(${config.services.nix-connect.cliPackage}/bin/nixconnect --socket ${config.services.nix-connect.socket} status 2>/dev/null)"; then
-            break
-          fi
-          sleep 0.5
-        done
-        if [ -n "$status" ]; then
-          short="$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.shortId // "unknown"')"
-          id="$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.id // "unknown"')"
-          model="$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.model // ""')"
-          host="$(printf '%s' "$status" | ${pkgs.jq}/bin/jq -r '.hostname // "deploy-target"')"
-          echo
-          echo "nix-connect deploy target"
-          echo "  Hostname:  $host"
-          if [ -n "$model" ]; then
-            echo "  Model:     $model"
-          fi
-          echo "  Device ID: $short"
-          echo "  Full ID:   $id"
-          echo
+        if [ -s /var/lib/nix-connect/console-banner ]; then
+          cat /var/lib/nix-connect/console-banner
         fi
+      fi
+    '';
+  };
+
+  # Autologin means no login prompt is left open, so the same banner is also
+  # printed once the getty is running.
+  systemd.services.nix-connect-console-banner = {
+    description = "Print the nix-connect device identity on the console";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "getty@tty1.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      banner=/var/lib/nix-connect/console-banner
+      for attempt in $(seq 1 40); do
+        if [ -s "$banner" ]; then
+          break
+        fi
+        sleep 0.5
+      done
+      if [ -s "$banner" ]; then
+        cat "$banner" > /dev/tty1 || true
       fi
     '';
   };
