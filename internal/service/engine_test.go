@@ -234,7 +234,7 @@ func TestRunLiveDeployUsesTheTemplateInstallerWithoutDisko(t *testing.T) {
 		"--keymap de",
 		"nix run path:" + source + "#regenerate-hardware -- --root " + source + " --target-root " + service.InstallRoot + " --firmware efi --boot-device /dev/sda",
 		"mount --bind " + service.InstallRoot + "/nix/var/nix/builds /nix/var/nix/builds",
-		"build --store " + service.InstallRoot + " --eval-store " + service.InstallRoot,
+		"build --fallback --store " + service.InstallRoot + " --eval-store " + service.InstallRoot,
 		"--option substituters local?root=/ http://127.0.0.1:5055",
 		"--option build-dir /nix/var/nix/builds",
 		"--out-link " + service.InstallRoot + "/var/tmp/nix-connect-install/toplevel",

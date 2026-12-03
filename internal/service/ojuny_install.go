@@ -346,6 +346,7 @@ func buildArguments(root, source, attribute, buildDirectory, outLink string, eva
 	arguments := []string{
 		"--extra-experimental-features", "nix-command flakes",
 		"build",
+		"--fallback",
 		"--store", root,
 	}
 	arguments = append(arguments, evalArgs...)

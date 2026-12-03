@@ -1,9 +1,56 @@
 package service
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/ojuny-project/nix-connect/internal/jobs"
 )
+
+type logOnlyRunner struct {
+	lines []string
+}
+
+func (r *logOnlyRunner) Run(_ context.Context, _ string, _ []string, _ string, _ ...string) (string, error) {
+	return "", nil
+}
+
+func (r *logOnlyRunner) RunStream(_ context.Context, _ string, _ []string, onLine func(string), _ string, _ ...string) (string, error) {
+	for _, line := range r.lines {
+		onLine(line)
+	}
+	return strings.Join(r.lines, "\n"), nil
+}
+
+func TestBuildOutputGoesToJobLog(t *testing.T) {
+	manager, err := jobs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := manager.Create(jobs.KindDeploy, "local", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &logOnlyRunner{lines: []string{
+		"copying path '/nix/store/source' to 'local'",
+		"building '/nix/store/example.drv'",
+	}}
+	service := &Service{JobManager: manager, EngineRunner: runner}
+	if _, err := service.runBuild(context.Background(), job.ID, "", nil, []string{"build"}); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := manager.Log(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := strings.Join(lines, "\n")
+	for _, expected := range runner.lines {
+		if !strings.Contains(contents, expected) {
+			t.Fatalf("job log is missing %q:\n%s", expected, contents)
+		}
+	}
+}
 
 func TestBuildRoutesEscalateOnlyOnSignal(t *testing.T) {
 	routes := buildRoutes("/mnt", "/mnt/var/tmp/nix-connect-install/eval-store")
@@ -34,6 +81,7 @@ func TestBuildArgumentsUseOutLinkNotPrintedPaths(t *testing.T) {
 		t.Fatalf("arguments still print store paths: %s", arguments)
 	}
 	for _, expected := range []string{
+		"--fallback",
 		"--store /mnt",
 		"--eval-store /mnt",
 		"--out-link /mnt/var/tmp/nix-connect-install/toplevel",
