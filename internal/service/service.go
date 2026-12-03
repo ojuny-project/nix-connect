@@ -476,9 +476,7 @@ func (s *Service) ShareReceive(ctx context.Context, request httpapi.KeyReceiveRe
 	if address == "" || secret == "" {
 		return httpapi.KeyShareClaimResponse{}, errors.New("service: an address and a sharing secret are required")
 	}
-	if _, _, err := net.SplitHostPort(address); err != nil {
-		address = net.JoinHostPort(address, "5061")
-	}
+	address = s.shareAddress(address)
 	ephemeral, publicKey, err := pairing.NewEphemeral()
 	if err != nil {
 		return httpapi.KeyShareClaimResponse{}, err
@@ -524,6 +522,31 @@ func (s *Service) ShareReceive(ctx context.Context, request httpapi.KeyReceiveRe
 	response.PublicKey = line
 	response.Code = pairing.Code(response.SourceID, sshKeyFingerprint(line))
 	return response, nil
+}
+
+// shareAddress accepts a hostname, device fingerprint or short id and resolves
+// a discovered peer to its address and control port. A value that already has a
+// port is used as-is.
+func (s *Service) shareAddress(address string) string {
+	if _, _, err := net.SplitHostPort(address); err == nil {
+		return address
+	}
+	if s.Registry != nil {
+		for _, peer := range s.Registry.List() {
+			short := peer.Payload.ID
+			if len(short) > 8 {
+				short = short[:8]
+			}
+			if peer.Payload.Hostname == address || peer.Payload.ID == address || short == address {
+				port := peer.Payload.ControlPort
+				if port == 0 {
+					port = 5061
+				}
+				return net.JoinHostPort(peer.Address, strconv.Itoa(port))
+			}
+		}
+	}
+	return net.JoinHostPort(address, "5061")
 }
 
 func (s *Service) takeShare(secret string) (shareSession, bool) {

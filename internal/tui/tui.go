@@ -85,6 +85,7 @@ type loadedMsg struct {
 type actionMsg struct {
 	err     error
 	message string
+	share   *httpapi.KeyShareStartResponse
 }
 
 type trustMsg struct {
@@ -349,10 +350,10 @@ func shareStart(client *httpapi.Client) tea.Cmd {
 		if err != nil {
 			return actionMsg{err: err}
 		}
-		return actionMsg{message: fmt.Sprintf(
-			"share secret %s, code %s; on the other device run: nixconnect key receive <this-host> %s",
-			response.Secret, response.Code, response.Secret,
-		)}
+		return actionMsg{
+			message: fmt.Sprintf("key share started; secret %s, code %s", response.Secret, response.Code),
+			share:   &response,
+		}
 	}
 }
 
@@ -650,6 +651,12 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = message.err
 		} else {
 			m.err = nil
+		}
+		if message.share != nil {
+			m.share = message.share
+			m.keysView = true
+			m.trustView = false
+			m.jobsView = false
 		}
 		if message.message != "" {
 			m.message = message.message

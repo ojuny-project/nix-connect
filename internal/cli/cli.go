@@ -543,10 +543,17 @@ func key(ctx context.Context, client *httpapi.Client, args []string) error {
 		if err != nil {
 			return err
 		}
+		host := ""
+		if status, statusErr := client.Status(ctx); statusErr == nil {
+			host = status.Hostname
+		}
+		if host == "" {
+			host = "<this-host>"
+		}
 		fmt.Println("secret:", response.Secret)
 		fmt.Println("code:", response.Code)
 		fmt.Println("expires:", response.Expires.Local().Format("15:04:05"))
-		fmt.Println("on the other device run: nixconnect key receive <this-host> " + response.Secret)
+		fmt.Println("on the other device run: nixconnect key receive " + host + " " + response.Secret)
 		fmt.Println("compare the code on both devices before agreeing")
 		return nil
 	case "receive":

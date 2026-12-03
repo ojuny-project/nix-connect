@@ -315,6 +315,9 @@ func TestRunPairAndKey(t *testing.T) {
 	if err != nil || !strings.Contains(output, "share-secret") || !strings.Contains(output, "123456") {
 		t.Fatalf("key share: %q %v", output, err)
 	}
+	if !strings.Contains(output, "key receive fake share-secret") {
+		t.Fatalf("key share did not print a usable receive command: %q", output)
+	}
 	output, err = runCLI(t, socket, "key", "receive", "source", "share-secret")
 	if err != nil || !strings.Contains(output, "ssh-ed25519") {
 		t.Fatalf("key receive: %q %v", output, err)

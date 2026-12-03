@@ -335,6 +335,24 @@ func TestShareReceiveImportsTheSourceKey(t *testing.T) {
 	if _, err := recipient.ShareReceive(localContext(), httpapi.KeyReceiveRequest{Address: "127.0.0.1:1", Secret: session.Secret}); err == nil {
 		t.Fatal("a used share secret was accepted")
 	}
+
+	hostname := "source-host"
+	recipient.Registry.Upsert(info.Payload{
+		ID:          sourceStore.Identity.Fingerprint(),
+		Hostname:    hostname,
+		ControlPort: port,
+		PublicKey:   sourceStore.Identity.Public,
+	}, "127.0.0.1")
+	second, err := source.ShareStart(localContext())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recipient.ShareReceive(localContext(), httpapi.KeyReceiveRequest{
+		Address: hostname,
+		Secret:  second.Secret,
+	}); err != nil {
+		t.Fatalf("a discovered hostname did not resolve: %v", err)
+	}
 }
 
 func TestRemoteDeployForwardsAndAggregatesJob(t *testing.T) {

@@ -986,11 +986,16 @@ func (a *App) share() {
 		a.setError(err)
 		return
 	}
+	host := a.model.Status.Hostname
+	if host == "" {
+		host = "<this-host>"
+	}
 	a.messageDialog("Share management key", fmt.Sprintf(
-		"Secret: %s\nCode: %s\nExpires: %s\n\nOn the other device run:\nnixconnect key receive <this-host> %s\n\nCompare code %s on both devices before trusting the key. The secret is single use.",
+		"Secret: %s\nCode: %s\nExpires: %s\n\nOn the other device run:\nnixconnect key receive %s %s\n\nCompare code %s on both devices before trusting the key. The secret is single use.",
 		response.Secret,
 		response.Code,
 		response.Expires.Local().Format("15:04:05"),
+		host,
 		response.Secret,
 		response.Code,
 	))

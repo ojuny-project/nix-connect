@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -556,6 +557,26 @@ func (m model) viewKeysScreen() string {
 		}
 	}
 	body.WriteString("\n")
+	if m.share != nil {
+		host := m.status.Hostname
+		if host == "" {
+			host = "<this-host>"
+		}
+		body.WriteString(tableHeaderStyle.Render("ACTIVE SHARE"))
+		body.WriteString("\n")
+		if time.Now().After(m.share.Expires) {
+			body.WriteString(dimStyle.Render("expired; press S to start a new share"))
+			body.WriteString("\n")
+		} else {
+			body.WriteString(fmt.Sprintf("secret %s  code %s  expires %s\n",
+				m.share.Secret,
+				m.share.Code,
+				m.share.Expires.Local().Format("15:04:05"),
+			))
+			body.WriteString(fmt.Sprintf("on the other device run: nixconnect key receive %s %s\n", host, m.share.Secret))
+		}
+		body.WriteString("\n")
+	}
 	body.WriteString(dimStyle.Render("The selected key is used for pairing and ISO builds. Management uses every key held here."))
 	return m.screen("Management keys", body.String(), "enter select   K rotate   S share   V receive   esc back   q quit")
 }
