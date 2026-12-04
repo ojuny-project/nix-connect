@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -114,6 +115,8 @@ func startDaemonIn(t *testing.T, directory string, extra ...string) *daemonProce
 		connection, dialErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", infoPort), 50*time.Millisecond)
 		if dialErr == nil {
 			connection.Close()
+		} else if errors.Is(dialErr, syscall.ENETUNREACH) || errors.Is(dialErr, syscall.EHOSTUNREACH) {
+			t.Skipf("daemon tests need loopback networking: %v", dialErr)
 		}
 		if configReady && socketReady && dialErr == nil {
 			break
