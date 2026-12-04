@@ -228,7 +228,7 @@
           hydraPackages = lib.filterAttrs (_: lib.isDerivation) self.packages.x86_64-linux;
           hydraToplevels =
             lib.mapAttrs'
-              (name: configuration: lib.nameValuePair "nixos-${name}" configuration.config.system.build.toplevel)
+              (name: configuration: lib.nameValuePair "system-${name}" configuration.config.system.build.toplevel)
               (
                 lib.filterAttrs (
                   _: configuration:
@@ -238,13 +238,16 @@
               );
         in
         {
-          x86_64-linux = {
-            full = pkgs.buildEnv {
-              name = "nix-connect-full";
-              paths = lib.attrValues (hydraPackages // hydraToplevels);
+          x86_64-linux =
+            hydraPackages
+            // hydraToplevels
+            // {
+              full = pkgs.buildEnv {
+                name = "nix-connect-full";
+                paths = lib.attrValues (hydraPackages // hydraToplevels);
+              };
+              checks = self.checks.x86_64-linux;
             };
-            checks = self.checks.x86_64-linux;
-          };
         };
       lib.mkBinary = mkBinary;
 
