@@ -407,6 +407,16 @@ func (s *Service) VerifyActivation(ctx context.Context, job jobs.Job) error {
 	return err
 }
 
+// activationJournal returns the unit's log lines. A transient activation unit
+// is collected when it exits, so the journal is the only evidence left.
+func (s *Service) activationJournal(ctx context.Context, unit string) string {
+	output, err := s.runner().Run(ctx, "", nil, "journalctl", "--unit", unit, "--no-pager", "--lines", "60")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(output)
+}
+
 func (s *Service) waitForCanary(ctx context.Context, jobID, canary string) error {
 	unit := "nixconnect-activate-" + jobID
 	deadline := time.Now().Add(15 * time.Minute)
@@ -419,9 +429,9 @@ func (s *Service) waitForCanary(ctx context.Context, jobID, canary string) error
 		switch state {
 		case "active", "activating", "reloading":
 		case "":
-			return errors.New("service: activation unit state is unknown")
+			return fmt.Errorf("service: activation unit state is unknown\n%s", s.activationJournal(ctx, unit))
 		default:
-			return fmt.Errorf("service: activation stopped before the confirmation hook: %s", state)
+			return fmt.Errorf("service: activation stopped before the confirmation hook: %s\n%s", state, s.activationJournal(ctx, unit))
 		}
 		select {
 		case <-ctx.Done():
@@ -429,7 +439,7 @@ func (s *Service) waitForCanary(ctx context.Context, jobID, canary string) error
 		case <-time.After(time.Second):
 		}
 	}
-	return errors.New("service: activation did not reach the confirmation hook")
+	return fmt.Errorf("service: activation did not reach the confirmation hook\n%s", s.activationJournal(ctx, unit))
 }
 
 func (s *Service) waitForClosure(ctx context.Context, closure string, timeout time.Duration) error {
