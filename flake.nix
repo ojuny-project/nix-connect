@@ -221,19 +221,31 @@
         }
       );
 
-      hydraJobs = {
-        x86_64-linux = {
-          full = nixpkgs.legacyPackages.x86_64-linux.buildEnv {
-            name = "nix-connect-full";
-            paths = [
-              self.packages.x86_64-linux.nixconnect
-              self.packages.x86_64-linux.nixconnect-daemon
-              self.packages.x86_64-linux.nixconnect-gui
-            ];
+      hydraJobs =
+        let
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+          lib = nixpkgs.lib;
+          hydraPackages = lib.filterAttrs (_: lib.isDerivation) self.packages.x86_64-linux;
+          hydraToplevels =
+            lib.mapAttrs'
+              (name: configuration: lib.nameValuePair "nixos-${name}" configuration.config.system.build.toplevel)
+              (
+                lib.filterAttrs (
+                  _: configuration:
+                  (configuration.pkgs.stdenv.hostPlatform.system or null) == "x86_64-linux"
+                  && configuration.config.system.build ? toplevel
+                ) (self.nixosConfigurations or { })
+              );
+        in
+        {
+          x86_64-linux = {
+            full = pkgs.buildEnv {
+              name = "nix-connect-full";
+              paths = lib.attrValues (hydraPackages // hydraToplevels);
+            };
+            checks = self.checks.x86_64-linux;
           };
-          checks = self.checks.x86_64-linux;
         };
-      };
       lib.mkBinary = mkBinary;
 
       nixosModules.default = import ./nix/module.nix;
