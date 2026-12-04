@@ -114,6 +114,10 @@ func (s *recordingService) PairStart(_ context.Context, request PairRequest) (Pa
 	return PairResponse{ID: "pair", Code: "123456", Expires: time.Unix(100, 0)}, nil
 }
 
+func (s *recordingService) PairCheck(_ context.Context, request PairCheckRequest) (PairCheckResponse, error) {
+	return PairCheckResponse{Accepted: true}, nil
+}
+
 func (s *recordingService) PairConfirm(_ context.Context, request PairConfirmRequest) error {
 	s.pairConfirm = request
 	return nil

@@ -40,6 +40,9 @@ const (
 	// PanicAction is the polkit action required to remove every manager key.
 	PanicAction  = "org.ojuny.nixconnect.panic"
 	shareTimeout = 5 * time.Minute
+	// liveUnreachable retires a live target that has not answered for this long.
+	// A live image gets a new identity on every boot.
+	liveUnreachable = 5 * time.Minute
 	// remoteProbeTimeout bounds calls to discovered peers that may be offline.
 	remoteProbeTimeout = 2 * time.Second
 )
@@ -185,6 +188,9 @@ func (s *Service) pruneDiscovery() {
 		return
 	}
 	s.Registry.Prune(s.DiscoveryTTL)
+	if s.Store.Trust.PruneLiveTargets(time.Now(), liveUnreachable) {
+		_ = s.Store.SaveTrust()
+	}
 }
 
 func (s *Service) ScanDiscovery(ctx context.Context) int {
@@ -277,7 +283,11 @@ func (s *Service) SelectKey(ctx context.Context, fingerprint string) error {
 	if err := s.syncAgent(); err != nil {
 		return err
 	}
-	return s.Store.RewriteAuthorizedKeys()
+	if err := s.Store.RewriteAuthorizedKeys(); err != nil {
+		return err
+	}
+	s.reconcileTargets(ctx)
+	return nil
 }
 
 // RotateKey creates a new management key and selects it. The previous keys are
@@ -519,6 +529,7 @@ func (s *Service) ShareReceive(ctx context.Context, request httpapi.KeyReceiveRe
 	if err := s.Store.RewriteAuthorizedKeys(); err != nil {
 		return httpapi.KeyShareClaimResponse{}, err
 	}
+	s.reconcileTargets(ctx)
 	response.PublicKey = line
 	response.Code = pairing.Code(response.SourceID, sshKeyFingerprint(line))
 	return response, nil
@@ -1034,15 +1045,74 @@ func (s *Service) PairStart(ctx context.Context, request httpapi.PairRequest) (h
 	return response, nil
 }
 
+// PairCheck reports whether this device already accepts a manager key. It
+// creates no pending pairing, so the holder of the key can ask every
+// discovered device without leaving state behind.
+func (s *Service) PairCheck(ctx context.Context, request httpapi.PairCheckRequest) (httpapi.PairCheckResponse, error) {
+	key := strings.TrimSpace(request.ManagerKey)
+	if key == "" {
+		return httpapi.PairCheckResponse{}, errors.New("service: a management public key is required")
+	}
+	fingerprint, err := managementKeyFingerprint(key)
+	if err != nil {
+		return httpapi.PairCheckResponse{}, err
+	}
+	if s.Store.HasManagementKey(fingerprint) {
+		return httpapi.PairCheckResponse{}, errors.New("service: a device cannot be managed by its own key")
+	}
+	return httpapi.PairCheckResponse{Accepted: s.Store.Trust.HasManager(fingerprint)}, nil
+}
+
+// ReconcileTargets records discovered devices that already accept the selected
+// management key, so a device seeded with the key shows up as managed without
+// anyone pressing pair.
+func (s *Service) ReconcileTargets(ctx context.Context) {
+	s.reconcileTargets(ctx)
+}
+
+func (s *Service) reconcileTargets(ctx context.Context) {
+	if s.Registry == nil {
+		return
+	}
+	key, err := s.Store.SelectedAuthorizedKey()
+	if err != nil {
+		return
+	}
+	for _, peer := range s.Registry.List() {
+		id := peer.Payload.ID
+		if id == "" || id == s.Store.Identity.Fingerprint() {
+			continue
+		}
+		if target, ok := s.Store.Trust.Target(id); ok {
+			if target.Kind == "live" {
+				s.Store.Trust.MarkLiveSeen(id, time.Now().UTC())
+			}
+			continue
+		}
+		client, err := s.remoteClient(id)
+		if err != nil {
+			continue
+		}
+		checkContext, cancel := context.WithTimeout(ctx, 5*time.Second)
+		response, err := client.PairCheck(checkContext, httpapi.PairCheckRequest{ManagerKey: key})
+		cancel()
+		if err != nil || !response.Accepted {
+			continue
+		}
+		_ = s.recordTarget(id)
+	}
+}
+
 // recordTarget adds a discovered device to the manager's target list. It is the
 // only write that makes a device managed on this side.
 func (s *Service) recordTarget(targetID string) error {
-	record := trust.Target{Fingerprint: targetID}
+	record := trust.Target{Fingerprint: targetID, LastSeen: time.Now().UTC()}
 	if peer, ok := s.Registry.Get(targetID); ok {
 		record.PublicKey = identity.PublicKeyText(peer.Payload.PublicKey)
 		record.Hostname = peer.Payload.Hostname
 		record.Model = peer.Payload.Model
 		record.Address = peer.Address
+		record.Kind = peer.Payload.Kind
 	}
 	s.Store.Trust.AddTarget(record)
 	return s.Store.SaveTrust()

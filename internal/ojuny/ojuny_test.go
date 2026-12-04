@@ -52,6 +52,7 @@ func TestPublishRejectsNonEmptyRemote(t *testing.T) {
 	}
 }
 
+// INVENTORY: ojuny.8.4
 func TestPublishPushes(t *testing.T) {
 	runner := &fakeRunner{output: map[string]string{
 		"git status --porcelain":                                    "",
@@ -109,6 +110,7 @@ func TestPublishRejectsHeadMismatch(t *testing.T) {
 	}
 }
 
+// INVENTORY: ojuny.7.1
 func TestCommitStagesAndCommits(t *testing.T) {
 	runner := &fakeRunner{}
 	preparer := &Preparer{Runner: runner}

@@ -7,6 +7,10 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/info"
 )
 
+// INVENTORY: registry.2.1
+// INVENTORY: registry.3.1
+// INVENTORY: registry.4.1
+// INVENTORY: registry.4.3
 func TestUpsertGetListAndCount(t *testing.T) {
 	registry := New()
 	if registry.Count() != 0 {
@@ -30,6 +34,7 @@ func TestUpsertGetListAndCount(t *testing.T) {
 	}
 }
 
+// INVENTORY: registry.4.2
 func TestUpsertReplacesSameIdentity(t *testing.T) {
 	registry := New()
 	registry.Upsert(info.Payload{ID: "same", Hostname: "old"}, "10.0.0.1")
@@ -67,6 +72,8 @@ func TestPruneUnseenDropsPeersFromTheLastScan(t *testing.T) {
 	}
 }
 
+// INVENTORY: registry.5.1
+// INVENTORY: registry.5.4
 func TestPruneDropsOldPeers(t *testing.T) {
 	registry := New()
 	registry.Upsert(info.Payload{ID: "old"}, "10.0.0.1")

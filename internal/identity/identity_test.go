@@ -9,6 +9,12 @@ import (
 	"testing"
 )
 
+// INVENTORY: daemon.1.5
+// INVENTORY: daemon.22.5
+// INVENTORY: identity.2.4
+// INVENTORY: identity.3.1
+// INVENTORY: identity.4.1
+// INVENTORY: identity.7.3
 func TestLoadOrCreateIsStable(t *testing.T) {
 	dir := t.TempDir()
 	first, err := LoadOrCreate(dir)
@@ -41,6 +47,7 @@ func TestLoadOrCreateIsStable(t *testing.T) {
 	}
 }
 
+// INVENTORY: identity.10.1
 func TestPublicKeyTextRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	generated, err := LoadOrCreate(dir)
@@ -56,6 +63,9 @@ func TestPublicKeyTextRoundTrip(t *testing.T) {
 	}
 }
 
+// INVENTORY: identity.8.3
+// INVENTORY: identity.8.1
+// INVENTORY: identity.8.2
 func TestFingerprintAndShortIDShape(t *testing.T) {
 	identity, err := LoadOrCreate(t.TempDir())
 	if err != nil {

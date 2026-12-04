@@ -78,6 +78,9 @@ func (f *fakeService) PairStart(context.Context, httpapi.PairRequest) (httpapi.P
 }
 
 func (f *fakeService) PairConfirm(context.Context, httpapi.PairConfirmRequest) error { return nil }
+func (f *fakeService) PairCheck(context.Context, httpapi.PairCheckRequest) (httpapi.PairCheckResponse, error) {
+	return httpapi.PairCheckResponse{Accepted: true}, nil
+}
 func (f *fakeService) PairPending(context.Context) []pairing.Request {
 	return []pairing.Request{{ID: "pair", PeerID: "peer", Code: "123456", ManagerKey: "ssh-ed25519 AAAA"}}
 }

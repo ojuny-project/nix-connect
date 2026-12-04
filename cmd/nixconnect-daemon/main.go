@@ -274,6 +274,19 @@ func run() error {
 	}
 	core.ScanFunc = prober.ScanAndPrune
 	go prober.Run(ctx, time.Duration(store.Config.Discovery.Interval)*time.Second)
+	go func() {
+		core.ReconcileTargets(ctx)
+		ticker := time.NewTicker(discoveryInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				core.ReconcileTargets(ctx)
+			}
+		}
+	}()
 
 	<-ctx.Done()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

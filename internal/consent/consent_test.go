@@ -20,6 +20,8 @@ func (f fakeRunner) Run(ctx context.Context, name string, args []string, stdin i
 	return Result{ExitCode: 1}, nil
 }
 
+// INVENTORY: consent.3.1
+// INVENTORY: consent.3.2
 func TestPasswordlessSudo(t *testing.T) {
 	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u nixos -- sudo -n true": {ExitCode: 0},
@@ -33,6 +35,7 @@ func TestPasswordlessSudo(t *testing.T) {
 	}
 }
 
+// INVENTORY: daemon.12.3
 func TestConfiguredSudoPathIsUsed(t *testing.T) {
 	gate := &Gate{Service: "nixconnect", Sudo: "/run/wrappers/bin/sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u nixos -- /run/wrappers/bin/sudo -n true": {ExitCode: 0},
@@ -46,6 +49,9 @@ func TestConfiguredSudoPathIsUsed(t *testing.T) {
 	}
 }
 
+// INVENTORY: consent.6.1
+// INVENTORY: consent.7.1
+// INVENTORY: consent.7.3
 func TestRequiresWheelAndPAM(t *testing.T) {
 	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u alice -- sudo -n true":        {ExitCode: 1},
@@ -61,6 +67,7 @@ func TestRequiresWheelAndPAM(t *testing.T) {
 	}
 }
 
+// INVENTORY: limitations.19.1
 func TestRejectsNonWheel(t *testing.T) {
 	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u bob -- sudo -n true": {ExitCode: 1},
@@ -75,6 +82,7 @@ func TestRejectsNonWheel(t *testing.T) {
 	}
 }
 
+// INVENTORY: consent.2.1
 func TestInvalidAccountName(t *testing.T) {
 	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{}}
 	ok, err := gate.Authorize(context.Background(), "bad name", "secret")
@@ -83,6 +91,8 @@ func TestInvalidAccountName(t *testing.T) {
 	}
 }
 
+// INVENTORY: consent.5.1
+// INVENTORY: consent.5.3
 func TestEmptyPasswordWithoutNOPASSWD(t *testing.T) {
 	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u alice -- sudo -n true": {ExitCode: 1},
@@ -93,6 +103,7 @@ func TestEmptyPasswordWithoutNOPASSWD(t *testing.T) {
 	}
 }
 
+// INVENTORY: consent.7.4
 func TestPAMFailure(t *testing.T) {
 	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: fakeRunner{results: map[string]Result{
 		"runuser -u alice -- sudo -n true":        {ExitCode: 1},
@@ -120,6 +131,7 @@ func (failingRunner) Run(_ context.Context, name string, args []string, stdin io
 	return Result{ExitCode: 1}, nil
 }
 
+// INVENTORY: consent.7.5
 func TestRunnerErrorPropagates(t *testing.T) {
 	gate := &Gate{Service: "nixconnect", Sudo: "sudo", Runner: failingRunner{}}
 	if _, err := gate.Authorize(context.Background(), "alice", "secret"); err == nil || err.Error() != "pam failed" {

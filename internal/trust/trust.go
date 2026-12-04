@@ -26,7 +26,9 @@ type Target struct {
 	Hostname    string    `json:"hostname,omitempty"`
 	Model       string    `json:"model,omitempty"`
 	Address     string    `json:"address,omitempty"`
+	Kind        string    `json:"kind,omitempty"`
 	AddedAt     time.Time `json:"addedAt"`
+	LastSeen    time.Time `json:"lastSeen,omitempty"`
 }
 
 type Snapshot struct {
@@ -128,6 +130,38 @@ func (s *Store) RemoveTarget(fingerprint string) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	delete(s.targets, fingerprint)
+}
+
+// MarkLiveSeen refreshes the last time a live target answered. Live devices are
+// non-persistent, so the timestamp is what retirement is based on.
+func (s *Store) MarkLiveSeen(fingerprint string, seen time.Time) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	record, ok := s.targets[fingerprint]
+	if !ok || record.Kind != "live" {
+		return
+	}
+	record.LastSeen = seen
+	s.targets[fingerprint] = record
+}
+
+// PruneLiveTargets drops live targets that have not answered within the
+// unreachable window. Installed targets are never pruned here.
+func (s *Store) PruneLiveTargets(now time.Time, unreachableFor time.Duration) bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	changed := false
+	for fingerprint, record := range s.targets {
+		if record.Kind != "live" {
+			continue
+		}
+		if !record.LastSeen.IsZero() && now.Sub(record.LastSeen) <= unreachableFor {
+			continue
+		}
+		delete(s.targets, fingerprint)
+		changed = true
+	}
+	return changed
 }
 
 func (s *Store) Target(fingerprint string) (Target, bool) {

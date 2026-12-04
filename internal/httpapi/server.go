@@ -222,6 +222,18 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, response)
 	})
+	mux.HandleFunc("POST /v1/pair/check", func(w http.ResponseWriter, r *http.Request) {
+		var request PairCheckRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		response, err := s.service.PairCheck(r.Context(), request)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, response)
+	})
 	mux.HandleFunc("POST /v1/keys/share/claim", func(w http.ResponseWriter, r *http.Request) {
 		var request KeyShareClaimRequest
 		if !decode(w, r, &request) {

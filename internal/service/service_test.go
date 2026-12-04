@@ -230,6 +230,17 @@ func TestDevicesDoesNotAutoManageDiscoveredPeers(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.36.2
+// INVENTORY: api.1.3
+// INVENTORY: service.1.1
+// INVENTORY: service.1.2
+// INVENTORY: service.1.3
+// INVENTORY: service.1.4
+// INVENTORY: service.2.1
+// INVENTORY: service.2.2
+// INVENTORY: service.2.3
+// INVENTORY: service.2.4
+// INVENTORY: service.2.5
 func TestStatusAndRegistrationRedaction(t *testing.T) {
 	service, store := newTestService(t)
 	store.Registration.Apply("https://example.invalid/flake", "main", "host", true, "", "rev")
@@ -284,6 +295,18 @@ func TestStatusAndRegistrationRedaction(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.3.4
+// INVENTORY: service.4.2
+// INVENTORY: service.4.3
+// INVENTORY: service.5.3
+// INVENTORY: service.3.1
+// INVENTORY: service.3.2
+// INVENTORY: service.3.3
+// INVENTORY: service.4.1
+// INVENTORY: service.4.4
+// INVENTORY: service.5.1
+// INVENTORY: service.5.2
+// INVENTORY: service.36.3
 func TestDevices(t *testing.T) {
 	service, store := newTestService(t)
 	store.Registration.Apply("https://example.invalid/flake", "main", "host", true, "", "")
@@ -323,6 +346,27 @@ func TestDevices(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.40.1
+// INVENTORY: service.40.2
+// INVENTORY: service.40.3
+// INVENTORY: service.40.4
+// INVENTORY: service.6.1
+// INVENTORY: service.6.2
+// INVENTORY: service.7.1
+// INVENTORY: service.7.3
+// INVENTORY: service.8.2
+// INVENTORY: service.39.3
+// INVENTORY: service.6.3
+// INVENTORY: service.6.4
+// INVENTORY: service.6.5
+// INVENTORY: service.7.2
+// INVENTORY: api.3.5
+// INVENTORY: service.8.1
+// INVENTORY: service.8.3
+// INVENTORY: service.8.4
+// INVENTORY: service.39.1
+// INVENTORY: service.39.2
+// INVENTORY: service.39.4
 func TestRegister(t *testing.T) {
 	service, store := newTestService(t)
 	request := httpapi.RegisterRequest{
@@ -393,6 +437,11 @@ func TestRegister(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.9.3
+// INVENTORY: service.9.5
+// INVENTORY: service.9.1
+// INVENTORY: service.9.2
+// INVENTORY: service.9.4
 func TestUnregister(t *testing.T) {
 	service, store := newTestService(t)
 	if err := service.Register(localContext(), store.Identity.Fingerprint(), httpapi.RegisterRequest{
@@ -423,6 +472,16 @@ func TestUnregister(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.11.3
+// INVENTORY: service.11.4
+// INVENTORY: api.5.2
+// INVENTORY: service.10.1
+// INVENTORY: service.10.2
+// INVENTORY: service.10.3
+// INVENTORY: service.10.4
+// INVENTORY: service.10.5
+// INVENTORY: service.11.1
+// INVENTORY: service.11.2
 func TestDeployJob(t *testing.T) {
 	service, _ := newTestService(t)
 	target := service.Store.Identity.Fingerprint()
@@ -452,6 +511,21 @@ func TestDeployJob(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.12.1
+// INVENTORY: service.12.2
+// INVENTORY: service.13.1
+// INVENTORY: service.13.3
+// INVENTORY: service.35.1
+// INVENTORY: service.35.4
+// INVENTORY: service.35.5
+// INVENTORY: module.27.3
+// INVENTORY: module.28.3
+// INVENTORY: service.12.3
+// INVENTORY: service.12.4
+// INVENTORY: service.13.2
+// INVENTORY: service.13.4
+// INVENTORY: service.35.2
+// INVENTORY: service.35.3
 func TestUpdateJobAndCallback(t *testing.T) {
 	service, _ := newTestService(t)
 	target := service.Store.Identity.Fingerprint()
@@ -499,6 +573,17 @@ func TestUpdateJobAndCallback(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.14.3
+// INVENTORY: service.16.2
+// INVENTORY: service.16.3
+// INVENTORY: service.14.1
+// INVENTORY: service.14.2
+// INVENTORY: service.14.4
+// INVENTORY: service.15.1
+// INVENTORY: service.15.2
+// INVENTORY: service.15.3
+// INVENTORY: service.15.4
+// INVENTORY: service.16.1
 func TestSSH(t *testing.T) {
 	service, store := newTestService(t)
 	local, err := service.SSH(localContext(), store.Identity.Fingerprint())
@@ -548,6 +633,15 @@ func TestSSH(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.17.3
+// INVENTORY: service.18.2
+// INVENTORY: api.9.3
+// INVENTORY: service.17.1
+// INVENTORY: service.17.2
+// INVENTORY: service.17.4
+// INVENTORY: service.18.1
+// INVENTORY: service.18.3
+// INVENTORY: service.36.1
 func TestJobsAndManagerAccess(t *testing.T) {
 	service, _ := newTestService(t)
 	job, err := service.JobManager.Create(jobs.KindUpdate, "owner", "target")
@@ -575,6 +669,23 @@ func TestJobsAndManagerAccess(t *testing.T) {
 	}
 }
 
+// INVENTORY: deploy.12.5
+// INVENTORY: service.20.2
+// INVENTORY: service.20.3
+// INVENTORY: service.22.1
+// INVENTORY: service.23.3
+// INVENTORY: service.23.4
+// INVENTORY: service.19.1
+// INVENTORY: service.19.4
+// INVENTORY: service.20.1
+// INVENTORY: service.21.1
+// INVENTORY: service.21.2
+// INVENTORY: service.21.3
+// INVENTORY: service.22.2
+// INVENTORY: service.22.3
+// INVENTORY: service.22.4
+// INVENTORY: service.23.1
+// INVENTORY: service.23.2
 func TestConfirm(t *testing.T) {
 	service, _ := newTestService(t)
 	job, _ := service.JobManager.Create(jobs.KindUpdate, "owner", "target")
@@ -665,6 +776,13 @@ func TestConfirm(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.24.5
+// INVENTORY: api.11.3
+// INVENTORY: api.11.4
+// INVENTORY: service.24.1
+// INVENTORY: service.24.2
+// INVENTORY: service.24.3
+// INVENTORY: service.24.4
 func TestCancel(t *testing.T) {
 	service, _ := newTestService(t)
 	job, _ := service.JobManager.Create(jobs.KindUpdate, "owner", "target")
@@ -696,6 +814,25 @@ func TestCancel(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.25.3
+// INVENTORY: service.27.2
+// INVENTORY: service.27.5
+// INVENTORY: service.28.3
+// INVENTORY: api.13.4
+// INVENTORY: api.14.3
+// INVENTORY: api.14.4
+// INVENTORY: service.25.1
+// INVENTORY: service.25.2
+// INVENTORY: service.25.4
+// INVENTORY: service.25.5
+// INVENTORY: service.26.1
+// INVENTORY: service.26.2
+// INVENTORY: service.26.3
+// INVENTORY: service.27.1
+// INVENTORY: service.27.3
+// INVENTORY: service.27.4
+// INVENTORY: service.28.1
+// INVENTORY: service.28.2
 func TestPairingRecordsAManagerKeyOnTheTarget(t *testing.T) {
 	service, store := newTestService(t)
 	_, _, line := foreignManager(t)
@@ -935,6 +1072,14 @@ func TestPanicRemovesEveryManagerKey(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.30.4
+// INVENTORY: service.29.1
+// INVENTORY: service.29.2
+// INVENTORY: service.29.3
+// INVENTORY: service.29.4
+// INVENTORY: service.30.1
+// INVENTORY: service.30.2
+// INVENTORY: service.30.3
 func TestKeySharingUsesAOneTimeSecret(t *testing.T) {
 	service, store := newTestService(t)
 	session, err := service.ShareStart(peerContext("unpaired"))
@@ -1010,6 +1155,14 @@ func TestISOSourceIsRuntimeState(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.31.2
+// INVENTORY: service.31.4
+// INVENTORY: service.32.3
+// INVENTORY: api.16.4
+// INVENTORY: service.31.1
+// INVENTORY: service.31.3
+// INVENTORY: service.32.1
+// INVENTORY: service.32.2
 func TestBuildISO(t *testing.T) {
 	service, _ := newTestService(t)
 	if _, err := service.BuildISO(peerContext("unpaired"), httpapi.ISORequest{}); err == nil || err.Error() != "service: this action is local only" {
@@ -1044,6 +1197,14 @@ func TestBuildISO(t *testing.T) {
 	waitForJobState(t, service.JobManager, successID, jobs.StateSucceeded)
 }
 
+// INVENTORY: service.33.4
+// INVENTORY: service.34.3
+// INVENTORY: api.17.4
+// INVENTORY: service.33.1
+// INVENTORY: service.33.2
+// INVENTORY: service.33.3
+// INVENTORY: service.34.1
+// INVENTORY: service.34.2
 func TestPublish(t *testing.T) {
 	service, store := newTestService(t)
 	if _, err := service.Publish(peerContext("unpaired"), httpapi.PublishRequest{}); err == nil || err.Error() != "service: this action is local only" {
@@ -1186,6 +1347,15 @@ func TestManagerAndLocalHelpers(t *testing.T) {
 	}
 }
 
+// INVENTORY: service.37.1
+// INVENTORY: service.37.2
+// INVENTORY: service.37.3
+// INVENTORY: service.37.4
+// INVENTORY: service.36.4
+// INVENTORY: service.38.4
+// INVENTORY: service.38.1
+// INVENTORY: service.38.2
+// INVENTORY: service.38.3
 func TestAuthenticateManagement(t *testing.T) {
 	service, store := newTestService(t)
 	_, private, err := ed25519.GenerateKey(rand.Reader)

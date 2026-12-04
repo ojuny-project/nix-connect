@@ -169,8 +169,41 @@ func (a *App) messageDialog(title, text string) {
 	label.SetWrap(true)
 	label.SetWrapMode(pango.WrapWordChar)
 	label.SetMaxWidthChars(64)
+	label.SetSelectable(true)
 	dialog.ContentArea().Append(label)
 
+	dialog.ConnectResponse(func(int) { dialog.Close() })
+	dialog.Present()
+}
+
+// commandDialog shows a message and one command on its own unwrapped line, so
+// selecting the command cannot insert a line break into a secret.
+func (a *App) commandDialog(title, text, command string) {
+	dialog := gtk.NewDialog()
+	dialog.SetTitle(title)
+	dialog.SetTransientFor(&a.window.Window)
+	dialog.SetModal(true)
+	dialog.AddButton("Close", int(gtk.ResponseClose))
+
+	content := gtk.NewBox(gtk.OrientationVertical, 8)
+	message := gtk.NewLabel(text)
+	message.SetXAlign(0)
+	message.SetWrap(true)
+	message.SetWrapMode(pango.WrapWordChar)
+	message.SetMaxWidthChars(64)
+	message.SetSelectable(true)
+	content.Append(message)
+
+	scroller := gtk.NewScrolledWindow()
+	scroller.SetPolicy(gtk.PolicyAutomatic, gtk.PolicyNever)
+	line := gtk.NewLabel(command)
+	line.SetXAlign(0)
+	line.SetSelectable(true)
+	line.AddCSSClass("nc-mono")
+	scroller.SetChild(line)
+	content.Append(scroller)
+
+	dialog.ContentArea().Append(content)
 	dialog.ConnectResponse(func(int) { dialog.Close() })
 	dialog.Present()
 }

@@ -191,6 +191,13 @@ func (m model) devicesPanel(width int) string {
 		if m.marked[device.ID] {
 			marker = "* "
 		}
+		if index == m.cursor {
+			if m.marked[device.ID] {
+				marker = "▸*"
+			} else {
+				marker = "▸ "
+			}
+		}
 		line := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s %-*s %-*s",
 			hostWidth, truncate(device.Hostname, hostWidth),
 			modelWidth, truncate(device.Model, modelWidth),
@@ -202,7 +209,7 @@ func (m model) devicesPanel(width int) string {
 		)
 		body.WriteString("\n")
 		if index == m.cursor {
-			body.WriteString(selectedStyle.Render("▸ " + marker + line))
+			body.WriteString(selectedStyle.Render(marker + line))
 		} else {
 			body.WriteString(marker + line)
 		}
@@ -578,7 +585,7 @@ func (m model) viewKeysScreen() string {
 		body.WriteString("\n")
 	}
 	body.WriteString(dimStyle.Render("The selected key is used for pairing and ISO builds. Management uses every key held here."))
-	return m.screen("Management keys", body.String(), "enter select   K rotate   S share   V receive   esc back   q quit")
+	return m.screen("Management keys", body.String(), "enter select   K rotate   S share   V receive (host + secret)   esc back   q quit")
 }
 
 func (m model) viewFormScreen() string {

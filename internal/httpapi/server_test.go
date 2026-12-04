@@ -118,6 +118,10 @@ func (f *fakeService) PairStart(ctx context.Context, request PairRequest) (PairR
 	return PairResponse{ID: "pair", Code: "123456"}, nil
 }
 
+func (f *fakeService) PairCheck(ctx context.Context, request PairCheckRequest) (PairCheckResponse, error) {
+	return PairCheckResponse{Accepted: true}, nil
+}
+
 func (f *fakeService) PairConfirm(ctx context.Context, request PairConfirmRequest) error {
 	return nil
 }
@@ -334,6 +338,7 @@ func TestStaleSignatureIsRejected(t *testing.T) {
 	}
 }
 
+// INVENTORY: api.12.2
 func TestConfirmEndpoint(t *testing.T) {
 	service := &fakeService{
 		jobs: []jobs.Job{{ID: "job", State: jobs.StateAwaitingConfirmation}},
@@ -350,6 +355,7 @@ func TestConfirmEndpoint(t *testing.T) {
 	}
 }
 
+// INVENTORY: api.32.4
 func TestUnknownJobReturnsNotFound(t *testing.T) {
 	server := NewServer(&fakeService{}, nil)
 	recorder := httptest.NewRecorder()
@@ -360,6 +366,8 @@ func TestUnknownJobReturnsNotFound(t *testing.T) {
 	}
 }
 
+// INVENTORY: api.34.1
+// INVENTORY: daemon.4.5
 func TestLocalTransport(t *testing.T) {
 	service := &fakeService{
 		status: Status{ID: "id", ShortID: "short", Hostname: "host"},

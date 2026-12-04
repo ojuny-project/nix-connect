@@ -184,6 +184,27 @@ func TestRunLiveDeployFailsWhenNothingWasInstalled(t *testing.T) {
 	}
 }
 
+// INVENTORY: integration.1.1
+// INVENTORY: integration.1.2
+// INVENTORY: integration.1.3
+// INVENTORY: integration.1.4
+// INVENTORY: integration.1.5
+// INVENTORY: integration.1.6
+// INVENTORY: ojuny.4.1
+// INVENTORY: ojuny.4.2
+// INVENTORY: ojuny.4.3
+// INVENTORY: ojuny.4.4
+// INVENTORY: ojuny.4.5
+// INVENTORY: ojuny.4.6
+// INVENTORY: ojuny.5.1
+// INVENTORY: ojuny.5.2
+// INVENTORY: ojuny.5.3
+// INVENTORY: ojuny.5.4
+// INVENTORY: ojuny.5.5
+// INVENTORY: ojuny.6.1
+// INVENTORY: ojuny.6.2
+// INVENTORY: ojuny.6.3
+// INVENTORY: ojuny.6.4
 func TestRunLiveDeployUsesTheTemplateInstallerWithoutDisko(t *testing.T) {
 	service, store := newTestService(t)
 	store.Config.Kind = "live"

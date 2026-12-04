@@ -2,6 +2,13 @@ package registration
 
 import "testing"
 
+// INVENTORY: limitations.6.1
+// INVENTORY: limitations.6.4
+// INVENTORY: registration.1.3
+// INVENTORY: registration.2.3
+// INVENTORY: registration.4.1
+// INVENTORY: registration.4.4
+// INVENTORY: registration.5.2
 func TestTransitions(t *testing.T) {
 	var record Record
 	if record.Registered() {
@@ -40,6 +47,7 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// INVENTORY: registration.5.1
 func TestNoCommitReason(t *testing.T) {
 	var record Record
 	record.Apply("https://example.invalid/flake", "main", "host", false, "push-failed", "")

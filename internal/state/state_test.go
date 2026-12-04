@@ -59,6 +59,8 @@ func TestOpenInitializesState(t *testing.T) {
 	}
 }
 
+// INVENTORY: state.13.2
+// INVENTORY: state.14.2
 func TestRegistrationAndTrustPersist(t *testing.T) {
 	dir := t.TempDir()
 	store, err := Open(dir)
@@ -90,6 +92,7 @@ func TestRegistrationAndTrustPersist(t *testing.T) {
 	}
 }
 
+// INVENTORY: state.7.5
 func TestConfigNormalize(t *testing.T) {
 	config := Config{}
 	config.Normalize()
@@ -138,6 +141,8 @@ func TestConfigPersists(t *testing.T) {
 	}
 }
 
+// INVENTORY: state.11.3
+// INVENTORY: state.12.1
 func TestManagementKeyPermissionsAndFormats(t *testing.T) {
 	directory := t.TempDir()
 	store, err := Open(directory)

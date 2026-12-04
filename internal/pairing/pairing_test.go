@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// INVENTORY: pairing.7.1
 func TestCodeIsSymmetric(t *testing.T) {
 	left := Code("device-a", "device-b")
 	right := Code("device-b", "device-a")
@@ -17,6 +18,9 @@ func TestCodeIsSymmetric(t *testing.T) {
 	}
 }
 
+// INVENTORY: pairing.9.1
+// INVENTORY: pairing.9.3
+// INVENTORY: pairing.10.5
 func TestSealAndOpen(t *testing.T) {
 	private, public, err := NewEphemeral()
 	if err != nil {
@@ -44,6 +48,8 @@ func TestSealAndOpen(t *testing.T) {
 	}
 }
 
+// INVENTORY: pairing.1.4
+// INVENTORY: pairing.5.1
 func TestManagerExpiresRequests(t *testing.T) {
 	manager := New("self")
 	manager.TTL = 10 * time.Millisecond
@@ -57,6 +63,10 @@ func TestManagerExpiresRequests(t *testing.T) {
 	}
 }
 
+// INVENTORY: pairing.3.2
+// INVENTORY: pairing.3.3
+// INVENTORY: pairing.6.2
+// INVENTORY: pairing.14.4
 func TestPendingAndWrongCode(t *testing.T) {
 	manager := New("self")
 	request, err := manager.Start("peer", "key", "ssh-ed25519 AAAA", "manager")
@@ -105,6 +115,7 @@ func TestSealRejectsInvalidRecipientKey(t *testing.T) {
 	}
 }
 
+// INVENTORY: pairing.7.3
 func TestCodeDiffersForDifferentPeers(t *testing.T) {
 	if Code("self", "one") == Code("self", "two") {
 		t.Fatal("different peers produced the same code")

@@ -10,6 +10,8 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/identity"
 )
 
+// INVENTORY: info.12.3
+// INVENTORY: info.15.4
 func TestPayloadRoundTrip(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -47,6 +49,7 @@ func TestPayloadRoundTrip(t *testing.T) {
 	}
 }
 
+// INVENTORY: info.3.4
 func TestPayloadRejectsTampering(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

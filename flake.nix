@@ -10,7 +10,11 @@
   };
 
   outputs =
-    { self, nixpkgs, nix-cache-discovery }:
+    {
+      self,
+      nixpkgs,
+      nix-cache-discovery,
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -20,9 +24,11 @@
         function:
         nixpkgs.lib.genAttrs systems (
           system:
-          function (import nixpkgs {
-            inherit system;
-          })
+          function (
+            import nixpkgs {
+              inherit system;
+            }
+          )
         );
 
       binaryInfo =
@@ -163,10 +169,71 @@
           unit-tests = packages.nixconnect-tests;
           single-node = import ./nix/tests/single-node.nix { inherit pkgs; };
           two-node = import ./nix/tests/two-node.nix { inherit pkgs; };
+
+          hydra-jobs =
+            assert nixpkgs.lib.assertMsg (
+              builtins.attrNames self.hydraJobs == [ "x86_64-linux" ]
+            ) "hydraJobs must expose only x86_64-linux";
+            assert nixpkgs.lib.assertMsg (
+              self.hydraJobs.x86_64-linux ? full
+            ) "hydraJobs.x86_64-linux must include a full build";
+            pkgs.runCommand "check-hydra-jobs" { } "touch $out";
+        }
+        // import ./tests/light-nix/default.nix {
+          inherit pkgs nixpkgs self;
+          system = pkgs.stdenv.hostPlatform.system;
+          lib = nixpkgs.lib;
+        }
+        // import ./tests/heavy-nix/default.nix {
+          inherit
+            pkgs
+            nixpkgs
+            self
+            nix-cache-discovery
+            ;
+          system = pkgs.stdenv.hostPlatform.system;
+          lib = nixpkgs.lib;
+        }
+        // {
+          light-nix-all = pkgs.runCommand "check-light-nix-all" {
+            buildInputs = builtins.attrValues (
+              import ./tests/light-nix/default.nix {
+                inherit pkgs nixpkgs self;
+                system = pkgs.stdenv.hostPlatform.system;
+                lib = nixpkgs.lib;
+              }
+            );
+          } "touch $out";
+          heavy-nix-all = pkgs.runCommand "check-heavy-nix-all" {
+            buildInputs = builtins.attrValues (
+              import ./tests/heavy-nix/default.nix {
+                inherit
+                  pkgs
+                  nixpkgs
+                  self
+                  nix-cache-discovery
+                  ;
+                system = pkgs.stdenv.hostPlatform.system;
+                lib = nixpkgs.lib;
+              }
+            );
+          } "touch $out";
         }
       );
 
-      hydraJobs = self.checks;
+      hydraJobs = {
+        x86_64-linux = {
+          full = nixpkgs.legacyPackages.x86_64-linux.buildEnv {
+            name = "nix-connect-full";
+            paths = [
+              self.packages.x86_64-linux.nixconnect
+              self.packages.x86_64-linux.nixconnect-daemon
+              self.packages.x86_64-linux.nixconnect-gui
+            ];
+          };
+          checks = self.checks.x86_64-linux;
+        };
+      };
       lib.mkBinary = mkBinary;
 
       nixosModules.default = import ./nix/module.nix;

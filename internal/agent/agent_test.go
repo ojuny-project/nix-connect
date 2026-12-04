@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 )
 
+// INVENTORY: agent.1.2
 func TestServeListsTheAdministrationKeyAndCleansUp(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "agent.sock")
@@ -105,6 +106,55 @@ func TestSyncReplacesTheAdministrationKeys(t *testing.T) {
 	}
 }
 
+// INVENTORY: agent.1.4
+func TestServePanicsOnAnInvalidPrivateKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.sock")
+	recovered := func() (value any) {
+		defer func() { value = recover() }()
+		_, _ = Serve(path, []ed25519.PrivateKey{ed25519.PrivateKey([]byte{1, 2, 3})})
+		return nil
+	}()
+	if recovered == nil {
+		t.Fatal("invalid key did not panic")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("socket path is missing after the panic: %v", err)
+	}
+}
+
+// INVENTORY: agent.1.1
+func TestSignReturnsASignatureThatVerifies(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "agent.sock")
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup, err := Serve(path, []ed25519.PrivateKey{private})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+
+	sshPublic, err := ssh.NewPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	signature, err := agent.NewClient(connection).Sign(sshPublic, []byte("probe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sshPublic.Verify([]byte("probe"), signature); err != nil {
+		t.Fatalf("signature did not verify: %v", err)
+	}
+}
+
+// INVENTORY: agent.1.3
 func TestServeReplacesAStaleSocket(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "agent.sock")

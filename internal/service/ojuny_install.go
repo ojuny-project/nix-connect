@@ -271,6 +271,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		"--system", systemPath,
 		"--option", "substituters", "local?root=/ http://127.0.0.1:5055",
 		"--option", "require-sigs", "false",
+		"--option", "fallback", "true",
 		"--option", "build-dir", "/nix/var/nix/builds",
 		"--option", "max-jobs", "1",
 		"--option", "cores", "2",
@@ -378,6 +379,7 @@ func (s *Service) buildTargetSystem(ctx context.Context, jobID, root, source, ou
 		}
 		s.JobManager.AppendLog(jobID, fmt.Sprintf("build attempt %d/%d with %s", index+1, len(routes), label))
 		arguments := buildArguments(root, source, attribute, buildDirectory, outLink, evalArgs)
+		s.JobManager.AppendLog(jobID, "running: nix "+strings.Join(arguments, " "))
 		output, err := s.runBuild(ctx, jobID, source, environment, arguments)
 		if err == nil {
 			path, linkErr := os.Readlink(outLink)

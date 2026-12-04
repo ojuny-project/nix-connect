@@ -935,7 +935,7 @@ func (a *App) ssh() {
 		return
 	}
 	for _, device := range devices {
-		if err := openTerminal("nixconnect", "ssh", device.ID); err != nil {
+		if err := openTerminalHolding("nixconnect", "ssh", device.ID); err != nil {
 			a.setError(err)
 			return
 		}
@@ -990,15 +990,14 @@ func (a *App) share() {
 	if host == "" {
 		host = "<this-host>"
 	}
-	a.messageDialog("Share management key", fmt.Sprintf(
-		"Secret: %s\nCode: %s\nExpires: %s\n\nOn the other device run:\nnixconnect key receive %s %s\n\nCompare code %s on both devices before trusting the key. The secret is single use.",
+	command := fmt.Sprintf("nixconnect key receive %s %s", host, response.Secret)
+	a.commandDialog("Share management key", fmt.Sprintf(
+		"Secret: %s\nCode: %s\nExpires: %s\n\nCompare code %s on both devices before trusting the key. The secret is single use.\n\nOn the other device run:",
 		response.Secret,
 		response.Code,
 		response.Expires.Local().Format("15:04:05"),
-		host,
-		response.Secret,
 		response.Code,
-	))
+	), command)
 }
 
 func (a *App) receive() {
@@ -1156,4 +1155,15 @@ func openTerminal(arguments ...string) error {
 		return command.Start()
 	}
 	return fmt.Errorf("no terminal emulator found")
+}
+
+// openTerminalHolding keeps the terminal window open after the command exits,
+// so an ssh failure cannot disappear with the window.
+func openTerminalHolding(arguments ...string) error {
+	wrapped := append([]string{
+		"sh", "-c",
+		`"$@"; status=$?; printf '\n[exit %s] press enter to close\n' "$status"; read -r _`,
+		"sh",
+	}, arguments...)
+	return openTerminal(wrapped...)
 }

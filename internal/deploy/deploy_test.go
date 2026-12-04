@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// INVENTORY: deploy.7.1
+// INVENTORY: deploy.7.2
+// INVENTORY: deploy.9.1
+// INVENTORY: deploy.12.3
 func TestCanaryLifecycle(t *testing.T) {
 	temp := t.TempDir()
 	path := CanaryPath(temp, "/nix/store/abc123-system")
@@ -29,6 +33,7 @@ func TestCanaryLifecycle(t *testing.T) {
 	}
 }
 
+// INVENTORY: deploy.10.1
 func TestWaitForConfirmation(t *testing.T) {
 	temp := t.TempDir()
 	path := CanaryPath(temp, "/nix/store/abc-system")
@@ -44,6 +49,7 @@ func TestWaitForConfirmation(t *testing.T) {
 	}
 }
 
+// INVENTORY: deploy.10.3
 func TestWaitForConfirmationTimesOut(t *testing.T) {
 	temp := t.TempDir()
 	path := CanaryPath(temp, "/nix/store/abc-system")
@@ -93,6 +99,7 @@ func TestWrapperContainsTargetSettings(t *testing.T) {
 	}
 }
 
+// INVENTORY: deploy.24.3
 func TestWriteWrapper(t *testing.T) {
 	dir := t.TempDir()
 	spec := WrapperSpec{

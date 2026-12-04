@@ -774,7 +774,16 @@ func (s *Store) loadTrust() error {
 func (s *Store) SaveTrust() error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	return writeJSON(filepath.Join(s.Dir, TrustFile), s.Trust.Snapshot(), 0o600)
+	snapshot := s.Trust.Snapshot()
+	targets := make(map[string]trust.Target, len(snapshot.Targets))
+	for fingerprint, target := range snapshot.Targets {
+		if target.Kind == "live" {
+			continue
+		}
+		targets[fingerprint] = target
+	}
+	snapshot.Targets = targets
+	return writeJSON(filepath.Join(s.Dir, TrustFile), snapshot, 0o600)
 }
 
 func (s *Store) JobDir(id string) string {

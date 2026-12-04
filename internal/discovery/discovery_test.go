@@ -16,6 +16,7 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/registry"
 )
 
+// INVENTORY: discovery.11.1
 func TestParseRanges(t *testing.T) {
 	ranges, err := ParseRanges([]string{"192.168.1.0/24", "10.0.0.1"})
 	if err != nil {
@@ -29,6 +30,10 @@ func TestParseRanges(t *testing.T) {
 	}
 }
 
+// INVENTORY: discovery.5.1
+// INVENTORY: discovery.6.4
+// INVENTORY: discovery.8.3
+// INVENTORY: discovery.14.2
 func TestProberFindsSignedPeer(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -75,6 +80,9 @@ func TestProberFindsSignedPeer(t *testing.T) {
 	}
 }
 
+// INVENTORY: discovery.8.1
+// INVENTORY: discovery.8.2
+// INVENTORY: discovery.16.2
 func TestProberExcludesSelf(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -111,6 +119,7 @@ func TestProberExcludesSelf(t *testing.T) {
 	}
 }
 
+// INVENTORY: discovery.14.1
 func TestScanSkipsWhenGateIsClosed(t *testing.T) {
 	peers := registry.New()
 	prober := &Prober{
@@ -153,6 +162,9 @@ func TestScanAndPruneLeavesPeersWhenGateIsClosed(t *testing.T) {
 	}
 }
 
+// INVENTORY: discovery.7.3
+// INVENTORY: discovery.7.4
+// INVENTORY: discovery.7.5
 func TestProbeRejectsUnsignedPayload(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("not a signed payload"))

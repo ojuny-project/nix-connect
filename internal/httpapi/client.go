@@ -186,6 +186,12 @@ func (c *Client) RotateKey(ctx context.Context) (string, error) {
 	return result.Fingerprint, err
 }
 
+func (c *Client) PairCheck(ctx context.Context, request PairCheckRequest) (PairCheckResponse, error) {
+	var result PairCheckResponse
+	err := c.do(ctx, http.MethodPost, "/v1/pair/check", request, &result)
+	return result, err
+}
+
 func (c *Client) ShareStart(ctx context.Context) (KeyShareStartResponse, error) {
 	var result KeyShareStartResponse
 	err := c.do(ctx, http.MethodPost, "/v1/keys/share/start", nil, &result)

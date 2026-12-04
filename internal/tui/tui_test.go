@@ -46,6 +46,7 @@ func TestViewListsDevices(t *testing.T) {
 	}
 }
 
+// INVENTORY: tui.12.2
 func TestViewShowsDetails(t *testing.T) {
 	value := sampleModel()
 	value.detail = true
@@ -56,6 +57,7 @@ func TestViewShowsDetails(t *testing.T) {
 	}
 }
 
+// INVENTORY: tui.5.4
 func TestUpdateMovesCursor(t *testing.T) {
 	value := sampleModel()
 	updated, _ := value.Update(tea.KeyMsg{Type: tea.KeyDown})
@@ -75,6 +77,8 @@ func TestUpdateMovesCursor(t *testing.T) {
 	}
 }
 
+// INVENTORY: tui.3.1
+// INVENTORY: tui.6.1
 func TestUpdateTogglesDetailsAndQuits(t *testing.T) {
 	value := sampleModel()
 	updated, _ := value.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -89,6 +93,7 @@ func TestUpdateTogglesDetailsAndQuits(t *testing.T) {
 	}
 }
 
+// INVENTORY: tui.7.1
 func TestLoadedMessageClampsCursor(t *testing.T) {
 	value := sampleModel()
 	value.cursor = 10
@@ -102,6 +107,7 @@ func TestLoadedMessageClampsCursor(t *testing.T) {
 	}
 }
 
+// INVENTORY: tui.9.2
 func TestLoadedErrorRenders(t *testing.T) {
 	updated, _ := (model{}).Update(loadedMsg{err: contextError("boom")})
 	view := updated.(model).View()
@@ -535,6 +541,9 @@ func TestPanicRequiresTwoPresses(t *testing.T) {
 	}
 }
 
+// INVENTORY: tui.14.1
+// INVENTORY: tui.14.3
+// INVENTORY: tui.14.4
 func TestTruncate(t *testing.T) {
 	if truncate("short", 10) != "short" {
 		t.Fatal("short value changed")

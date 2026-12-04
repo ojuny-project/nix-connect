@@ -24,6 +24,12 @@ func (f *fakeRunner) Run(_ context.Context, _ string, _ []string, name string, a
 	return f.outputs[key], nil
 }
 
+// INVENTORY: deploy.1.1
+// INVENTORY: deploy.2.1
+// INVENTORY: deploy.2.3
+// INVENTORY: deploy.3.1
+// INVENTORY: deploy.3.4
+// INVENTORY: deploy.4.2
 func TestInstallCommands(t *testing.T) {
 	runner := &fakeRunner{outputs: map[string]string{
 		"nix build --no-link --print-out-paths path:/work#nixosConfigurations.host.config.system.build.toplevel": "/nix/store/abc-system\n",
@@ -66,6 +72,7 @@ func TestInstallCommands(t *testing.T) {
 	}
 }
 
+// INVENTORY: deploy.5.2
 func TestStageTreeCopiesNestedFiles(t *testing.T) {
 	source := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(source, "nix"), 0o755); err != nil {
@@ -87,6 +94,9 @@ func TestStageTreeCopiesNestedFiles(t *testing.T) {
 	}
 }
 
+// INVENTORY: deploy.5.1
+// INVENTORY: deploy.5.3
+// INVENTORY: deploy.6.5
 func TestStageStateCopiesTheDurableFiles(t *testing.T) {
 	source := t.TempDir()
 	destination := t.TempDir()
@@ -123,6 +133,8 @@ func TestStageStateCopiesTheDurableFiles(t *testing.T) {
 	}
 }
 
+// INVENTORY: deploy.16.1
+// INVENTORY: deploy.16.3
 func TestActivationStartsAndConfirmsMagicRollback(t *testing.T) {
 	runner := &fakeRunner{}
 	activation := &Activation{Runner: runner}
@@ -165,6 +177,10 @@ func TestActivationStartsAndConfirmsMagicRollback(t *testing.T) {
 	}
 }
 
+// INVENTORY: deploy.15.2
+// INVENTORY: deploy.15.3
+// INVENTORY: deploy.17.2
+// INVENTORY: deploy.17.4
 func TestActivationUsesSystemdRun(t *testing.T) {
 	runner := &fakeRunner{}
 	activation := &Activation{Runner: runner, SystemdRun: "systemd-run"}
@@ -203,6 +219,7 @@ func TestActivationWithoutMagicRollback(t *testing.T) {
 	}
 }
 
+// INVENTORY: deploy.25.4
 func TestUpdateWrapperHasNoDisko(t *testing.T) {
 	spec := WrapperSpec{
 		TargetURL: "https://example.invalid/flake",

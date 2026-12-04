@@ -141,6 +141,14 @@ type PairConfirmRequest struct {
 	Code string `json:"code"`
 }
 
+type PairCheckRequest struct {
+	ManagerKey string `json:"managerKey"`
+}
+
+type PairCheckResponse struct {
+	Accepted bool `json:"accepted"`
+}
+
 type RedeployRequest struct {
 	PublicKey string `json:"publicKey,omitempty"`
 }
@@ -224,6 +232,7 @@ type Service interface {
 	Cancel(ctx context.Context, id string) error
 	PairStart(ctx context.Context, request PairRequest) (PairResponse, error)
 	PairConfirm(ctx context.Context, request PairConfirmRequest) error
+	PairCheck(ctx context.Context, request PairCheckRequest) (PairCheckResponse, error)
 	PairPending(ctx context.Context) []pairing.Request
 	RedeployKeys(ctx context.Context, id string, request RedeployRequest) error
 	Panic(ctx context.Context) error

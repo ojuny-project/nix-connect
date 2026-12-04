@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+// INVENTORY: jobs.9.1
+// INVENTORY: jobs.9.2
 func TestJobLifecycle(t *testing.T) {
 	manager := NewMemory()
 	job, err := manager.Create(KindUpdate, "admin", "target")
@@ -42,6 +44,12 @@ func TestJobRejectsLateConfirmation(t *testing.T) {
 	}
 }
 
+// INVENTORY: jobs.4.4
+// INVENTORY: jobs.13.1
+// INVENTORY: jobs.14.4
+// INVENTORY: jobs.15.1
+// INVENTORY: jobs.17.1
+// INVENTORY: jobs.18.1
 func TestManagerPersistsAndInterrupts(t *testing.T) {
 	dir := t.TempDir()
 	manager, err := New(dir)
@@ -80,6 +88,7 @@ func TestManagerPersistsAndInterrupts(t *testing.T) {
 	}
 }
 
+// INVENTORY: jobs.5.1
 func TestListNewestFirst(t *testing.T) {
 	manager := NewMemory()
 	first, err := manager.Create(KindUpdate, "owner", "target")
@@ -97,6 +106,7 @@ func TestListNewestFirst(t *testing.T) {
 	}
 }
 
+// INVENTORY: jobs.7.3
 func TestPhaseFailAndLog(t *testing.T) {
 	directory := t.TempDir()
 	manager, err := New(directory)
@@ -132,6 +142,8 @@ func TestPhaseFailAndLog(t *testing.T) {
 	}
 }
 
+// INVENTORY: jobs.4.5
+// INVENTORY: jobs.16.2
 func TestSubscribe(t *testing.T) {
 	manager := NewMemory()
 	job, err := manager.Create(KindUpdate, "owner", "target")

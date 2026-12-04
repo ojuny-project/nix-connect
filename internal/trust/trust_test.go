@@ -5,6 +5,45 @@ import (
 	"time"
 )
 
+func TestPruneLiveTargetsUsesTheUnreachableWindow(t *testing.T) {
+	now := time.Now().UTC()
+	store := New()
+	store.AddTarget(Target{Fingerprint: "live-fresh", Kind: "live", LastSeen: now.Add(-time.Minute)})
+	store.AddTarget(Target{Fingerprint: "live-stale", Kind: "live", LastSeen: now.Add(-6 * time.Minute)})
+	store.AddTarget(Target{Fingerprint: "live-never", Kind: "live"})
+	store.AddTarget(Target{Fingerprint: "installed-stale", Kind: "installed", LastSeen: now.Add(-time.Hour)})
+	if !store.PruneLiveTargets(now, 5*time.Minute) {
+		t.Fatal("pruning reported no change")
+	}
+	if !store.HasTarget("live-fresh") {
+		t.Fatal("a live target inside the window was pruned")
+	}
+	if store.HasTarget("live-stale") {
+		t.Fatal("a live target outside the window was kept")
+	}
+	if store.HasTarget("live-never") {
+		t.Fatal("a live target that was never seen was kept")
+	}
+	if !store.HasTarget("installed-stale") {
+		t.Fatal("an installed target was pruned")
+	}
+
+	store.AddTarget(Target{Fingerprint: "live-touch", Kind: "live", LastSeen: now.Add(-time.Hour)})
+	store.MarkLiveSeen("live-touch", now)
+	if store.PruneLiveTargets(now, 5*time.Minute) {
+		t.Fatal("pruning reported a change after the target was refreshed")
+	}
+	if !store.HasTarget("live-touch") {
+		t.Fatal("a refreshed live target was pruned")
+	}
+}
+
+// INVENTORY: trust.2.1
+// INVENTORY: trust.3.1
+// INVENTORY: trust.3.3
+// INVENTORY: trust.3.4
+// INVENTORY: trust.4.1
+// INVENTORY: trust.5.1
 func TestStoreSeparatesManagersAndTargets(t *testing.T) {
 	store := New()
 	if store.HasManager("one") || store.HasTarget("one") {
@@ -13,6 +52,7 @@ func TestStoreSeparatesManagersAndTargets(t *testing.T) {
 	store.AddManager(Manager{Fingerprint: "two", PublicKey: "ssh-ed25519 BBBB"})
 	store.AddManager(Manager{Fingerprint: "one", PublicKey: "ssh-ed25519 AAAA"})
 	store.AddTarget(Target{Fingerprint: "peer", Hostname: "peer"})
+	store.AddTarget(Target{Fingerprint: "other", Hostname: "other"})
 	if !store.HasManager("one") || !store.HasManager("two") {
 		t.Fatal("manager records were not added")
 	}
@@ -30,6 +70,10 @@ func TestStoreSeparatesManagersAndTargets(t *testing.T) {
 	store.RemoveManager("one")
 	if store.HasManager("one") || !store.HasManager("two") {
 		t.Fatal("remove did not remove")
+	}
+	store.RemoveTarget("peer")
+	if store.HasTarget("peer") || !store.HasTarget("other") {
+		t.Fatal("remove target did not remove only the addressed fingerprint")
 	}
 	snapshot := store.Snapshot()
 	if snapshot.Version != Version || len(snapshot.Managers) != 1 || snapshot.Managers["two"].Fingerprint != "two" {
@@ -50,6 +94,7 @@ func TestSetManagersReplacesTheSet(t *testing.T) {
 	}
 }
 
+// INVENTORY: trust.2.2
 func TestAddedAtIsSetAndPreserved(t *testing.T) {
 	store := New()
 	record := store.AddManager(Manager{Fingerprint: "one"})
@@ -69,6 +114,7 @@ func TestAddedAtIsSetAndPreserved(t *testing.T) {
 	}
 }
 
+// INVENTORY: trust.6.3
 func TestReplaceRestoresBothDirections(t *testing.T) {
 	store := New()
 	store.AddManager(Manager{Fingerprint: "manager"})
