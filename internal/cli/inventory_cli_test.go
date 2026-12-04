@@ -268,7 +268,7 @@ func TestSSHErrors(t *testing.T) {
 	if _, err := runScripted(t, service, "ssh", "peer"); err == nil {
 		t.Fatal("ssh error was swallowed")
 	}
-	if _, err := runScripted(t, service, "ssh"); err == nil || err.Error() != "nixconnect: ssh requires a device id" {
+	if _, err := runScripted(t, service, "ssh"); err == nil || err.Error() != "nixconnect: ssh [-c command] requires a device id" {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

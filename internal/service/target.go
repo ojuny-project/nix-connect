@@ -25,6 +25,7 @@ type blockDevice struct {
 }
 
 func (s *Service) Target(ctx context.Context, id string) (httpapi.TargetInfo, error) {
+	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return httpapi.TargetInfo{}, err
 	}

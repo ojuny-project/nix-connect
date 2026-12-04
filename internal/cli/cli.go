@@ -99,7 +99,7 @@ Commands:
   status                     show daemon status
   devices                    list discovered devices
   info <id>                  show a device
-  ssh <id>                   open an SSH session through the daemon agent
+  ssh [-c CMD] <id>          open a session, or run one command, through the daemon agent
   jobs [--json]              list jobs with error sizes
   job <id>                   show a job
   job --error <id>           print only the job error
@@ -138,7 +138,7 @@ func info(ctx context.Context, client *httpapi.Client, args []string) error {
 		return err
 	}
 	for _, device := range devices {
-		if device.ID == args[0] || device.ShortID == args[0] {
+		if device.ID == args[0] || device.ShortID == args[0] || strings.EqualFold(device.Hostname, args[0]) {
 			return printJSON(device)
 		}
 	}
@@ -146,10 +146,16 @@ func info(ctx context.Context, client *httpapi.Client, args []string) error {
 }
 
 func ssh(ctx context.Context, client *httpapi.Client, args []string) error {
-	if len(args) != 1 {
-		return errors.New("nixconnect: ssh requires a device id")
+	set := flag.NewFlagSet("ssh", flag.ContinueOnError)
+	command := set.String("c", "", "run a command instead of an interactive session")
+	if err := set.Parse(args); err != nil {
+		return err
 	}
-	info, err := client.SSH(ctx, args[0])
+	target := set.Args()
+	if len(target) != 1 {
+		return errors.New("nixconnect: ssh [-c command] requires a device id")
+	}
+	info, err := client.SSH(ctx, target[0])
 	if err != nil {
 		return err
 	}
@@ -168,6 +174,9 @@ func ssh(ctx context.Context, client *httpapi.Client, args []string) error {
 		"-o", "LogLevel=ERROR",
 		"-p", fmt.Sprint(info.Port),
 		info.User + "@" + info.Host,
+	}
+	if *command != "" {
+		sshArgs = append(sshArgs, *command)
 	}
 	return syscall.Exec(path, sshArgs, environment)
 }

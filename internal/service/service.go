@@ -203,6 +203,7 @@ func (s *Service) ScanDiscovery(ctx context.Context) int {
 }
 
 func (s *Service) Register(ctx context.Context, id string, request httpapi.RegisterRequest) error {
+	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return err
 	}
@@ -238,6 +239,7 @@ func (s *Service) Register(ctx context.Context, id string, request httpapi.Regis
 }
 
 func (s *Service) Unregister(ctx context.Context, id string, password string) error {
+	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return err
 	}
@@ -312,6 +314,7 @@ func (s *Service) RotateKey(ctx context.Context) (string, error) {
 // RedeployKeys installs the selected management public key on a target and
 // removes every other accepted manager key, keeping the target's own keys.
 func (s *Service) RedeployKeys(ctx context.Context, id string, request httpapi.RedeployRequest) error {
+	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return err
 	}
@@ -657,6 +660,7 @@ func (s *Service) InspectFlake(ctx context.Context, request httpapi.FlakeInspect
 }
 
 func (s *Service) Deploy(ctx context.Context, id string, request httpapi.DeployRequest) (string, error) {
+	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return "", err
 	}
@@ -707,6 +711,7 @@ func (s *Service) Deploy(ctx context.Context, id string, request httpapi.DeployR
 }
 
 func (s *Service) Update(ctx context.Context, id string, request httpapi.UpdateRequest) (string, error) {
+	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return "", err
 	}
@@ -744,7 +749,59 @@ func (s *Service) Update(ctx context.Context, id string, request httpapi.UpdateR
 	return job.ID, nil
 }
 
+// resolveDevice accepts a device fingerprint, a unique short id prefix or a
+// hostname and returns the full fingerprint. A value that matches nothing is
+// returned unchanged so the existing unknown-device errors still apply.
+func (s *Service) resolveDevice(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == s.Store.Identity.Fingerprint() {
+		return value
+	}
+	type deviceName struct {
+		id       string
+		hostname string
+	}
+	var peers, targets []deviceName
+	peers = append(peers, deviceName{id: s.Store.Identity.Fingerprint(), hostname: s.hostname()})
+	for _, peer := range s.Registry.List() {
+		peers = append(peers, deviceName{id: peer.Payload.ID, hostname: peer.Payload.Hostname})
+	}
+	for _, target := range s.Store.Trust.ListTargets() {
+		targets = append(targets, deviceName{id: target.Fingerprint, hostname: target.Hostname})
+	}
+	match := func(names []deviceName) map[string]bool {
+		found := map[string]bool{}
+		for _, name := range names {
+			if name.id == "" {
+				continue
+			}
+			switch {
+			case name.id == value:
+				found[name.id] = true
+			case len(value) >= 4 && strings.HasPrefix(name.id, value):
+				found[name.id] = true
+			case name.hostname != "" && strings.EqualFold(name.hostname, value):
+				found[name.id] = true
+			}
+		}
+		return found
+	}
+	if online := match(peers); len(online) == 1 {
+		for id := range online {
+			return id
+		}
+	} else if len(online) == 0 {
+		if offline := match(targets); len(offline) == 1 {
+			for id := range offline {
+				return id
+			}
+		}
+	}
+	return value
+}
+
 func (s *Service) SSH(ctx context.Context, id string) (httpapi.SSHInfo, error) {
+	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return httpapi.SSHInfo{}, err
 	}
