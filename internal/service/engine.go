@@ -446,7 +446,7 @@ func (s *Service) waitForClosure(ctx context.Context, closure string, timeout ti
 
 func (s *Service) buildPath(ctx context.Context, directory, attribute string) (string, error) {
 	flake := "path:" + directory + "#" + attribute
-	output, err := s.runner().Run(ctx, directory, nil, "nix", "build", "--no-link", "--print-out-paths", flake)
+	output, err := s.runner().Run(ctx, directory, nil, "nix", "build", "--refresh", "--no-link", "--print-out-paths", flake)
 	if err != nil {
 		return "", fmt.Errorf("service: build %s: %w: %s", attribute, err, output)
 	}

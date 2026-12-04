@@ -29,6 +29,17 @@ var (
 	binaryErr  error
 )
 
+// TestMain keeps the daemon integration tests out of Nix build sandboxes. They
+// build and exec a binary and need a working loopback stack, which a builder
+// does not provide, so running them there only produces readiness timeouts.
+func TestMain(m *testing.M) {
+	if os.Getenv("NIX_BUILD_TOP") != "" {
+		fmt.Fprintln(os.Stderr, "skipping daemon integration tests inside a Nix build sandbox")
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
 func daemonBinary(t *testing.T) string {
 	t.Helper()
 	binaryOnce.Do(func() {
