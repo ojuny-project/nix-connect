@@ -199,7 +199,7 @@ func TestActivationUsesSystemdRun(t *testing.T) {
 	if len(runner.calls) != 1 {
 		t.Fatalf("unexpected calls %v", runner.calls)
 	}
-	if !strings.HasPrefix(runner.calls[0], "systemd-run --unit nixconnect-test --collect -- activate-rs") {
+	if !strings.HasPrefix(runner.calls[0], "systemd-run --unit nixconnect-test --collect --setenv=PATH="+activationPathEnv+" -- activate-rs") {
 		t.Fatalf("unexpected systemd-run call %q", runner.calls[0])
 	}
 }

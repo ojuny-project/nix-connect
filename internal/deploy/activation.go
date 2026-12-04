@@ -25,6 +25,8 @@ type Activation struct {
 	SystemdRun string
 }
 
+const activationPathEnv = "/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 func (a *Activation) Start(ctx context.Context, spec ActivationSpec) (string, error) {
 	if err := os.MkdirAll(spec.TempDir, 0o700); err != nil {
 		return "", err
@@ -47,7 +49,9 @@ func (a *Activation) Start(ctx context.Context, spec ActivationSpec) (string, er
 		if unit == "" {
 			unit = "nixconnect-activate-" + filepath.Base(spec.TempDir)
 		}
-		command := append([]string{"--unit", unit, "--collect", "--", spec.Command}, args...)
+		// A transient unit does not inherit the daemon's PATH, and activate-rs
+		// runs nix-env by name.
+		command := append([]string{"--unit", unit, "--collect", "--setenv=PATH=" + activationPathEnv, "--", spec.Command}, args...)
 		if output, err := a.Runner.Run(ctx, "", nil, systemdRun, command...); err != nil {
 			return canary, fmt.Errorf("deploy: start activation: %w: %s", err, output)
 		}

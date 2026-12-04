@@ -162,8 +162,8 @@ func TestUnitsDifferForDifferentTempDirs(t *testing.T) {
 // INVENTORY: deploy.18.1
 func TestSystemdRunFailureText(t *testing.T) {
 	runner := &fakeRunner{
-		outputs: map[string]string{"systemd-run --unit nixconnect-activate-act --collect -- activate-rs": "boom"},
-		errs:    map[string]error{"systemd-run --unit nixconnect-activate-act --collect -- activate-rs": errors.New("exit 1")},
+		outputs: map[string]string{"systemd-run --unit nixconnect-activate-act --collect --setenv=PATH=" + activationPathEnv + " -- activate-rs": "boom"},
+		errs:    map[string]error{"systemd-run --unit nixconnect-activate-act --collect --setenv=PATH=" + activationPathEnv + " -- activate-rs": errors.New("exit 1")},
 	}
 	_, err := (&Activation{Runner: runner, SystemdRun: "systemd-run"}).Start(context.Background(), ActivationSpec{
 		Command: "activate-rs",

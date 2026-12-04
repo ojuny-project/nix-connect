@@ -163,7 +163,13 @@ func ssh(ctx context.Context, client *httpapi.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	environment := os.Environ()
+	environment := make([]string, 0, len(os.Environ())+1)
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "SSH_AUTH_SOCK=") {
+			continue
+		}
+		environment = append(environment, entry)
+	}
 	if info.AgentSocket != "" {
 		environment = append(environment, "SSH_AUTH_SOCK="+info.AgentSocket)
 	}
