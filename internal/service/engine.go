@@ -357,8 +357,8 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 	previous, _ := s.runner().Run(ctx, "", nil, "readlink", "-f", "/run/current-system")
 	canary, err := activation.Start(ctx, deploy.ActivationSpec{
 		Command:        filepath.Join(activationPath, "activate-rs"),
-		Args:           []string{"activate", closure, "--profile-path", "/nix/var/nix/profiles/system", "--temp-path", jobDirectory},
-		Closure:        closure,
+		Args:           []string{"activate", activationPath, "--profile-path", "/nix/var/nix/profiles/system", "--temp-path", jobDirectory},
+		Closure:        activationPath,
 		TempDir:        jobDirectory,
 		PreviousSystem: firstLine(previous),
 		Timeout:        timeoutDuration,
