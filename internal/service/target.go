@@ -58,6 +58,7 @@ func (s *Service) localDisks(ctx context.Context) ([]httpapi.Disk, error) {
 		return nil, fmt.Errorf("service: list block devices: %w: %s", err, output)
 	}
 	if index := strings.IndexByte(output, '{'); index > 0 {
+		// lsblk can print a warning before the JSON object.
 		output = output[index:]
 	}
 	var listing struct {

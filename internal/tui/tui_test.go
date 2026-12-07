@@ -171,7 +171,7 @@ func TestTrustViewAndTargetRemovalConfirmation(t *testing.T) {
 	value.targets = []trust.Target{{Fingerprint: "peer-fingerprint", Hostname: "peer", Address: "10.0.0.2"}}
 	value.managers = []trust.Manager{{Fingerprint: "SHA256:manager", PublicKey: "ssh-ed25519 AAAA"}}
 	view := value.View()
-	if !strings.Contains(view, "Managed devices") || !strings.Contains(view, "peer-fingerprint") || !strings.Contains(view, "Accepted manager keys") {
+	if !strings.Contains(view, "Targets") || !strings.Contains(view, "peer-fingerprint") || !strings.Contains(view, "Accepted manager keys") {
 		t.Fatalf("trust view is missing records:\n%s", view)
 	}
 	updated, _ = value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
@@ -244,7 +244,7 @@ func TestTrustViewListsPendingPairings(t *testing.T) {
 	}}
 	value.targets = []trust.Target{{Fingerprint: "peer-fingerprint", Hostname: "peer"}}
 	view := value.View()
-	if !strings.Contains(view, "pair-id") || !strings.Contains(view, "123456") || !strings.Contains(view, "confirm pending") {
+	if !strings.Contains(view, "pair-id") || !strings.Contains(view, "123456") || !strings.Contains(view, "c confirm") {
 		t.Fatalf("pending pairing is missing:\n%s", view)
 	}
 	if !strings.Contains(view, "manager key") {

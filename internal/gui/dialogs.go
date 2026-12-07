@@ -110,7 +110,7 @@ func (a *App) formDialog(title, description string, fields []formField, submit f
 			}
 		}
 		if err := submit(values); err != nil {
-			errorLabel.SetText(err.Error())
+			errorLabel.SetText(httpapi.CleanError(err.Error()))
 			errorLabel.SetVisible(true)
 			return
 		}
@@ -319,7 +319,7 @@ func (a *App) openJobs() {
 					return false
 				}
 				if err != nil {
-					summary.SetText(err.Error())
+					summary.SetText(httpapi.CleanError(err.Error()))
 					return false
 				}
 				active, _ := (&Model{Jobs: loaded}).ActiveJobs()
@@ -375,7 +375,7 @@ func (a *App) openJobs() {
 			err := a.client.Confirm(ctx, id)
 			glib.IdleAdd(func() bool {
 				if err != nil {
-					summary.SetText(err.Error())
+					summary.SetText(httpapi.CleanError(err.Error()))
 					return false
 				}
 				a.setMessage("job confirmed: " + id)
@@ -396,7 +396,7 @@ func (a *App) openJobs() {
 			err := a.client.Cancel(ctx, id)
 			glib.IdleAdd(func() bool {
 				if err != nil {
-					summary.SetText(err.Error())
+					summary.SetText(httpapi.CleanError(err.Error()))
 					return false
 				}
 				a.setMessage("job cancelled: " + id)
@@ -417,12 +417,12 @@ func (a *App) openJobs() {
 		}
 		home, err := os.UserHomeDir()
 		if err != nil {
-			summary.SetText(err.Error())
+			summary.SetText(httpapi.CleanError(err.Error()))
 			return
 		}
 		path := filepath.Join(home, "nix-connect-"+job.ID+"-error.log")
 		if err := os.WriteFile(path, []byte(job.Error), 0o600); err != nil {
-			summary.SetText(err.Error())
+			summary.SetText(httpapi.CleanError(err.Error()))
 			return
 		}
 		summary.SetText("saved " + path)
@@ -480,7 +480,7 @@ func jobRow(job jobs.Job) *gtk.ListBoxRow {
 
 func (a *App) openTrust() {
 	window := gtk.NewWindow()
-	window.SetTitle("Pairing, manager keys and targets")
+	window.SetTitle("Trust")
 	window.SetTransientFor(&a.window.Window)
 	window.SetModal(true)
 	window.SetDefaultSize(1000, 720)
@@ -496,7 +496,7 @@ func (a *App) openTrust() {
 	root.Append(summary)
 
 	root.Append(tableTitle("Pending pairings"))
-	pendingHeader := tableHeader([]string{"PAIRING", "PEER", "CODE", "EXPIRES"})
+	pendingHeader := tableHeader([]string{"PAIRING", "DEVICE", "CODE", "EXPIRES"})
 	root.Append(pendingHeader)
 	pendingList := gtk.NewListBox()
 	pendingList.SetSelectionMode(gtk.SelectionSingle)
@@ -509,7 +509,7 @@ func (a *App) openTrust() {
 	managerList.SetSelectionMode(gtk.SelectionSingle)
 	root.Append(tableScroll(managerList))
 
-	root.Append(tableTitle("Managed devices"))
+	root.Append(tableTitle("Targets"))
 	targetHeader := tableHeader([]string{"FINGERPRINT", "HOST", "MODEL", "ADDRESS", "ADDED"})
 	root.Append(targetHeader)
 	targetList := gtk.NewListBox()
@@ -567,20 +567,20 @@ func (a *App) openTrust() {
 		ctx, cancelContext := a.withTimeout(5)
 		loadedPending, err := a.client.PairPending(ctx)
 		if err != nil {
-			summary.SetText(err.Error())
+			summary.SetText(httpapi.CleanError(err.Error()))
 			cancelContext()
 			return
 		}
 		loadedManagers, err := a.client.Managers(ctx)
 		if err != nil {
-			summary.SetText(err.Error())
+			summary.SetText(httpapi.CleanError(err.Error()))
 			cancelContext()
 			return
 		}
 		loadedTargets, err := a.client.Targets(ctx)
 		cancelContext()
 		if err != nil {
-			summary.SetText(err.Error())
+			summary.SetText(httpapi.CleanError(err.Error()))
 			return
 		}
 		signature := fmt.Sprintf("%d/%d/%d", len(loadedPending), len(loadedManagers), len(loadedTargets))
@@ -596,7 +596,7 @@ func (a *App) openTrust() {
 		pending = loadedPending
 		managers = loadedManagers
 		targets = loadedTargets
-		summary.SetText(fmt.Sprintf("%d pending, %d manager keys, %d managed devices", len(pending), len(managers), len(targets)))
+		summary.SetText(fmt.Sprintf("%d pending, %d manager keys, %d targets", len(pending), len(managers), len(targets)))
 		if signature == lastSignature {
 			return
 		}
@@ -637,7 +637,7 @@ func (a *App) openTrust() {
 		ctx, cancelContext := a.withTimeout(30)
 		defer cancelContext()
 		if err := a.client.PairConfirm(ctx, httpapi.PairConfirmRequest{ID: request.ID, Code: request.Code}); err != nil {
-			summary.SetText(err.Error())
+			summary.SetText(httpapi.CleanError(err.Error()))
 			return
 		}
 		a.setMessage("pairing confirmed; manager key accepted")
@@ -668,7 +668,7 @@ func (a *App) openTrust() {
 	forgetTarget.ConnectClicked(func() {
 		row := targetList.SelectedRow()
 		if row == nil {
-			summary.SetText("Select a managed device first.")
+			summary.SetText("Select a target first.")
 			return
 		}
 		index := row.Index()
@@ -676,14 +676,14 @@ func (a *App) openTrust() {
 			return
 		}
 		fingerprint := targets[index].Fingerprint
-		a.confirmDialog("Forget target", "Stop listing "+fingerprint+" as a managed device? Its manager keys are unchanged, so it can still be managed by its remaining keys.", func() {
+		a.confirmDialog("Forget target", "Stop listing "+fingerprint+" as a target? Its manager keys are unchanged, so it can still be managed by its remaining keys.", func() {
 			ctx, cancelContext := a.withTimeout(30)
 			defer cancelContext()
 			if err := a.client.RemoveTarget(ctx, fingerprint); err != nil {
 				a.setError(err)
 				return
 			}
-			a.setMessage("managed device forgotten: " + fingerprint)
+			a.setMessage("target forgotten: " + fingerprint)
 			refreshTrust()
 		})
 	})
@@ -752,7 +752,7 @@ func (a *App) openKeys() {
 		loaded, err := a.client.Keys(ctx)
 		cancelContext()
 		if err != nil {
-			summary.SetText(err.Error())
+			summary.SetText(httpapi.CleanError(err.Error()))
 			return
 		}
 		keys = loaded
@@ -782,7 +782,7 @@ func (a *App) openKeys() {
 		ctx, cancelContext := a.withTimeout(30)
 		defer cancelContext()
 		if err := a.client.SelectKey(ctx, keys[index].Fingerprint); err != nil {
-			summary.SetText(err.Error())
+			summary.SetText(httpapi.CleanError(err.Error()))
 			return
 		}
 		a.setMessage("selected key " + keys[index].Fingerprint)

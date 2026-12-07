@@ -70,13 +70,14 @@ func (s *Service) installRoot() string {
 }
 
 // hashPassword mirrors the Calamares Ojuny module: the plaintext never reaches
-// the target repository, only a yescrypt (or sha-512) hash.
+// the target repository, only a yescrypt (or sha-512) hash. The password is
+// read from stdin so it stays out of the process list.
 func (s *Service) hashPassword(ctx context.Context, password string) (string, error) {
 	if password == "" {
 		return "!", nil
 	}
 	for _, method := range []string{"yescrypt", "sha-512"} {
-		output, err := s.runner().Run(ctx, "", nil, "mkpasswd", "-m", method, "--", password)
+		output, err := deploy.RunInput(ctx, s.runner(), strings.NewReader(password+"\n"), "mkpasswd", "-m", method, "--stdin")
 		if err == nil && strings.TrimSpace(output) != "" {
 			return strings.TrimSpace(output), nil
 		}
@@ -382,7 +383,7 @@ func (s *Service) buildTargetSystem(ctx context.Context, jobID, root, source, ou
 		s.JobManager.AppendLog(jobID, fmt.Sprintf("build attempt %d/%d with %s", index+1, len(routes), label))
 		arguments := buildArguments(root, source, attribute, buildDirectory, outLink, evalArgs)
 		s.JobManager.AppendLog(jobID, "running: nix "+strings.Join(arguments, " "))
-		output, err := s.runBuild(ctx, jobID, source, environment, arguments)
+		output, streamed, err := s.runBuild(ctx, jobID, source, environment, arguments)
 		if err == nil {
 			path, linkErr := os.Readlink(outLink)
 			if linkErr != nil {
@@ -400,6 +401,9 @@ func (s *Service) buildTargetSystem(ctx context.Context, jobID, root, source, ou
 		}
 		if !signaled || index == len(routes)-1 {
 			s.recordBuildDiagnostics(ctx, jobID, root)
+			if streamed {
+				return "", fmt.Errorf("service: build %s: %w", attribute, err)
+			}
 			return "", fmt.Errorf("service: build %s: %w: %s", attribute, err, outputTail(output, errorTailBytes))
 		}
 	}
@@ -407,12 +411,14 @@ func (s *Service) buildTargetSystem(ctx context.Context, jobID, root, source, ou
 }
 
 // runBuild streams build output into the job log so a long build is visible
-// while it runs, and so the whole log does not end up in the job error.
-func (s *Service) runBuild(ctx context.Context, jobID, dir string, environment, arguments []string) (string, error) {
+// while it runs. The streamed flag says the log already holds the output, so
+// the returned error does not repeat it.
+func (s *Service) runBuild(ctx context.Context, jobID, dir string, environment, arguments []string) (string, bool, error) {
 	runner := s.runner()
 	streamer, ok := runner.(deploy.StreamRunner)
 	if !ok {
-		return runner.Run(ctx, dir, environment, "nix", arguments...)
+		output, err := runner.Run(ctx, dir, environment, "nix", arguments...)
+		return output, false, err
 	}
 	var pending strings.Builder
 	flush := func() {
@@ -430,7 +436,7 @@ func (s *Service) runBuild(ctx context.Context, jobID, dir string, environment, 
 		}
 	}, "nix", arguments...)
 	flush()
-	return output, err
+	return output, true, err
 }
 
 func (s *Service) recordBuildDiagnostics(ctx context.Context, jobID, root string) {

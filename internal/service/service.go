@@ -878,27 +878,27 @@ func (s *Service) Jobs(ctx context.Context) []jobs.Job {
 	}
 	remoteJobs := s.remoteJobList()
 	targets := s.Store.Trust.ListTargets()
-	type batch struct {
+	type jobBatch struct {
 		jobs []jobs.Job
 	}
-	results := make(chan batch, len(remoteJobs)+len(targets))
+	results := make(chan jobBatch, len(remoteJobs)+len(targets))
 	spawned := 0
 	for _, remote := range remoteJobs {
 		spawned++
 		go func(remote remoteJob) {
 			client, err := s.remoteClient(remote.TargetID)
 			if err != nil {
-				results <- batch{}
+				results <- jobBatch{}
 				return
 			}
 			jobContext, cancel := context.WithTimeout(ctx, budget)
 			job, err := client.Job(jobContext, remote.JobID)
 			cancel()
 			if err != nil {
-				results <- batch{}
+				results <- jobBatch{}
 				return
 			}
-			results <- batch{jobs: []jobs.Job{job}}
+			results <- jobBatch{jobs: []jobs.Job{job}}
 		}(remote)
 	}
 	for _, target := range targets {
@@ -906,17 +906,17 @@ func (s *Service) Jobs(ctx context.Context) []jobs.Job {
 		go func(fingerprint string) {
 			client, err := s.remoteClient(fingerprint)
 			if err != nil {
-				results <- batch{}
+				results <- jobBatch{}
 				return
 			}
 			listContext, cancel := context.WithTimeout(ctx, budget)
 			list, err := client.LocalJobs(listContext)
 			cancel()
 			if err != nil {
-				results <- batch{}
+				results <- jobBatch{}
 				return
 			}
-			results <- batch{jobs: list}
+			results <- jobBatch{jobs: list}
 		}(target.Fingerprint)
 	}
 	expected := spawned
@@ -924,8 +924,8 @@ func (s *Service) Jobs(ctx context.Context) []jobs.Job {
 	defer deadline.Stop()
 	for received := 0; received < expected; received++ {
 		select {
-		case batch := <-results:
-			for _, job := range batch.jobs {
+		case received := <-results:
+			for _, job := range received.jobs {
 				if seen[job.ID] {
 					continue
 				}
@@ -1295,7 +1295,6 @@ func (s *Service) BuildISO(ctx context.Context, request httpapi.ISORequest) (str
 	return job.ID, nil
 }
 
-// ISOSource returns the ISO template source the local operator selected.
 func (s *Service) ISOSource(ctx context.Context) string {
 	if err := s.requireLocal(ctx); err != nil {
 		return ""

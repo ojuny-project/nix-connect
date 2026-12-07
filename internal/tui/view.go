@@ -418,11 +418,11 @@ func (m model) viewTrustScreen() string {
 	var body strings.Builder
 	compact := m.terminalWidth() < 90
 	if len(m.pending) == 0 && len(m.managers) == 0 && len(m.targets) == 0 {
-		body.WriteString(dimStyle.Render("No pending pairings, accepted manager keys or managed devices."))
+		body.WriteString(dimStyle.Render("No pending pairings, accepted manager keys or targets."))
 	}
 	if len(m.pending) > 0 {
 		if compact {
-			body.WriteString(tableHeaderStyle.Render(fmt.Sprintf("%-16s %-10s %s", "PAIRING", "CODE", "PEER")))
+			body.WriteString(tableHeaderStyle.Render(fmt.Sprintf("%-16s %-10s %s", "PAIRING", "CODE", "DEVICE")))
 			for index, request := range m.pending {
 				line := fmt.Sprintf("%-16s %-10s %s",
 					truncate(request.ID, 16),
@@ -437,7 +437,7 @@ func (m model) viewTrustScreen() string {
 				}
 			}
 		} else {
-			body.WriteString(tableHeaderStyle.Render(fmt.Sprintf("%-22s %-20s %-8s %s", "PAIRING", "PEER", "CODE", "EXPIRES")))
+			body.WriteString(tableHeaderStyle.Render(fmt.Sprintf("%-22s %-20s %-8s %s", "PAIRING", "DEVICE", "CODE", "EXPIRES")))
 			for index, request := range m.pending {
 				line := fmt.Sprintf("%-22s %-20s %-8s %s",
 					truncate(request.ID, 22),
@@ -454,7 +454,7 @@ func (m model) viewTrustScreen() string {
 			}
 		}
 		body.WriteString("\n")
-		body.WriteString(dimStyle.Render("Confirming here records the manager key and authorizes the manager for this device only."))
+		body.WriteString(dimStyle.Render("Confirming records the manager key for this device only."))
 		body.WriteString("\n")
 	}
 	if len(m.managers) > 0 {
@@ -496,7 +496,7 @@ func (m model) viewTrustScreen() string {
 		body.WriteString("\n")
 	}
 	if len(m.targets) > 0 {
-		body.WriteString(tableHeaderStyle.Render("Managed devices"))
+		body.WriteString(tableHeaderStyle.Render("Targets"))
 		body.WriteString("\n")
 		if compact {
 			inner := m.terminalWidth() - 8
@@ -538,7 +538,7 @@ func (m model) viewTrustScreen() string {
 			}
 		}
 	}
-	return m.screen("Trust", body.String(), "c confirm pending   x remove   r refresh   esc back   q quit")
+	return m.screen("Trust", body.String(), "c confirm   x remove   r refresh   esc back   q quit")
 }
 
 func (m model) viewKeysScreen() string {
@@ -585,8 +585,8 @@ func (m model) viewKeysScreen() string {
 		}
 		body.WriteString("\n")
 	}
-	body.WriteString(dimStyle.Render("The selected key is used for pairing and ISO builds. Management uses every key held here. Receive needs the host and the one-time secret shown by the other device."))
-	return m.screen("Management keys", body.String(), "enter select   K rotate   S share   V receive (host + secret)   esc back   q quit")
+	body.WriteString(dimStyle.Render("The selected key is used for pairing and ISO builds. Management uses every key held here."))
+	return m.screen("Management keys", body.String(), "enter select   K rotate   S share   V receive   esc back   q quit")
 }
 
 func (m model) viewFormScreen() string {

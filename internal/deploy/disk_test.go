@@ -2,13 +2,14 @@ package deploy
 
 import (
 	"context"
-	"os"
+	"io"
 	"strings"
 	"testing"
 )
 
 type diskRunner struct {
 	calls []string
+	input []string
 }
 
 func (r *diskRunner) Run(_ context.Context, _ string, _ []string, name string, args ...string) (string, error) {
@@ -16,17 +17,36 @@ func (r *diskRunner) Run(_ context.Context, _ string, _ []string, name string, a
 	return "", nil
 }
 
-func TestLuksKeyFileHasNoTrailingNewline(t *testing.T) {
-	path := t.TempDir() + "/luks.key"
-	if err := writeLuksKey(path, "correct horse battery staple"); err != nil {
-		t.Fatal(err)
-	}
-	content, err := os.ReadFile(path)
+func (r *diskRunner) RunInput(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) (string, error) {
+	data, err := io.ReadAll(stdin)
 	if err != nil {
+		return "", err
+	}
+	r.input = append(r.input, string(data))
+	return r.Run(ctx, dir, env, name, args...)
+}
+
+func TestLuksPassphraseGoesOverStdin(t *testing.T) {
+	runner := &diskRunner{}
+	passphrase := "correct horse battery staple"
+	layout := DiskLayout{Device: "/dev/sda", EFI: true, Root: t.TempDir(), Encrypt: true, Passphrase: passphrase}
+	if err := layout.Prepare(context.Background(), runner); err != nil {
 		t.Fatal(err)
 	}
-	if string(content) != "correct horse battery staple" {
-		t.Fatalf("key file is %q, want the passphrase alone", string(content))
+	joined := strings.Join(runner.calls, "\n")
+	if strings.Contains(joined, passphrase) {
+		t.Fatalf("passphrase appears in argv:\n%s", joined)
+	}
+	if strings.Count(joined, "--key-file -") != 2 {
+		t.Fatalf("cryptsetup does not read the key from stdin:\n%s", joined)
+	}
+	if len(runner.input) != 2 {
+		t.Fatalf("got %d stdin writes, want 2", len(runner.input))
+	}
+	for _, written := range runner.input {
+		if written != passphrase {
+			t.Fatalf("stdin carried %q, want the passphrase alone", written)
+		}
 	}
 }
 

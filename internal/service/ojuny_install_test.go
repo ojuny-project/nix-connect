@@ -37,7 +37,7 @@ func TestBuildOutputGoesToJobLog(t *testing.T) {
 		"building '/nix/store/example.drv'",
 	}}
 	service := &Service{JobManager: manager, EngineRunner: runner}
-	if _, err := service.runBuild(context.Background(), job.ID, "", nil, []string{"build"}); err != nil {
+	if _, _, err := service.runBuild(context.Background(), job.ID, "", nil, []string{"build"}); err != nil {
 		t.Fatal(err)
 	}
 	lines, err := manager.Log(job.ID)

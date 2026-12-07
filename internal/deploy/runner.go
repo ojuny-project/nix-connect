@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -12,6 +13,22 @@ import (
 
 type Runner interface {
 	Run(ctx context.Context, dir string, env []string, name string, args ...string) (string, error)
+}
+
+// InputRunner is implemented by runners that can feed stdin. Secrets travel
+// this way so they never appear in argv or in a temporary file.
+type InputRunner interface {
+	RunInput(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) (string, error)
+}
+
+// RunInput feeds stdin to a runner that supports it. A runner without stdin
+// support fails instead of falling back to a secret in argv.
+func RunInput(ctx context.Context, runner Runner, stdin io.Reader, name string, args ...string) (string, error) {
+	input, ok := runner.(InputRunner)
+	if !ok {
+		return "", errors.New("deploy: the runner cannot pass a secret on stdin")
+	}
+	return input.RunInput(ctx, "", nil, stdin, name, args...)
 }
 
 // StreamRunner is implemented by runners that report output while the command
@@ -56,10 +73,17 @@ func classify(err error) error {
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) (string, error) {
+	return ExecRunner{}.RunInput(ctx, dir, env, nil, name, args...)
+}
+
+func (ExecRunner) RunInput(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, name, args...)
 	command.Dir = dir
 	if len(env) > 0 {
 		command.Env = append(os.Environ(), env...)
+	}
+	if stdin != nil {
+		command.Stdin = stdin
 	}
 	output, err := command.CombinedOutput()
 	return strings.TrimSpace(string(output)), classify(err)

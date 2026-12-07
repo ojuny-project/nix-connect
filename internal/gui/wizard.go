@@ -237,7 +237,7 @@ func (w *deployWizard) advance() {
 	step := w.steps[w.index]
 	if step.collect != nil {
 		if err := step.collect(); err != nil {
-			w.showError(err.Error())
+			w.showError(httpapi.CleanError(err.Error()))
 			return
 		}
 	}
@@ -288,7 +288,7 @@ func (w *deployWizard) detect() {
 		glib.IdleAdd(func() {
 			w.next.SetSensitive(true)
 			if err != nil {
-				w.showError("could not inspect the flake: " + err.Error())
+				w.showError("could not inspect the flake: " + httpapi.CleanError(err.Error()))
 				w.updateButtons()
 				return
 			}
@@ -296,7 +296,7 @@ func (w *deployWizard) detect() {
 			w.targetDisks = target.Disks
 			w.targetFirmware = target.Firmware
 			if targetErr != nil {
-				w.targetError = targetErr.Error()
+				w.targetError = httpapi.CleanError(targetErr.Error())
 			} else {
 				w.targetError = ""
 			}
@@ -520,8 +520,8 @@ func (w *deployWizard) buildOjunyPartition() gtk.Widgetter {
 
 func (w *deployWizard) buildGenericUser() gtk.Widgetter {
 	box := wizardPage("User config", "A non-Ojuny flake is deployed as-is. The flake must provide its own disko layout, the same shape nixos-anywhere expects.")
-	w.account = wizardEntry(box, "Account", "", false, "Login account on the target, used by SSH and the consent gate.")
-	w.adminPass = wizardEntry(box, "Password", "", true, "Sudo password for that account, used only for the consent gate.")
+	w.account = wizardEntry(box, "Account", "", false, "Login account on the target.")
+	w.adminPass = wizardEntry(box, "Password", "", true, "Sudo password for that account. Leave empty when it has passwordless sudo.")
 	return box
 }
 
@@ -758,7 +758,7 @@ func (w *deployWizard) validateAll() error {
 
 func (w *deployWizard) submit() {
 	if err := w.validateAll(); err != nil {
-		w.showError(err.Error())
+		w.showError(httpapi.CleanError(err.Error()))
 		return
 	}
 	request := w.request()

@@ -35,53 +35,53 @@ func partitionDevice(disk string, index int) string {
 	return fmt.Sprintf("%s%d", disk, index)
 }
 
-func (l DiskLayout) fileSystem() string {
-	switch l.FileSystem {
+func (layout DiskLayout) fileSystem() string {
+	switch layout.FileSystem {
 	case "", "ext4":
 		return "ext4"
 	case "btrfs", "xfs", "f2fs":
-		return l.FileSystem
+		return layout.FileSystem
 	}
 	return "ext4"
 }
 
-func (l DiskLayout) swapChoice() string {
-	switch l.Swap {
+func (layout DiskLayout) swapChoice() string {
+	switch layout.Swap {
 	case "small", "suspend":
-		return l.Swap
+		return layout.Swap
 	}
 	return "none"
 }
 
-func (l DiskLayout) espSize() string {
-	if l.ESPSize != "" {
-		return l.ESPSize
+func (layout DiskLayout) espSize() string {
+	if layout.ESPSize != "" {
+		return layout.ESPSize
 	}
 	return "4G"
 }
 
-func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
-	if l.Device == "" {
+func (layout DiskLayout) Prepare(ctx context.Context, runner Runner) error {
+	if layout.Device == "" {
 		return fmt.Errorf("deploy: a disk device is required")
 	}
-	root := l.Root
+	root := layout.Root
 	if root == "" {
 		root = "/mnt"
 	}
 	bootType := "EF02"
 	bootSize := "+1M"
-	if l.EFI {
+	if layout.EFI {
 		bootType = "EF00"
-		bootSize = "+" + l.espSize()
+		bootSize = "+" + layout.espSize()
 	}
 	partitionArgs := []string{
 		"--new=1:0:" + bootSize,
 		"--typecode=1:" + bootType,
 	}
 	rootIndex := 2
-	if l.swapChoice() != "none" {
+	if layout.swapChoice() != "none" {
 		partitionArgs = append(partitionArgs,
-			"--new=2:0:"+l.swapSize(),
+			"--new=2:0:"+layout.swapSize(),
 			"--typecode=2:8200",
 		)
 		rootIndex = 3
@@ -92,11 +92,11 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 		fmt.Sprintf("--new=%d:0:0", rootIndex),
 		fmt.Sprintf("--typecode=%d:8300", rootIndex),
 	)
-	partitionArgs = append(partitionArgs, l.Device)
+	partitionArgs = append(partitionArgs, layout.Device)
 	commands := [][]string{
-		{"sgdisk", "--zap-all", l.Device},
+		{"sgdisk", "--zap-all", layout.Device},
 		append([]string{"sgdisk"}, partitionArgs...),
-		{"partprobe", l.Device},
+		{"partprobe", layout.Device},
 	}
 	for _, command := range commands {
 		if output, err := runner.Run(ctx, "", nil, command[0], command[1:]...); err != nil {
@@ -106,35 +106,25 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 	// partprobe updates the kernel, but udev may still be creating nodes.
 	// settle is best effort; the kernel partition nodes are what we use below.
 	_, _ = runner.Run(ctx, "", nil, "udevadm", "settle", "--timeout=10")
-	bootPartition := partitionDevice(l.Device, 1)
-	rootPartition := partitionDevice(l.Device, rootIndex)
+	bootPartition := partitionDevice(layout.Device, 1)
+	rootPartition := partitionDevice(layout.Device, rootIndex)
 	rootDevice := rootPartition
-	keyPath := ""
-	if l.Encrypt {
-		passphrase := l.Passphrase
+	passphrase := ""
+	if layout.Encrypt {
+		passphrase = layout.Passphrase
 		if passphrase == "" {
 			return fmt.Errorf("deploy: an encryption passphrase is required")
 		}
-		keyFile, err := os.CreateTemp("", "nix-connect-luks-*")
-		if err != nil {
-			return err
-		}
-		keyPath = keyFile.Name()
-		keyFile.Close()
-		defer os.Remove(keyPath)
-		if err := writeLuksKey(keyPath, passphrase); err != nil {
-			return err
-		}
-		if output, err := runner.Run(ctx, "", nil, "cryptsetup", "luksFormat", "--type", "luks2", "--batch-mode", "--key-file", keyPath, rootDevice); err != nil {
+		if output, err := RunInput(ctx, runner, strings.NewReader(passphrase), "cryptsetup", "luksFormat", "--type", "luks2", "--batch-mode", "--key-file", "-", rootDevice); err != nil {
 			return fmt.Errorf("deploy: luksFormat: %w: %s", err, output)
 		}
-		if output, err := runner.Run(ctx, "", nil, "cryptsetup", "open", "--key-file", keyPath, rootDevice, luksMapper); err != nil {
+		if output, err := RunInput(ctx, runner, strings.NewReader(passphrase), "cryptsetup", "open", "--key-file", "-", rootDevice, luksMapper); err != nil {
 			return fmt.Errorf("deploy: cryptsetup open: %w: %s", err, output)
 		}
 		rootDevice = "/dev/mapper/" + luksMapper
 	}
-	format := []string{"mkfs." + l.fileSystem()}
-	switch l.fileSystem() {
+	format := []string{"mkfs." + layout.fileSystem()}
+	switch layout.fileSystem() {
 	case "ext4":
 		format = append(format, "-F", "-L", "nixos")
 	case "btrfs":
@@ -148,8 +138,8 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 	if output, err := runner.Run(ctx, "", nil, format[0], format[1:]...); err != nil {
 		return fmt.Errorf("deploy: %s: %w: %s", format[0], err, output)
 	}
-	if l.swapChoice() != "none" {
-		swapDevice := partitionDevice(l.Device, 2)
+	if layout.swapChoice() != "none" {
+		swapDevice := partitionDevice(layout.Device, 2)
 		if output, err := runner.Run(ctx, "", nil, "mkswap", swapDevice); err != nil {
 			return fmt.Errorf("deploy: mkswap: %w: %s", err, output)
 		}
@@ -157,7 +147,7 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 			return fmt.Errorf("deploy: swapon: %w: %s", err, output)
 		}
 	}
-	if l.EFI {
+	if layout.EFI {
 		if output, err := runner.Run(ctx, "", nil, "mkfs.fat", "-F", "32", "-n", "EFI", bootPartition); err != nil {
 			return fmt.Errorf("deploy: mkfs.fat: %w: %s", err, output)
 		}
@@ -165,8 +155,8 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
-	if l.fileSystem() == "btrfs" {
-		if err := l.prepareBtrfs(ctx, runner, rootDevice, root); err != nil {
+	if layout.fileSystem() == "btrfs" {
+		if err := layout.prepareBtrfs(ctx, runner, rootDevice, root); err != nil {
 			return err
 		}
 	} else if output, err := runner.Run(ctx, "", nil, "mount", rootDevice, root); err != nil {
@@ -175,12 +165,12 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 	// BIOS has no separate unencrypted boot partition, so GRUB reads the
 	// kernel from the encrypted root. Store a keyfile the initrd and GRUB can
 	// both use, matching the Calamares extra boot configuration.
-	if l.Encrypt && !l.EFI {
-		if err := writeBootKeyfile(ctx, runner, root, rootPartition, keyPath); err != nil {
+	if layout.Encrypt && !layout.EFI {
+		if err := writeBootKeyfile(ctx, runner, root, rootPartition, passphrase); err != nil {
 			return err
 		}
 	}
-	if l.EFI {
+	if layout.EFI {
 		boot := filepath.Join(root, "boot")
 		if err := os.MkdirAll(boot, 0o755); err != nil {
 			return err
@@ -195,7 +185,7 @@ func (l DiskLayout) Prepare(ctx context.Context, runner Runner) error {
 // prepareBtrfs creates the @, @home and @nix subvolumes the Calamares
 // partition module creates, then mounts them so nixos-generate-config records
 // the subvolume options.
-func (l DiskLayout) prepareBtrfs(ctx context.Context, runner Runner, device, root string) error {
+func (layout DiskLayout) prepareBtrfs(ctx context.Context, runner Runner, device, root string) error {
 	steps := [][]string{
 		{"mount", device, root},
 		{"btrfs", "subvolume", "create", filepath.Join(root, "@"), filepath.Join(root, "@home"), filepath.Join(root, "@nix")},
@@ -219,8 +209,8 @@ func (l DiskLayout) prepareBtrfs(ctx context.Context, runner Runner, device, roo
 	return nil
 }
 
-func (l DiskLayout) swapSize() string {
-	if l.swapChoice() == "suspend" {
+func (layout DiskLayout) swapSize() string {
+	if layout.swapChoice() == "suspend" {
 		if size := memoryMiB(); size > 0 {
 			return fmt.Sprintf("+%dM", size)
 		}
@@ -254,8 +244,8 @@ func memoryMiB() int {
 // BootConfig returns the extra boot module lines the installer needs. The
 // LUKS device line itself is written by regenerate-hardware from the open
 // mapper, so only the BIOS keyfile configuration is added here.
-func (l DiskLayout) BootConfig() string {
-	if !l.Encrypt || l.EFI {
+func (layout DiskLayout) BootConfig() string {
+	if !layout.Encrypt || layout.EFI {
 		return ""
 	}
 	return strings.Join([]string{
@@ -265,17 +255,7 @@ func (l DiskLayout) BootConfig() string {
 	}, "\n")
 }
 
-// writeLuksKey stores the passphrase exactly as a person types it. A trailing
-// newline would leave the stored key different from what the initrd prompt
-// reads, so the installed system could never unlock its own disk.
-func writeLuksKey(path, passphrase string) error {
-	if err := os.WriteFile(path, []byte(passphrase), 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600)
-}
-
-func writeBootKeyfile(ctx context.Context, runner Runner, root, partition, passphraseFile string) error {
+func writeBootKeyfile(ctx context.Context, runner Runner, root, partition, passphrase string) error {
 	boot := filepath.Join(root, "boot")
 	if err := os.MkdirAll(boot, 0o755); err != nil {
 		return err
@@ -284,12 +264,19 @@ func writeBootKeyfile(ctx context.Context, runner Runner, root, partition, passp
 	steps := [][]string{
 		{"dd", "bs=512", "count=4", "if=/dev/urandom", "of=" + keyfile, "iflag=fullblock"},
 		{"chmod", "600", keyfile},
-		{"cryptsetup", "luksConvertKey", "--hash", "sha256", "--pbkdf", "pbkdf2", "--key-file", passphraseFile, partition},
-		{"cryptsetup", "luksAddKey", "--key-file", passphraseFile, partition, keyfile},
 	}
 	for _, step := range steps {
 		if output, err := runner.Run(ctx, "", nil, step[0], step[1:]...); err != nil {
 			return fmt.Errorf("deploy: %s: %w: %s", step[0], err, output)
+		}
+	}
+	commands := [][]string{
+		{"luksConvertKey", "--hash", "sha256", "--pbkdf", "pbkdf2", "--key-file", "-", partition},
+		{"luksAddKey", "--key-file", "-", partition, keyfile},
+	}
+	for _, command := range commands {
+		if output, err := RunInput(ctx, runner, strings.NewReader(passphrase), "cryptsetup", command...); err != nil {
+			return fmt.Errorf("deploy: cryptsetup %s: %w: %s", command[0], err, output)
 		}
 	}
 	return nil

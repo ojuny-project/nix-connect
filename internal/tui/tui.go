@@ -405,7 +405,7 @@ func newForm(kind string) *form {
 	}
 	if kind == "iso" {
 		value.values[1] = "deploy-target-iso"
-		value.hints[0] = "git flake URL of the ISO template; stored on this device"
+		value.hints[0] = "git flake URL of the deploy target ISO template; stored on this device"
 		value.hints[1] = "Nix out-link path; ~ expands to your home directory"
 	}
 	if kind == "deploy" || kind == "register" {
@@ -413,8 +413,8 @@ func newForm(kind string) *form {
 		value.values[2] = "host"
 	}
 	if kind == "receive" {
-		value.hints[0] = "hostname or address of the device that runs key share"
-		value.hints[1] = "the one-time secret printed there"
+		value.hints[0] = "hostname or address of the device that shares the key"
+		value.hints[1] = "one-time secret shown on that device"
 	}
 	return value
 }
@@ -446,7 +446,7 @@ func newDeployForm(device httpapi.Device, status httpapi.Status) *form {
 	value.hints[deployHost] = "nixosConfigurations.<hostname> in the flake"
 	value.hints[deployDisk] = "left/right select; type a device path to override the filters"
 	value.hints[deployAccount] = "account to create on the target"
-	value.hints[deployPassword] = "password for the target's sudo consent"
+	value.hints[deployPassword] = "sudo password for the target account"
 	value.hints[deployFirmware] = "left/right select; EFI is the usual choice"
 	return value
 }
@@ -473,7 +473,7 @@ func newRegisterForm(device httpapi.Device, status httpapi.Status) *form {
 		"branch to build",
 		"nixosConfigurations.<hostname> in the flake",
 		"account that owns the flake on the target",
-		"password for the target's sudo consent",
+		"sudo password for the target account",
 	}
 	return value
 }
@@ -913,7 +913,7 @@ func (m model) updateTrust(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		fingerprint := m.targets[index].Fingerprint
 		if m.confirm != "target:"+fingerprint {
 			m.confirm = "target:" + fingerprint
-			m.message = "press x again to forget the managed device " + fingerprint
+			m.message = "press x again to forget the target " + fingerprint
 			return m, nil
 		}
 		m.confirm = ""

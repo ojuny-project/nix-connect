@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,13 @@ type engineFakeRunner struct {
 	warning    string
 	disks      string
 	allowOjuny bool
+}
+
+func (f *engineFakeRunner) RunInput(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) (string, error) {
+	if _, err := io.ReadAll(stdin); err != nil {
+		return "", err
+	}
+	return f.Run(ctx, dir, env, name, args...)
 }
 
 func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name string, args ...string) (string, error) {

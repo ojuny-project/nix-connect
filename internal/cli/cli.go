@@ -110,7 +110,7 @@ Commands:
   update <device>                 update from the registered flake
   publish --remote URL            publish a no-commit device to a new remote
   reset                           reset the registration to no-commit
-  targets [remove <device>]       list or forget managed devices
+  targets [remove <device>]       list or forget targets
   managers [remove <fingerprint>] list or remove accepted manager keys
   build-iso [--source URL] [--output PATH]
                                   build a deploy target ISO out-link
@@ -280,11 +280,11 @@ func register(ctx context.Context, client *httpapi.Client, args []string) error 
 	repository := set.String("flake", "", "flake git URL")
 	branch := set.String("branch", "main", "flake branch")
 	host := set.String("host", "", "nixosConfigurations host")
-	account := set.String("account", "", "account used for consent")
+	account := set.String("account", "", "login account on the target")
 	sshUser := set.String("ssh-user", "", "SSH user")
 	sshPort := set.Int("ssh-port", 0, "SSH port")
-	password := set.String("password", "", "consent password")
-	passwordStdin := set.Bool("password-stdin", false, "read the consent password from stdin")
+	password := set.String("password", "", "sudo password for the target account")
+	passwordStdin := set.Bool("password-stdin", false, "read the sudo password from stdin")
 	id, err := parseDeviceCommand(set, args, "register")
 	if err != nil {
 		return err
@@ -306,8 +306,8 @@ func register(ctx context.Context, client *httpapi.Client, args []string) error 
 
 func unregister(ctx context.Context, client *httpapi.Client, args []string) error {
 	set := flag.NewFlagSet("unregister", flag.ContinueOnError)
-	password := set.String("password", "", "consent password")
-	passwordStdin := set.Bool("password-stdin", false, "read the consent password from stdin")
+	password := set.String("password", "", "sudo password for the target account")
+	passwordStdin := set.Bool("password-stdin", false, "read the sudo password from stdin")
 	id, err := parseDeviceCommand(set, args, "unregister")
 	if err != nil {
 		return err
@@ -342,8 +342,8 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 	espSize := set.String("esp-size", "", "ESP size for an Ojuny target")
 	encrypt := set.Bool("encrypt", false, "encrypt the Ojuny root partition with LUKS2")
 	diskPassphrase := set.String("disk-passphrase", "", "LUKS2 passphrase for an Ojuny target")
-	password := set.String("password", "", "consent password")
-	passwordStdin := set.Bool("password-stdin", false, "read the consent password from stdin")
+	password := set.String("password", "", "sudo password for the target account")
+	passwordStdin := set.Bool("password-stdin", false, "read the sudo password from stdin")
 	mode := set.String("mode", "", "magic rollback mode: automatic or manual")
 	magicOn := set.Bool("magic-rollback", false, "force magic rollback on")
 	noMagic := set.Bool("no-magic-rollback", false, "force magic rollback off")
@@ -416,8 +416,8 @@ func publish(ctx context.Context, client *httpapi.Client, args []string) error {
 	set := flag.NewFlagSet("publish", flag.ContinueOnError)
 	remote := set.String("remote", "", "new empty git remote")
 	branch := set.String("branch", "", "branch to push")
-	password := set.String("password", "", "consent password")
-	passwordStdin := set.Bool("password-stdin", false, "read the consent password from stdin")
+	password := set.String("password", "", "sudo password for the target account")
+	passwordStdin := set.Bool("password-stdin", false, "read the sudo password from stdin")
 	if err := set.Parse(args); err != nil {
 		return err
 	}
@@ -477,7 +477,7 @@ func buildISO(ctx context.Context, client *httpapi.Client, args []string) error 
 		return err
 	}
 	if set.NArg() != 0 {
-		return errors.New("nixconnect: build-iso [--source URL] [--output PATH]")
+		return errors.New("nixconnect: build-iso does not take positional arguments")
 	}
 	destination, err := pathutil.Expand(output)
 	if err != nil {

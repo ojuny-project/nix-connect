@@ -309,7 +309,7 @@ func (a *App) buildActions() gtk.Widgetter {
 		{"receive", "document-save-symbolic", "Recei_ve key", "Import a shared management key", a.receive},
 		{"ssh", "utilities-terminal-symbolic", "_SSH", "Open an SSH session to the selected devices (Ctrl+S)", a.ssh},
 		{"keys", "dialog-password-symbolic", "_Keys", "Manage the management keys held here (Ctrl+K)", a.openKeys},
-		{"trust", "security-high-symbolic", "_Trust", "Review pending pairings, manager keys and managed devices (Ctrl+T)", a.openTrust},
+		{"trust", "security-high-symbolic", "_Trust", "Review pending pairings, manager keys and targets (Ctrl+T)", a.openTrust},
 	}))
 	groups.Append(a.actionGroup("System", []actionEntry{
 		{"jobs", "view-list-symbolic", "_Jobs", "Show jobs, phases and confirmation deadlines (Ctrl+J)", a.openJobs},
@@ -381,7 +381,7 @@ func (a *App) refresh() {
 			a.refreshing = false
 			a.lastRefresh = time.Now()
 			if err != nil {
-				a.showBanner(err.Error(), true)
+				a.showBanner(httpapi.CleanError(err.Error()), true)
 				a.headerState.SetText("daemon error")
 				a.headerState.RemoveCSSClass("nc-state-ok")
 				a.headerState.AddCSSClass("nc-state-error")
@@ -624,7 +624,7 @@ func (a *App) refreshStatus() {
 		muted(a.statusBox, "No management key.")
 	}
 	field(a.statusBox, "Manager keys", fmt.Sprintf("%d", len(a.model.Managers)), "")
-	field(a.statusBox, "Managed devices", fmt.Sprintf("%d", len(a.model.Targets)), "")
+	field(a.statusBox, "Targets", fmt.Sprintf("%d", len(a.model.Targets)), "")
 
 	section(a.statusBox, "Registration")
 	record := a.model.Status.Registration
@@ -675,7 +675,6 @@ func (a *App) appendActivity() {
 	}
 }
 
-// localJobs returns the jobs that belong to this device's own job manager.
 func (a *App) localJobs() []jobs.Job {
 	result := make([]jobs.Job, 0, len(a.model.Jobs))
 	for _, job := range a.model.Jobs {
@@ -827,7 +826,7 @@ func (a *App) forEachSelected(run func(httpapi.Device) error, done string) {
 		var failures []string
 		for _, device := range devices {
 			if err := run(device); err != nil {
-				failures = append(failures, fallback(device.Hostname, device.ID)+": "+err.Error())
+				failures = append(failures, fallback(device.Hostname, device.ID)+": "+httpapi.CleanError(err.Error()))
 			}
 		}
 		glib.IdleAdd(func() {
@@ -848,7 +847,7 @@ func (a *App) update() {
 		return
 	}
 	a.formDialog("Update", "Update each selected device from its registered flake. Confirmation still applies.", []formField{
-		{"Password", "", true, false, "Sudo password for the target account, if the consent gate asks for one."},
+		{"Password", "", true, false, "Sudo password for the target account. Leave empty when it has passwordless sudo."},
 	}, func(values []string) error {
 		a.forEachSelected(func(device httpapi.Device) error {
 			ctx, cancel := a.withTimeout(30)
@@ -870,8 +869,8 @@ func (a *App) register() {
 		{"Flake URL", repository, false, true, "Git URL of the flake, or path:/home/den/repos/nix-flake for a local Ojuny flake."},
 		{"Branch", branch, false, true, "Git branch to evaluate."},
 		{"Hostname", host, false, true, "nixosConfigurations.<hostname> in the flake."},
-		{"Account", account, false, false, "Login account on the target, also used for consent."},
-		{"Password", "", true, false, "Sudo password for that account, used for this consent check only."},
+		{"Account", account, false, false, "Login account on the target."},
+		{"Password", "", true, false, "Sudo password for that account. Leave empty when it has passwordless sudo."},
 	}, func(values []string) error {
 		a.forEachSelected(func(device httpapi.Device) error {
 			ctx, cancel := a.withTimeout(30)
@@ -895,7 +894,7 @@ func (a *App) unregister() {
 		return
 	}
 	a.formDialog("Unregister", "Remove the registration from each selected device. The running system stays; updates stop.", []formField{
-		{"Password", "", true, false, "Sudo password for the target account, if the consent gate asks for one."},
+		{"Password", "", true, false, "Sudo password for the target account. Leave empty when it has passwordless sudo."},
 	}, func(values []string) error {
 		a.forEachSelected(func(device httpapi.Device) error {
 			ctx, cancel := a.withTimeout(30)
@@ -910,7 +909,7 @@ func (a *App) publish() {
 	a.formDialog("Publish", "Create an empty remote and move this no-commit device's registration to it.", []formField{
 		{"New remote", "", false, true, "Git URL of the new remote repository."},
 		{"Branch", "main", false, true, "Branch to push and register."},
-		{"Password", "", true, false, "Sudo password for the configured account, used only for consent."},
+		{"Password", "", true, false, "Sudo password for the configured account. Leave empty when it has passwordless sudo."},
 	}, func(values []string) error {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
