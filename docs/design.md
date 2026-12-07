@@ -182,22 +182,24 @@ GUI launches a terminal emulator with the same parameters.
 
 - `ncon status`
 - `ncon devices`
-- `ncon info <id>`
-- `ncon ssh <id>`
-- `ncon deploy <id>`
-- `ncon update <id>`
-- `ncon register <id>`
-- `ncon unregister <id>`
-- `ncon publish`
+- `ncon info <device>`
+- `ncon ssh [-c CMD] <device>`
+- `ncon jobs [--json]`, `ncon job [--error] <job>`
+- `ncon confirm <job>`, `ncon cancel <job>`
+- `ncon deploy <device> --flake URL`
+- `ncon update <device>`
+- `ncon register <device> --flake URL`
+- `ncon unregister <device>`
+- `ncon publish --remote URL`
+- `ncon reset`
 - `ncon build-iso [--source URL] [--output PATH]`
-- `ncon pair start <id>`, `ncon pair pending`, `ncon pair confirm <id> <code>`
-- `ncon targets`, `ncon targets remove <id>`
+- `ncon pair start <device>`, `ncon pair pending`, `ncon pair confirm <device> <code>`
+- `ncon targets`, `ncon targets remove <device>`
 - `ncon managers`, `ncon managers remove <fingerprint>`
 - `ncon key list`, `ncon key select <fingerprint>`, `ncon key rotate`
-- `ncon key redeploy <id>...`
-- `ncon key share`, `ncon key receive <host> <secret>`
+- `ncon key redeploy <device>...`
+- `ncon key share`, `ncon key receive <device> <secret>`
 - `ncon panic` (revoke all management privileges)
-- `ncon jobs`
 
 Every command has a GUI equivalent. Mutating commands require the consent gate,
 and the non-interactive form requires `--yes` where a confirmation would

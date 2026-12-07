@@ -135,7 +135,7 @@ $ nix develop --command go run ./cmd/nixconnect --socket /tmp/nix-connect.sock
 The module creates the service, the state and runtime directories, the
 `nix-connect` group, the local PAM service and the firewall entries.
 
-## Deploytarget ISO
+## Deploy target ISO
 
 ```console
 $ nix build .#nixosConfigurations.deploytarget.config.system.build.isoImage
