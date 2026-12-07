@@ -422,9 +422,6 @@ func (s *Server) authenticate(r *http.Request) (string, error) {
 	if len(nonce) < 16 {
 		return "", errors.New("httpapi: request nonce is too short")
 	}
-	if !s.consumeNonce(nonce, issued) {
-		return "", errors.New("httpapi: request nonce was already used")
-	}
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return "", errors.New("httpapi: invalid signature header")
@@ -437,6 +434,7 @@ func (s *Server) authenticate(r *http.Request) (string, error) {
 		return "", errors.New("httpapi: no management signature was supplied")
 	}
 	base := signatureBase(r.Method, r.URL.Path, seconds, nonce)
+	authorized := ""
 	for _, signature := range signatures {
 		decoded, err := base64.StdEncoding.DecodeString(signature.Signature)
 		if err != nil {
@@ -445,10 +443,17 @@ func (s *Server) authenticate(r *http.Request) (string, error) {
 		payload := base + "\n" + signature.Key
 		fingerprint, err := s.service.AuthenticateManagement(r.Context(), signature.Key, []byte(payload), decoded)
 		if err == nil {
-			return fingerprint, nil
+			authorized = fingerprint
+			break
 		}
 	}
-	return "", errors.New("httpapi: no authorized management key signed the request")
+	if authorized == "" {
+		return "", errors.New("httpapi: no authorized management key signed the request")
+	}
+	if !s.consumeNonce(nonce, issued) {
+		return "", errors.New("httpapi: request nonce was already used")
+	}
+	return authorized, nil
 }
 
 func signatureBase(method, path string, timestamp int64, nonce string) string {

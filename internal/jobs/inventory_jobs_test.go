@@ -1133,7 +1133,7 @@ func TestUnparsableJobFileIsSkipped(t *testing.T) {
 }
 
 // INVENTORY: jobs.19.1
-func TestLogLineWithPasswordIsUnchanged(t *testing.T) {
+func TestLogLineRedactsPassword(t *testing.T) {
 	manager, _ := newManager(t)
 	job := createJob(t, manager)
 	manager.AppendLog(job.ID, "password=hunter2")
@@ -1141,36 +1141,36 @@ func TestLogLineWithPasswordIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lines) != 1 || lines[0] != "password=hunter2" {
+	if len(lines) != 1 || lines[0] != "password=[redacted]" {
 		t.Fatalf("unexpected lines %v", lines)
 	}
 }
 
 // INVENTORY: jobs.19.2
-func TestNoRedactionMarker(t *testing.T) {
+func TestRedactionMarker(t *testing.T) {
 	manager, _ := newManager(t)
 	job := createJob(t, manager)
 	manager.AppendLog(job.ID, "password=hunter2")
 	lines, _ := manager.Log(job.ID)
-	if strings.Contains(lines[0], "[REDACTED]") || strings.Contains(lines[0], "***") {
-		t.Fatalf("line was redacted: %q", lines[0])
+	if !strings.Contains(lines[0], "[redacted]") {
+		t.Fatalf("line was not redacted: %q", lines[0])
 	}
 }
 
 // INVENTORY: jobs.19.3
-func TestLogEventCarriesTheSecret(t *testing.T) {
+func TestLogEventRedactsTheSecret(t *testing.T) {
 	manager := NewMemory()
 	job := createJob(t, manager)
 	channel, cancel := manager.Subscribe(job.ID)
 	defer cancel()
 	manager.AppendLog(job.ID, "password=hunter2")
-	if !strings.Contains(receive(t, channel).Line, "hunter2") {
-		t.Fatal("event line was masked")
+	if strings.Contains(receive(t, channel).Line, "hunter2") {
+		t.Fatal("event line carried the secret")
 	}
 }
 
 // INVENTORY: jobs.19.4
-func TestLogIsReadBackVerbatim(t *testing.T) {
+func TestLogIsReadBackRedacted(t *testing.T) {
 	manager, directory := newManager(t)
 	job := createJob(t, manager)
 	manager.AppendLog(job.ID, "password=hunter2")
@@ -1182,7 +1182,7 @@ func TestLogIsReadBackVerbatim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lines) != 1 || lines[0] != "password=hunter2" {
+	if len(lines) != 1 || lines[0] != "password=[redacted]" {
 		t.Fatalf("unexpected lines %v", lines)
 	}
 }

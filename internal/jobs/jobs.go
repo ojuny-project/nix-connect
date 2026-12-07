@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -263,6 +264,20 @@ func tailText(value string, limit int) string {
 	return value[len(value)-limit:]
 }
 
+// secretPatterns redact documented secret shapes before a line reaches the job
+// log or the event stream.
+var secretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(--password|--disk-passphrase|-passphrase)(=|\s+)\S+`),
+	regexp.MustCompile(`(?i)\b(password|passphrase|secret|token|git_token|git_password)=("[^"]*"|\S+)`),
+}
+
+func redactSecrets(line string) string {
+	for _, pattern := range secretPatterns {
+		line = pattern.ReplaceAllString(line, "${1}=[redacted]")
+	}
+	return line
+}
+
 func (m *Manager) AppendLog(id, line string) {
 	m.mutex.Lock()
 	job, ok := m.jobs[id]
@@ -273,7 +288,7 @@ func (m *Manager) AppendLog(id, line string) {
 	snapshot := *cloneJob(job)
 	m.mutex.Unlock()
 
-	clean := strings.TrimRight(line, "\n")
+	clean := redactSecrets(strings.TrimRight(line, "\n"))
 	if clean == "" {
 		return
 	}

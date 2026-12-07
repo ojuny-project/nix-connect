@@ -192,7 +192,7 @@ func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISOR
 	}); err != nil {
 		return err
 	}
-	s.JobManager.AppendLog(jobID, "building deploytarget ISO")
+	s.JobManager.AppendLog(jobID, "building deploy target ISO")
 	flake := "path:" + jobDirectory + "#nixosConfigurations.deploytarget.config.system.build.isoImage"
 	if _, err := s.JobManager.SetState(jobID, jobs.StateBuilding); err != nil {
 		return err
@@ -216,7 +216,7 @@ func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISOR
 	}
 	output, err := s.runner().Run(ctx, jobDirectory, nil, "nix", "build", "-o", destination, "--print-out-paths", flake)
 	if err != nil {
-		return fmt.Errorf("service: build deploytarget ISO: %w: %s", err, output)
+		return fmt.Errorf("service: build deploy target ISO: %w: %s", err, output)
 	}
 	built := filepath.Join(deploy.OutputPath(output), "iso")
 	if _, err := s.JobManager.Update(jobID, func(job *jobs.Job) {
@@ -240,12 +240,12 @@ func (s *Service) RunISO(ctx context.Context, jobID string, request httpapi.ISOR
 	}
 	if callerOutput && request.OwnerKnown {
 		if err := os.Lchown(destination, request.OwnerUID, request.OwnerGID); err != nil {
-			return fmt.Errorf("service: link deploytarget ISO: %w", err)
+			return fmt.Errorf("service: link deploy target ISO: %w", err)
 		}
 	} else if parent, err := os.Stat(filepath.Dir(destination)); err == nil {
 		if stat, ok := parent.Sys().(*syscall.Stat_t); ok {
 			if err := os.Lchown(destination, int(stat.Uid), int(stat.Gid)); err != nil {
-				return fmt.Errorf("service: link deploytarget ISO: %w", err)
+				return fmt.Errorf("service: link deploy target ISO: %w", err)
 			}
 		}
 	}

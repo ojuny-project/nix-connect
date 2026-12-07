@@ -4,12 +4,18 @@ import (
 	"context"
 	"time"
 
+	"github.com/ojuny-project/nix-connect/internal/errtext"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/pairing"
 	"github.com/ojuny-project/nix-connect/internal/registration"
 	"github.com/ojuny-project/nix-connect/internal/state"
 	"github.com/ojuny-project/nix-connect/internal/trust"
 )
+
+// CleanError removes internal package prefixes from user-facing text.
+func CleanError(text string) string {
+	return errtext.Clean(text)
+}
 
 type Status struct {
 	ID            string                    `json:"id"`

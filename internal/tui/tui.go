@@ -387,11 +387,11 @@ const (
 
 func newForm(kind string) *form {
 	labels := map[string][]string{
-		"deploy":     {"flake URL", "branch", "hostname", "disk", "account", "consent password", "firmware"},
-		"update":     {"consent password"},
-		"register":   {"flake URL", "branch", "hostname", "account", "consent password"},
-		"unregister": {"consent password"},
-		"publish":    {"new remote", "branch", "consent password"},
+		"deploy":     {"flake URL", "branch", "hostname", "disk", "account", "sudo password", "firmware"},
+		"update":     {"sudo password"},
+		"register":   {"flake URL", "branch", "hostname", "account", "sudo password"},
+		"unregister": {"sudo password"},
+		"publish":    {"new remote", "branch", "sudo password"},
 		"iso":        {"template source", "output link"},
 		"receive":    {"sharing device", "share secret"},
 	}[kind]

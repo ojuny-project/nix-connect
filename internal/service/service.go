@@ -902,9 +902,6 @@ func (s *Service) Jobs(ctx context.Context) []jobs.Job {
 		}(remote)
 	}
 	for _, target := range targets {
-		if _, ok := s.Registry.Get(target.Fingerprint); !ok {
-			continue
-		}
 		spawned++
 		go func(fingerprint string) {
 			client, err := s.remoteClient(fingerprint)
@@ -968,14 +965,26 @@ func (s *Service) Job(ctx context.Context, id string) (jobs.Job, error) {
 		return job, nil
 	}
 	remote, ok := s.remoteJob(id)
-	if !ok {
-		return jobs.Job{}, fmt.Errorf("service: unknown job %q", id)
+	if ok {
+		client, err := s.remoteClient(remote.TargetID)
+		if err == nil {
+			return client.Job(ctx, remote.JobID)
+		}
 	}
-	client, err := s.remoteClient(remote.TargetID)
-	if err != nil {
-		return jobs.Job{}, err
+	for _, target := range s.Store.Trust.ListTargets() {
+		client, err := s.remoteClient(target.Fingerprint)
+		if err != nil {
+			continue
+		}
+		jobContext, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
+		job, err := client.Job(jobContext, id)
+		cancel()
+		if err == nil {
+			job.Local = false
+			return job, nil
+		}
 	}
-	return client.Job(ctx, remote.JobID)
+	return jobs.Job{}, fmt.Errorf("service: unknown job %q", id)
 }
 
 func (s *Service) Confirm(ctx context.Context, id, confirmer string) error {
@@ -1043,7 +1052,10 @@ func (s *Service) PairStart(ctx context.Context, request httpapi.PairRequest) (h
 		return httpapi.PairResponse{}, errors.New("service: peer id is required")
 	}
 	caller := httpapi.Peer(ctx)
-	remoteCaller := caller != "" && caller != "local"
+	if caller == "" {
+		return httpapi.PairResponse{}, errors.New("service: authenticated peer is required")
+	}
+	remoteCaller := caller != "local"
 	if remoteCaller {
 		if caller != peerID {
 			return httpapi.PairResponse{}, errors.New("service: pairing identity does not match the request")
@@ -1276,7 +1288,7 @@ func (s *Service) BuildISO(ctx context.Context, request httpapi.ISORequest) (str
 	}
 	go s.runJob(job.ID, func(ctx context.Context) error {
 		if s.ISOFunc == nil {
-			return errors.New("service: deploytarget ISO builder is not configured")
+			return errors.New("service: deploy target ISO builder is not configured")
 		}
 		return s.ISOFunc(ctx, job.ID, request)
 	})

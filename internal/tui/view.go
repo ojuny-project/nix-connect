@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 )
 
@@ -74,7 +75,7 @@ func (m model) header() string {
 func (m model) banner() string {
 	lines := make([]string, 0, 2)
 	if m.err != nil {
-		lines = append(lines, errorStyle.Render(m.err.Error()))
+		lines = append(lines, errorStyle.Render(httpapi.CleanError(m.err.Error())))
 	}
 	if m.message != "" {
 		lines = append(lines, activeStyle.Render(m.message))
@@ -404,7 +405,7 @@ func (m model) viewJobsScreen() string {
 		body.WriteString("\n")
 		body.WriteString(field("Phase", job.Phase))
 		if job.Error != "" {
-			body.WriteString(field("Error", truncate(job.Error, m.terminalWidth()-16)))
+			body.WriteString(field("Error", truncate(httpapi.CleanError(job.Error), m.terminalWidth()-16)))
 		}
 		if !job.ConfirmDeadline.IsZero() {
 			body.WriteString(field("Confirm by", job.ConfirmDeadline.Format("15:04:05")))
@@ -537,7 +538,7 @@ func (m model) viewTrustScreen() string {
 			}
 		}
 	}
-	return m.screen("Pairing, manager keys and targets", body.String(), "c confirm pending   x remove   r refresh   esc back   q quit")
+	return m.screen("Trust", body.String(), "c confirm pending   x remove   r refresh   esc back   q quit")
 }
 
 func (m model) viewKeysScreen() string {
@@ -584,7 +585,7 @@ func (m model) viewKeysScreen() string {
 		}
 		body.WriteString("\n")
 	}
-	body.WriteString(dimStyle.Render("The selected key is used for pairing and ISO builds. Management uses every key held here."))
+	body.WriteString(dimStyle.Render("The selected key is used for pairing and ISO builds. Management uses every key held here. Receive needs the host and the one-time secret shown by the other device."))
 	return m.screen("Management keys", body.String(), "enter select   K rotate   S share   V receive (host + secret)   esc back   q quit")
 }
 

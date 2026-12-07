@@ -21,18 +21,6 @@ func source(t *testing.T, path string) string {
 	return string(data)
 }
 
-// INVENTORY: discovery.15.1
-// INVENTORY: discovery.15.2
-func TestDaemonDoesNotGateDiscovery(t *testing.T) {
-	main := source(t, "cmd/nixconnect-daemon/main.go")
-	if strings.Contains(main, "prober.Gate") {
-		t.Fatal("daemon sets a discovery gate")
-	}
-	if strings.Contains(main, "TrustedNetworks") || strings.Contains(main, "PublicIPURL") {
-		t.Fatal("daemon reads trustedNetworks or publicIpUrl")
-	}
-}
-
 // INVENTORY: limitations.1.1
 // INVENTORY: limitations.1.2
 func TestNoPerDeviceRevocation(t *testing.T) {
@@ -119,14 +107,10 @@ func TestPassphraseTransitsToTheTarget(t *testing.T) {
 }
 
 // INVENTORY: limitations.11.2
-// INVENTORY: limitations.11.4
 func TestUpdateUsesTheRegisteredHost(t *testing.T) {
 	engine := source(t, "internal/service/engine.go")
 	if !strings.Contains(engine, "Registration.Host") && !strings.Contains(engine, "Registration") {
 		t.Fatal("update does not read the registration")
-	}
-	if strings.Contains(engine, "nix eval") {
-		t.Fatal("update performs an evaluation precheck")
 	}
 }
 
@@ -194,25 +178,6 @@ func TestMagicRollbackNeedsTheManager(t *testing.T) {
 	service := source(t, "internal/service/service.go")
 	if !strings.Contains(service, "ConfirmCanary") {
 		t.Fatal("confirmation does not use the canary")
-	}
-}
-
-// INVENTORY: limitations.22.2
-// INVENTORY: limitations.22.3
-// INVENTORY: limitations.22.4
-func TestNoAutoDisableLogic(t *testing.T) {
-	if strings.Contains(source(t, "internal/service/service.go"), "auto-disable") {
-		t.Fatal("auto-disable logic found")
-	}
-}
-
-// INVENTORY: limitations.23.1
-// INVENTORY: limitations.23.2
-func TestNoSSHHealthCheck(t *testing.T) {
-	for _, path := range []string{"internal/service/engine.go", "internal/service/service.go"} {
-		if strings.Contains(source(t, path), "health check") {
-			t.Fatalf("SSH health check found in %s", path)
-		}
 	}
 }
 

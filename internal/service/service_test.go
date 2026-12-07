@@ -1173,7 +1173,7 @@ func TestBuildISO(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := waitForJobState(t, service.JobManager, jobID, jobs.StateFailed)
-	if job.Kind != jobs.KindISO || job.Error != "service: deploytarget ISO builder is not configured" {
+	if job.Kind != jobs.KindISO || job.Error != "service: deploy target ISO builder is not configured" {
 		t.Fatalf("unexpected ISO job: %+v", job)
 	}
 

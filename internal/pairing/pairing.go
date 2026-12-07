@@ -75,6 +75,16 @@ func (m *Manager) Start(peerID, peerKey, managerKey, hostname string) (Request, 
 		Expires:    now.Add(ttl),
 	}
 	m.mutex.Lock()
+	pruneTime := time.Now()
+	for id, pending := range m.pending {
+		if pruneTime.After(pending.Expires) {
+			delete(m.pending, id)
+		}
+	}
+	if len(m.pending) >= 64 {
+		m.mutex.Unlock()
+		return Request{}, errors.New("pairing: too many pending requests")
+	}
 	m.pending[id] = request
 	m.mutex.Unlock()
 	return request, nil

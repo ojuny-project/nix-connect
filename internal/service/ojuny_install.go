@@ -230,7 +230,6 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	outLink := filepath.Join(scratch, "toplevel")
 	evalStore := filepath.Join(scratch, "eval-store")
 	for _, directory := range []string{
-		buildDirectory,
 		targetBuildDirectory,
 		scratch,
 		staging,
@@ -241,6 +240,9 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		if err := os.MkdirAll(directory, 0o755); err != nil {
 			return err
 		}
+	}
+	if output, err := s.runner().Run(ctx, "", nil, "mkdir", "-p", buildDirectory); err != nil {
+		return fmt.Errorf("service: create the build directory: %w: %s", err, output)
 	}
 	if err := deploy.StageTree(source, staging); err != nil {
 		return fmt.Errorf("service: stage the prepared flake on the target: %w", err)

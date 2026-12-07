@@ -96,35 +96,36 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, `nixconnect [--socket PATH] <command>
 
 Commands:
-  status                     show daemon status
-  devices                    list discovered devices
-  info <id>                  show a device
-  ssh [-c CMD] <id>          open a session, or run one command, through the daemon agent
-  jobs [--json]              list jobs with error sizes
-  job <id>                   show a job
-  job --error <id>           print only the job error
-  confirm <id>               confirm a magic rollback job
-  cancel <id>                cancel a job
-  register <id>              register a flake with a device
-  unregister <id>            remove a device registration
-  deploy <id>                deploy a different flake to an installed device
-  update <id>                update from the registered flake
-  publish                    publish a no-commit device to a new remote
-  reset                      reset the registration to no-commit
-  targets [remove <id>]      list or forget managed devices
-  managers [remove <fp>]     list or remove accepted manager keys
+  status                          show daemon status
+  devices                         list discovered devices
+  info <device>                   show one device
+  ssh [-c CMD] <device>           open a session, or run one command
+  jobs [--json]                   list jobs
+  job [--error] <job>             show a job, or only its error
+  confirm <job>                   confirm a pending deployment
+  cancel <job>                    cancel a job
+  register <device> --flake URL   register a flake on a device
+  unregister <device>             remove a device registration
+  deploy <device> --flake URL     install or deploy a different flake
+  update <device>                 update from the registered flake
+  publish --remote URL            publish a no-commit device to a new remote
+  reset                           reset the registration to no-commit
+  targets [remove <device>]       list or forget managed devices
+  managers [remove <fingerprint>] list or remove accepted manager keys
   build-iso [--source URL] [--output PATH]
-                             build a deploytarget ISO out-link
-  pair start <id>            start a one-way pairing as the manager
-  pair pending               list pending pairing requests
-  pair confirm <id> <code>   confirm pairing on this device
-  key list                   list the management keys held here
-  key select <fingerprint>   choose the pairing and ISO key
-  key rotate                 create and select a new management key
-  key redeploy <id>...       install the selected key and drop the others
-  key share                  start a key share and print the one-time secret
-  key receive <host> <secret> import a shared management key
-  panic                      revoke all management privileges (remove every manager key)
+                                  build a deploy target ISO out-link
+  pair start <device>             start a one-way pairing as the manager
+  pair pending                    list pending pairing requests
+  pair confirm <device> <code>    confirm pairing on this device
+  key list                        list the management keys held here
+  key select <fingerprint>        choose the pairing and ISO key
+  key rotate                      create and select a new management key
+  key redeploy <device>...        install the selected key and drop the others
+  key share                       start a key share and print the one-time secret
+  key receive <device> <secret>   import a shared management key
+  panic                           revoke all management privileges
+
+A device is a hostname, a short id or a fingerprint.
 
 With no command, nixconnect opens the TUI.`)
 }
@@ -153,7 +154,7 @@ func ssh(ctx context.Context, client *httpapi.Client, args []string) error {
 	}
 	target := set.Args()
 	if len(target) != 1 {
-		return errors.New("nixconnect: ssh [-c command] requires a device id")
+		return errors.New("nixconnect: ssh requires a device")
 	}
 	info, err := client.SSH(ctx, target[0])
 	if err != nil {
@@ -242,13 +243,22 @@ func job(ctx context.Context, client *httpapi.Client, args []string) error {
 			fmt.Println("no error")
 			return nil
 		}
-		fmt.Print(job.Error)
-		if !strings.HasSuffix(job.Error, "\n") {
+		message := httpapi.CleanError(job.Error)
+		fmt.Print(message)
+		if !strings.HasSuffix(message, "\n") {
 			fmt.Println()
 		}
 		return nil
 	}
 	return printJSON(job)
+}
+
+// Message returns an error without internal package prefixes.
+func Message(err error) string {
+	if err == nil {
+		return ""
+	}
+	return httpapi.CleanError(err.Error())
 }
 
 func confirm(ctx context.Context, client *httpapi.Client, args []string) error {

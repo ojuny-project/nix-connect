@@ -7,12 +7,12 @@ holds a management key, and exposes SSH, device information, flake installation,
 deploy-rs updates and flake registration. It ships a daemon, a CLI with a TUI
 (`nixconnect`, alias `ncon`) and a GTK4 client.
 
-Status: the daemon, CLI, TUI, GTK4 client, deploy and update flows, one-way
-pairing, multi-key selection, rotation, re-deploy, revoking all management
-privileges, key sharing, publish and
-the deploytarget ISO are implemented. The local control socket identifies callers
-by UID, but the daemon runs as root and the design's service-user split is open.
-The governing design is [docs/design.md](docs/design.md). The delivery plan is
+Status: the daemon, CLI, TUI and GTK4 client, the install, deploy and update
+flows, pairing, multi-key selection, rotation, key re-deploy, revocation, key
+sharing, publish and the deploy target ISO are implemented. The local control
+socket is restricted by group membership; per-UID authorization and the
+service-user split are open. The governing design is
+[docs/design.md](docs/design.md). The delivery plan is
 [docs/implementation-plan.md](docs/implementation-plan.md).
 
 ## Components

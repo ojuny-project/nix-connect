@@ -1,6 +1,7 @@
 # nix-connect design
 
-Status: design complete. Not implemented.
+Status: implemented. Section 24 lists the binding limitations and
+docs/implementation-plan.md tracks the remaining work.
 
 This document is the governing design. Code, tests and user documentation follow
 it. A change that contradicts a limitation in section 24 is rejected unless this

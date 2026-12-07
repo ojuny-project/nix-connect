@@ -30,6 +30,7 @@ const errorPreviewLimit = 1200
 // a GtkLabel freezes the window, so the UI shows a bounded tail and writes the
 // complete text only when the operator asks for it.
 func errorPreview(message string) string {
+	message = httpapi.CleanError(message)
 	if len(message) <= errorPreviewLimit {
 		return message
 	}

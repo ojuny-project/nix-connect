@@ -313,7 +313,7 @@ func (a *App) buildActions() gtk.Widgetter {
 	}))
 	groups.Append(a.actionGroup("System", []actionEntry{
 		{"jobs", "view-list-symbolic", "_Jobs", "Show jobs, phases and confirmation deadlines (Ctrl+J)", a.openJobs},
-		{"iso", "media-optical-symbolic", "Build _ISO", "Build the deploytarget ISO out-link (Ctrl+I)", a.buildISO},
+		{"iso", "media-optical-symbolic", "Build _ISO", "Build the deploy target ISO out-link (Ctrl+I)", a.buildISO},
 		{"redeploy", "emblem-system-symbolic", "Re-deploy _keys", "Install the selected key on every selected device and remove the others", a.redeployKeys},
 		{"rotate", "emblem-system-symbolic", "R_otate key", "Create and select a new management key; old keys are kept", a.rotate},
 		{"panic", "process-stop-symbolic", "Re_voke all management privileges", "Remove every manager key from this device", a.panic},
@@ -753,7 +753,7 @@ func (a *App) setMessage(text string) {
 }
 
 func (a *App) setError(err error) {
-	a.showBanner(err.Error(), true)
+	a.showBanner(httpapi.CleanError(err.Error()), true)
 }
 
 func (a *App) hideBanner() {
@@ -847,8 +847,8 @@ func (a *App) update() {
 		a.showBanner("Select a device first.", true)
 		return
 	}
-	a.formDialog("Update", "Update evaluates the registered flake and activates the new generation on every selected device. Magic rollback applies. The consent password is the target account's sudo password and is never stored.", []formField{
-		{"Password", "", true, false, "Sudo password for the registered target account, used only for the consent gate."},
+	a.formDialog("Update", "Update each selected device from its registered flake. Confirmation still applies.", []formField{
+		{"Password", "", true, false, "Sudo password for the target account, if the consent gate asks for one."},
 	}, func(values []string) error {
 		a.forEachSelected(func(device httpapi.Device) error {
 			ctx, cancel := a.withTimeout(30)
@@ -866,12 +866,12 @@ func (a *App) register() {
 		return
 	}
 	repository, branch, host, account := registrationDefaults(device, a.model.Status)
-	a.formDialog("Register", "Registering tells nix-connect which flake, branch and host attribute manage the selected devices. Account is the login account on the target. Password is that account's sudo password, used only for the consent gate and never stored.", []formField{
+	a.formDialog("Register", "Point the selected devices at a flake, branch and host.", []formField{
 		{"Flake URL", repository, false, true, "Git URL of the flake, or path:/home/den/repos/nix-flake for a local Ojuny flake."},
 		{"Branch", branch, false, true, "Git branch to evaluate."},
 		{"Hostname", host, false, true, "nixosConfigurations.<hostname> in the flake."},
-		{"Account", account, false, false, "Login account on the target, used for SSH and consent."},
-		{"Password", "", true, false, "Sudo password for that account. Used only for this consent check."},
+		{"Account", account, false, false, "Login account on the target, also used for consent."},
+		{"Password", "", true, false, "Sudo password for that account, used for this consent check only."},
 	}, func(values []string) error {
 		a.forEachSelected(func(device httpapi.Device) error {
 			ctx, cancel := a.withTimeout(30)
@@ -894,8 +894,8 @@ func (a *App) unregister() {
 		a.showBanner("Select a device first.", true)
 		return
 	}
-	a.formDialog("Unregister", "Unregister removes the registration record from every selected device. Each device keeps running its current system but can no longer be updated until it is registered again.", []formField{
-		{"Password", "", true, false, "Sudo password for the target account, used only for the consent gate."},
+	a.formDialog("Unregister", "Remove the registration from each selected device. The running system stays; updates stop.", []formField{
+		{"Password", "", true, false, "Sudo password for the target account, if the consent gate asks for one."},
 	}, func(values []string) error {
 		a.forEachSelected(func(device httpapi.Device) error {
 			ctx, cancel := a.withTimeout(30)
@@ -907,7 +907,7 @@ func (a *App) unregister() {
 }
 
 func (a *App) publish() {
-	a.formDialog("Publish", "Publish creates a new remote from this no-commit device and moves the registration to it. The local flake is pushed to the new remote before the registration changes.", []formField{
+	a.formDialog("Publish", "Create an empty remote and move this no-commit device's registration to it.", []formField{
 		{"New remote", "", false, true, "Git URL of the new remote repository."},
 		{"Branch", "main", false, true, "Branch to push and register."},
 		{"Password", "", true, false, "Sudo password for the configured account, used only for consent."},
@@ -975,7 +975,7 @@ func (a *App) pair() {
 	}
 	a.pairResponse = &response
 	a.pairTarget = device.ID
-	a.messageDialog("Pairing", fmt.Sprintf("Code %s for %s.\n\nThis device becomes the manager. On the target, open Trust and confirm the pending pairing with this code, then choose Pair again here.\n\nThe target gains no authority over this device.", response.Code, fallback(device.Hostname, device.ID)))
+	a.messageDialog("Pairing", fmt.Sprintf("Code %s for %s.\n\nOn the target, confirm this code under Trust, then choose Pair again here.", response.Code, fallback(device.Hostname, device.ID)))
 }
 
 func (a *App) share() {
@@ -1001,9 +1001,9 @@ func (a *App) share() {
 }
 
 func (a *App) receive() {
-	a.formDialog("Receive management key", "Import a management key shared by another device. The one-time secret is printed by that device. Compare the code shown on both devices before trusting the imported key.", []formField{
-		{"Sharing device", "", false, true, "Hostname or address of the device that runs key share."},
-		{"Secret", "", true, true, "The one-time sharing secret."},
+	a.formDialog("Receive management key", "Import a management key from another device. Enter the sharing device and the one-time secret it shows.", []formField{
+		{"Sharing device", "", false, true, "Hostname, short id or address of the sharing device."},
+		{"Secret", "", true, true, "One-time secret from that device, valid for five minutes."},
 	}, func(values []string) error {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
@@ -1024,7 +1024,7 @@ func (a *App) redeployKeys() {
 		return
 	}
 	a.confirmDialog("Re-deploy keys", fmt.Sprintf(
-		"Install this device's selected management key on %d devices and remove every other manager key? Each device keeps its own key. This is non-interactive and runs in list order.",
+		"Install this device's selected management key on %d devices and remove every other manager key?",
 		len(devices),
 	), func() {
 		a.forEachSelected(func(device httpapi.Device) error {
@@ -1036,7 +1036,7 @@ func (a *App) redeployKeys() {
 }
 
 func (a *App) rotate() {
-	a.confirmDialog("Rotate management key", "Create a new management key and select it? The old key is kept, so targets keep working until you re-deploy keys. Existing ISOs remain valid only with the old key until you build a new one.", func() {
+	a.confirmDialog("Rotate management key", "Create and select a new management key? Targets keep working until you re-deploy keys.", func() {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
 		fingerprint, err := a.client.RotateKey(ctx)
@@ -1050,7 +1050,7 @@ func (a *App) rotate() {
 }
 
 func (a *App) panic() {
-	a.confirmDialog("Revoke all management privileges", "Remove every manager key from this device, keeping only this device's own keys? Polkit asks for authorization. This cannot be undone remotely: the device must be paired again from a management key.", func() {
+	a.confirmDialog("Revoke all management privileges", "Remove every manager key from this device? Polkit asks for authorization and the device must then be paired again.", func() {
 		ctx, cancel := a.withTimeout(60)
 		defer cancel()
 		if err := a.client.Panic(ctx); err != nil {
@@ -1063,7 +1063,7 @@ func (a *App) panic() {
 }
 
 func (a *App) reset() {
-	a.confirmDialog("Reset registration", "Reset the registration to no-commit with updates disabled?", func() {
+	a.confirmDialog("Reset registration", "Reset the registration to no-commit and disable updates?", func() {
 		ctx, cancel := a.withTimeout(30)
 		defer cancel()
 		if err := a.client.ResetRegistration(ctx); err != nil {
@@ -1083,9 +1083,9 @@ func (a *App) buildISO() {
 		a.setError(err)
 		return
 	}
-	a.formDialog("Build deploytarget ISO", "Build the deploytarget ISO from this device. The template source is stored on this device and can be changed without rebuilding. The selected management public key is compiled into the image. The out-link points to a directory containing iso/<image>.iso; the daemon does not copy the image. A leading ~ is expanded to your home directory.", []formField{
-		{"Template source", source, false, true, "Git flake URL of the deploytarget ISO template. It must expose nixosConfigurations.deploytarget."},
-		{"Output link", "deploy-target-iso", false, true, "Path of the Nix out-link, for example /home/den/deploy-target-iso or ~/deploy-target-iso."},
+	a.formDialog("Build deploy target ISO", "Build the deploy target ISO from this device. The selected management key is compiled in; the result is an out-link directory containing iso/<image>.iso.", []formField{
+		{"Template source", source, false, true, "Git flake URL of the deploy target ISO template. It must expose nixosConfigurations.deploytarget."},
+		{"Output link", "deploy-target-iso", false, true, "Path of the Nix out-link, for example ~/deploy-target-iso."},
 	}, func(values []string) error {
 		source := strings.TrimSpace(values[0])
 		destination, err := isoOutputPath(values[1])
