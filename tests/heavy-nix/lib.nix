@@ -85,6 +85,12 @@ let
     ++ (if lib.isList extra then extra else [ extra ]);
   };
 
+  waitForDaemon = node: ''
+    ${node}.wait_for_unit("nix-connect.service")
+    ${node}.wait_until_succeeds("test -S /run/nix-connect/control.sock", timeout=30)
+    ${node}.wait_for_open_port(5060)
+  '';
+
   test =
     id: nodes: script:
     pkgs.testers.nixosTest {
@@ -138,6 +144,7 @@ in
     nodeWith
     rawNode
     liveNode
+    waitForDaemon
     test
     single
     singleRaw

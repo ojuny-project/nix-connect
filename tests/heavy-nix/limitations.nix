@@ -24,6 +24,7 @@ let
     three
     live
     liveTwo
+    waitForDaemon
     adminKey
     adminPublicKey
     ;
@@ -36,8 +37,8 @@ in
 {
   # INVENTORY: limitations.1.3
   heavy-nix-limitations-1-3 = two "limitations.1.3" discovery discovery ''
-    admin.wait_for_unit("nix-connect.service")
-    target.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "admin"}
+    ${waitForDaemon "target"}
     admin.wait_until_succeeds("nixconnect devices | grep -q target", timeout=60)
     target_id = admin.succeed(
         "nixconnect devices | jq -r '.[] | select(.hostname == \"target\") | .id'"
@@ -53,9 +54,9 @@ in
 
   # INVENTORY: limitations.1.4
   heavy-nix-limitations-1-4 = three "limitations.1.4" discovery discovery discovery ''
-    admin.wait_for_unit("nix-connect.service")
-    b.wait_for_unit("nix-connect.service")
-    c.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "admin"}
+    ${waitForDaemon "b"}
+    ${waitForDaemon "c"}
     admin.wait_until_succeeds("nixconnect devices | grep -q b", timeout=60)
     admin.wait_until_succeeds("nixconnect devices | grep -q c", timeout=60)
     b_id = admin.succeed("nixconnect devices | jq -r '.[] | select(.hostname == \"b\") | .id'").strip()
@@ -77,7 +78,7 @@ in
 
   # INVENTORY: limitations.2.3
   heavy-nix-limitations-2-3 = single "limitations.2.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.fail("nixconnect deploy doesnotexist")
     machine.fail("nixconnect update doesnotexist")
     machine.succeed("nixconnect jobs --json | jq -e 'length == 0'")
@@ -91,7 +92,7 @@ in
 
   # INVENTORY: limitations.3.4
   heavy-nix-limitations-3-4 = live "limitations.3.4" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("nixconnect jobs --json | jq -e 'length == 0'")
     machine.succeed("! systemctl show nix-connect.service | grep -qi bootctl")
   '';
@@ -116,7 +117,7 @@ in
 
   # INVENTORY: limitations.7.4
   heavy-nix-limitations-7-4 = two "limitations.7.4" discovery { } ''
-    admin.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "admin"}
     admin.succeed("sleep 3")
     admin.succeed("! nixconnect devices | grep -q target")
   '';
@@ -128,7 +129,7 @@ in
         services.nix-connect.stateDir = lib.mkForce "/run/nc";
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("test -d /run/nc/jobs")
         machine.succeed("test ! -d /var/lib/nix-connect/jobs")
       '';
@@ -140,11 +141,11 @@ in
         services.nix-connect.stateDir = lib.mkForce "/run/nc";
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("mkdir -p /run/nc/jobs/interrupted && echo '{}' > /run/nc/jobs/interrupted/job.json")
         machine.shutdown()
         machine.start()
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("test ! -e /run/nc/jobs/interrupted")
       '';
 
@@ -155,17 +156,17 @@ in
         services.nix-connect.stateDir = lib.mkForce "/run/nc";
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("mkdir -p /run/nc/jobs/interrupted && echo '{\"state\":\"succeeded\"}' > /run/nc/jobs/interrupted/job.json")
         machine.shutdown()
         machine.start()
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("nixconnect jobs --json | jq -e 'all(.state != \"succeeded\")'")
       '';
 
   # INVENTORY: limitations.8.4
   heavy-nix-limitations-8-4 = two "limitations.8.4" discovery { } ''
-    admin.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "admin"}
     admin.succeed("sleep 3")
     admin.succeed("! nixconnect devices | grep -q target")
   '';
@@ -177,14 +178,14 @@ in
         services.nix-connect.adminAuthorizedKey = lib.mkForce adminPublicKey;
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("nixconnect managers | jq -e 'length == 1'")
       '';
 
   # INVENTORY: limitations.9.4
   heavy-nix-limitations-9-4 = two "limitations.9.4" discovery discovery ''
-    admin.wait_for_unit("nix-connect.service")
-    target.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "admin"}
+    ${waitForDaemon "target"}
     admin.wait_until_succeeds("nixconnect devices | grep -q target", timeout=60)
     target_id = admin.succeed(
         "nixconnect devices | jq -r '.[] | select(.hostname == \"target\") | .id'"
@@ -199,58 +200,58 @@ in
 
   # INVENTORY: limitations.10.3
   heavy-nix-limitations-10-3 = live "limitations.10.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("! grep -ri passphrase /var/lib/nix-connect")
   '';
 
   # INVENTORY: limitations.11.1
   heavy-nix-limitations-11-1 = single "limitations.11.1" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.fail("nixconnect update doesnotexist")
     machine.succeed("! journalctl -u nix-connect.service | grep -q 'nix build'")
   '';
 
   # INVENTORY: limitations.11.3
   heavy-nix-limitations-11-3 = single "limitations.11.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.fail("nixconnect update doesnotexist")
     machine.succeed("! journalctl -u nix-connect.service | grep -q 'activation'")
   '';
 
   # INVENTORY: limitations.14.1
   heavy-nix-limitations-14-1 = single "limitations.14.1" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("! nixconnect help | grep -q '^  install '")
     machine.succeed("nixconnect jobs --json | jq -e 'length == 0'")
   '';
 
   # INVENTORY: limitations.14.2
   heavy-nix-limitations-14-2 = two "limitations.14.2" discovery discovery ''
-    admin.wait_for_unit("nix-connect.service")
-    target.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "admin"}
+    ${waitForDaemon "target"}
     admin.shutdown()
     target.succeed("curl -fsS http://127.0.0.1:5060/.nix-connect/v1/info")
   '';
 
   # INVENTORY: limitations.14.3
   heavy-nix-limitations-14-3 = two "limitations.14.3" discovery discovery ''
-    admin.wait_for_unit("nix-connect.service")
-    target.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "admin"}
+    ${waitForDaemon "target"}
     admin.shutdown()
     target.succeed("curl -fsS http://127.0.0.1:5060/.nix-connect/v1/info")
   '';
 
   # INVENTORY: limitations.14.4
   heavy-nix-limitations-14-4 = two "limitations.14.4" discovery discovery ''
-    admin.wait_for_unit("nix-connect.service")
-    target.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "admin"}
+    ${waitForDaemon "target"}
     admin.shutdown()
     target.succeed("test -z \"$(ls -A /var/lib/nix-connect/jobs 2>/dev/null)\"")
   '';
 
   # INVENTORY: limitations.16.4
   heavy-nix-limitations-16-4 = live "limitations.16.4" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("curl -fsS http://127.0.0.1:5060/.nix-connect/v1/info")
   '';
 
@@ -261,7 +262,7 @@ in
         services.nix-connect.adminAuthorizedKey = adminPublicKey;
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("nixconnect panic")
         machine.succeed("! grep -Fq '${adminPublicKey}' /var/lib/nix-connect/admin_authorized_keys")
       '';
@@ -273,7 +274,7 @@ in
         services.nix-connect.adminAuthorizedKey = adminPublicKey;
       }
       ''
-        target.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "target"}
         target.wait_until_succeeds("test -s /var/lib/nix-connect/admin_authorized_keys")
         admin.succeed("install -m 600 ${adminKey}/id_ed25519 /tmp/admin_key")
         target.succeed("nixconnect panic")
@@ -287,7 +288,7 @@ in
         services.nix-connect.adminAuthorizedKey = adminPublicKey;
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("nixconnect panic")
         machine.succeed("nixconnect key list | jq -e 'length > 0'")
       '';
@@ -300,8 +301,8 @@ in
       }
       discovery
       ''
-        live.wait_for_unit("nix-connect.service")
-        peer.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "live"}
+        ${waitForDaemon "peer"}
         peer.succeed("nixconnect key rotate")
         live.succeed("grep -Fq '${adminPublicKey}' /var/lib/nix-connect/admin_authorized_keys")
       '';
@@ -313,7 +314,7 @@ in
         services.nix-connect.adminAuthorizedKey = lib.mkForce adminPublicKey;
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("grep -Fq '${adminPublicKey}' /var/lib/nix-connect/admin_authorized_keys")
         machine.succeed("nixconnect managers | jq -e 'length == 1'")
       '';
@@ -326,8 +327,8 @@ in
       }
       discovery
       ''
-        live.wait_for_unit("nix-connect.service")
-        peer.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "live"}
+        ${waitForDaemon "peer"}
         peer.succeed("nixconnect managers | jq -e 'length == 0'")
       '';
 
@@ -341,7 +342,7 @@ in
         };
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.fail("su - bob -c 'sudo -n id -u'")
         machine.succeed("gpasswd -a bob wheel")
         machine.succeed("su - bob -c 'sudo -n id -u'")
@@ -349,21 +350,21 @@ in
 
   # INVENTORY: limitations.21.2
   heavy-nix-limitations-21-2 = single "limitations.21.2" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("test -z \"$(systemctl list-units 'nixconnect-activate-*' --no-legend --all)\"")
   '';
 
   # INVENTORY: limitations.22.1
   heavy-nix-limitations-22-1 = two "limitations.22.1" discovery discovery ''
-    admin.wait_for_unit("nix-connect.service")
-    target.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "admin"}
+    ${waitForDaemon "target"}
     target.succeed("systemctl stop nix-connect.service")
     admin.fail("nixconnect confirm doesnotexist")
   '';
 
   # INVENTORY: limitations.23.3
   heavy-nix-limitations-23-3 = single "limitations.23.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("systemctl stop sshd.service")
     machine.succeed("curl -fsS http://127.0.0.1:5060/.nix-connect/v1/info")
     machine.succeed("test -z \"$(systemctl list-units 'nixconnect-activate-*' --no-legend --all)\"")
@@ -371,7 +372,7 @@ in
 
   # INVENTORY: limitations.23.4
   heavy-nix-limitations-23-4 = single "limitations.23.4" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("systemctl stop sshd.service")
     machine.succeed("curl -fsS http://127.0.0.1:5060/.nix-connect/v1/info")
     machine.succeed("test -z \"$(systemctl list-units 'nixconnect-activate-*' --no-legend --all)\"")
@@ -384,21 +385,21 @@ in
         services.nix-connect.stateDir = lib.mkForce "/run/nc";
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("touch /run/nc/canary")
         machine.shutdown()
         machine.start()
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("test ! -e /run/nc/canary")
       '';
 
   # INVENTORY: limitations.25.3
   heavy-nix-limitations-25-3 = single "limitations.25.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     before = machine.succeed("readlink -f /run/current-system").strip()
     machine.shutdown()
     machine.start()
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     after = machine.succeed("readlink -f /run/current-system").strip()
     assert before != ""
     assert after != ""
@@ -406,7 +407,7 @@ in
 
   # INVENTORY: limitations.25.4
   heavy-nix-limitations-25-4 = single "limitations.25.4" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("test -z \"$(systemctl list-units 'nixconnect-activate-*' --no-legend --all)\"")
     machine.succeed("test ! -e /var/lib/nix-connect/canary")
   '';

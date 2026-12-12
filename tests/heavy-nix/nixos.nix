@@ -20,6 +20,7 @@ let
   inherit (h)
     single
     two
+    waitForDaemon
     adminPublicKey
     ;
   discovery = {
@@ -31,8 +32,7 @@ in
 {
   # INVENTORY: nixos.1.6
   heavy-nix-nixos-1-6 = single "nixos.1.6" { } ''
-    machine.wait_for_unit("nix-connect.service")
-    machine.wait_for_open_port(5060)
+    ${waitForDaemon "machine"}
     machine.succeed("curl -fsS http://127.0.0.1:5060/.nix-connect/v1/info")
   '';
 
@@ -43,7 +43,7 @@ in
         services.nix-connect.adminAuthorizedKey = adminPublicKey;
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         mode = machine.succeed("stat -c %a /var/lib/nix-connect/admin_authorized_keys").strip()
         assert mode == "644"
       '';
@@ -55,10 +55,10 @@ in
         services.nix-connect.adminAuthorizedKey = adminPublicKey;
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         before = machine.succeed("grep -c '^ssh-' /var/lib/nix-connect/admin_authorized_keys").strip()
         machine.succeed("systemctl restart nix-connect.service")
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         after = machine.succeed("grep -c '^ssh-' /var/lib/nix-connect/admin_authorized_keys").strip()
         assert before == after == "1"
       '';
@@ -70,7 +70,7 @@ in
         services.nix-connect.adminAuthorizedKey = adminPublicKey;
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("systemctl stop nix-connect.service")
         machine.succeed("echo 'not json' > /var/lib/nix-connect/trust.json")
         machine.succeed("systemctl start nix-connect.service || true")
@@ -93,28 +93,27 @@ in
 
   # INVENTORY: nixos.3.1
   heavy-nix-nixos-3-1 = single "nixos.3.1" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     stat = machine.succeed("stat -c '%U:%G %a' /var/lib/nix-connect").strip()
     assert stat == "root:nix-connect 755"
   '';
 
   # INVENTORY: nixos.3.2
   heavy-nix-nixos-3-2 = single "nixos.3.2" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     assert machine.succeed("stat -c %a /run/nix-connect").strip() == "750"
   '';
 
   # INVENTORY: nixos.3.3
   heavy-nix-nixos-3-3 = single "nixos.3.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("systemctl stop nix-connect.service")
     machine.succeed("test ! -e /run/nix-connect")
   '';
 
   # INVENTORY: nixos.3.4
   heavy-nix-nixos-3-4 = single "nixos.3.4" { } ''
-    machine.wait_for_unit("nix-connect.service")
-    machine.wait_until_succeeds("test -S /run/nix-connect/control.sock")
+    ${waitForDaemon "machine"}
     machine.succeed("! journalctl -u nix-connect.service | grep -qi permission")
   '';
 
@@ -129,17 +128,17 @@ in
         };
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         before = machine.succeed("sha256sum /var/lib/nix-connect/registration.json").strip()
         machine.succeed("systemctl restart nix-connect.service")
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         after = machine.succeed("sha256sum /var/lib/nix-connect/registration.json").strip()
         assert before.split()[0] == after.split()[0]
       '';
 
   # INVENTORY: nixos.4.1
   heavy-nix-nixos-4-1 = single "nixos.4.1" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     pid = machine.succeed("systemctl show -p MainPID --value nix-connect.service").strip()
     machine.succeed("kill -9 " + pid)
     machine.wait_until_succeeds("test $(systemctl show -p MainPID --value nix-connect.service) != " + pid, timeout=30)
@@ -150,7 +149,7 @@ in
 
   # INVENTORY: nixos.4.2
   heavy-nix-nixos-4-2 = single "nixos.4.2" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("systemctl stop nix-connect.service")
     assert machine.succeed("systemctl show -p ActiveState --value nix-connect.service").strip() == "inactive"
     assert machine.succeed("systemctl show -p NRestarts --value nix-connect.service").strip() == "0"
@@ -158,11 +157,10 @@ in
 
   # INVENTORY: nixos.4.3
   heavy-nix-nixos-4-3 = single "nixos.4.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     before = machine.succeed("nixconnect status | jq -r .id").strip()
     machine.succeed("systemctl restart nix-connect.service")
-    machine.wait_for_unit("nix-connect.service")
-    machine.wait_until_succeeds("test -S /run/nix-connect/control.sock")
+    ${waitForDaemon "machine"}
     after = machine.succeed("nixconnect status | jq -r .id").strip()
     assert before == after
   '';
@@ -180,14 +178,13 @@ in
 
   # INVENTORY: nixos.5.1
   heavy-nix-nixos-5-1 = single "nixos.5.1" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("getent group nix-connect")
   '';
 
   # INVENTORY: nixos.5.4
   heavy-nix-nixos-5-4 = single "nixos.5.4" { } ''
-    machine.wait_for_unit("nix-connect.service")
-    machine.wait_until_succeeds("test -S /run/nix-connect/control.sock")
+    ${waitForDaemon "machine"}
     assert machine.succeed("stat -c %G /run/nix-connect/control.sock").strip() == "nix-connect"
   '';
 
@@ -207,8 +204,7 @@ in
         };
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
-        machine.wait_for_file("/run/nix-connect/control.sock")
+        ${waitForDaemon "machine"}
         machine.succeed("sudo -u alice curl -fsS --unix-socket /run/nix-connect/control.sock http://localhost/v1/status")
         machine.fail("sudo -u bob curl -fsS --unix-socket /run/nix-connect/control.sock http://localhost/v1/status")
       '';
@@ -220,18 +216,18 @@ in
         services.nix-connect.adminAuthorizedKey = adminPublicKey;
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         before = machine.succeed("grep -c '^ssh-' /var/lib/nix-connect/admin_authorized_keys").strip()
         machine.succeed("systemctl restart nix-connect.service")
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         after = machine.succeed("grep -c '^ssh-' /var/lib/nix-connect/admin_authorized_keys").strip()
         assert before == after
       '';
 
   # INVENTORY: nixos.8.4
   heavy-nix-nixos-8-4 = two "nixos.8.4" discovery discovery ''
-    admin.wait_for_unit("nix-connect.service")
-    target.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "admin"}
+    ${waitForDaemon "target"}
     admin.wait_until_succeeds("nixconnect devices | grep -q target", timeout=60)
     target_id = admin.succeed(
         "nixconnect devices | jq -r '.[] | select(.hostname == \"target\") | .id'"
@@ -247,13 +243,13 @@ in
 
   # INVENTORY: nixos.9.3
   heavy-nix-nixos-9-3 = single "nixos.9.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("echo secret | pamtester nixconnect nixos authenticate")
   '';
 
   # INVENTORY: nixos.9.4
   heavy-nix-nixos-9-4 = single "nixos.9.4" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.fail("echo wrong | pamtester nixconnect nixos authenticate")
   '';
 }

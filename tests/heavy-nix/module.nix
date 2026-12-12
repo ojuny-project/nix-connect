@@ -20,6 +20,7 @@ let
   inherit (h)
     single
     two
+    waitForDaemon
     adminKey
     adminPublicKey
     ;
@@ -32,8 +33,7 @@ in
         services.nix-connect.stateDir = "/srv/nc";
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
-        machine.wait_for_open_port(5060)
+        ${waitForDaemon "machine"}
         assert machine.succeed("systemctl is-active nix-connect.service").strip() == "active"
         machine.succeed("test -f /srv/nc/config.json")
       '';
@@ -45,7 +45,7 @@ in
         services.nix-connect.pamService = "custom-pam";
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         machine.succeed("echo secret | pamtester custom-pam nixos authenticate")
       '';
 
@@ -56,9 +56,8 @@ in
         services.nix-connect.openFirewall = false;
       }
       ''
-        admin.wait_for_unit("nix-connect.service")
-        target.wait_for_unit("nix-connect.service")
-        target.wait_for_open_port(5060)
+        ${waitForDaemon "admin"}
+        ${waitForDaemon "target"}
         admin.fail("curl --max-time 2 -fsS http://target:5060/.nix-connect/v1/info")
       '';
 
@@ -69,11 +68,11 @@ in
         services.nix-connect.adminAuthorizedKey = adminPublicKey;
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         before = machine.succeed("sha256sum /var/lib/nix-connect/admin_authorized_keys").strip()
         machine.shutdown()
         machine.start()
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         after = machine.succeed("sha256sum /var/lib/nix-connect/admin_authorized_keys").strip()
         assert before.split()[0] == after.split()[0]
       '';
@@ -85,7 +84,7 @@ in
         services.nix-connect.adminAuthorizedKey = adminPublicKey;
       }
       ''
-        target.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "target"}
         target.wait_until_succeeds("test -s /var/lib/nix-connect/admin_authorized_keys")
         target.wait_for_unit("sshd.service")
         target.wait_for_open_port(22)

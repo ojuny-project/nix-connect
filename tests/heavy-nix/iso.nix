@@ -20,6 +20,7 @@ let
   inherit (h)
     live
     liveTwo
+    waitForDaemon
     adminKey
     ;
   discovery = {
@@ -41,50 +42,49 @@ in
 
   # INVENTORY: iso.1.4
   heavy-nix-iso-1-4 = live "iso.1.4" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("systemctl cat nix-connect.service | grep -q nixconnect-daemon")
   '';
 
   # INVENTORY: iso.2.1
   heavy-nix-iso-2-1 = liveTwo "iso.2.1" { } discovery ''
-    live.wait_for_unit("nix-connect.service")
-    peer.wait_for_unit("nix-connect.service")
-    peer.wait_for_open_port(5060)
+    ${waitForDaemon "live"}
+    ${waitForDaemon "peer"}
     peer.succeed("curl -fsS http://deploy-target:5060/.nix-connect/v1/info | grep -q 'kind=live'")
   '';
 
   # INVENTORY: iso.2.2
   heavy-nix-iso-2-2 = liveTwo "iso.2.2" liveDiscovery discovery ''
-    live.wait_for_unit("nix-connect.service")
-    peer.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "live"}
+    ${waitForDaemon "peer"}
     peer.wait_until_succeeds("nixconnect devices | grep -q deploy-target", timeout=90)
   '';
 
   # INVENTORY: iso.2.5
   heavy-nix-iso-2-5 = liveTwo "iso.2.5" { } { } ''
-    live.wait_for_unit("nix-connect.service")
-    peer.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "live"}
+    ${waitForDaemon "peer"}
     peer.succeed("nc -z -w 2 deploy-target 5060")
     peer.succeed("nc -z -w 2 deploy-target 5061")
   '';
 
   # INVENTORY: iso.3.3
   heavy-nix-iso-3-3 = liveTwo "iso.3.3" { } { } ''
-    live.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "live"}
     peer.wait_for_open_port(22)
     peer.fail("sshpass -p x ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@deploy-target true")
   '';
 
   # INVENTORY: iso.3.4
   heavy-nix-iso-3-4 = liveTwo "iso.3.4" { } { } ''
-    live.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "live"}
     peer.succeed("install -m 600 ${adminKey}/id_ed25519 /tmp/unrelated_key")
     peer.fail("ssh -i /tmp/unrelated_key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@deploy-target true")
   '';
 
   # INVENTORY: iso.3.5
   heavy-nix-iso-3-5 = liveTwo "iso.3.5" { } { } ''
-    live.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "live"}
     live.wait_for_unit("sshd.service")
     live.wait_for_open_port(22)
     peer.wait_for_unit("network-online.target")
@@ -93,7 +93,7 @@ in
 
   # INVENTORY: iso.4.2
   heavy-nix-iso-4-2 = live "iso.4.2" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("command -v nmtui")
   '';
 
@@ -126,32 +126,32 @@ in
 
   # INVENTORY: iso.5.4
   heavy-nix-iso-5-4 = live "iso.5.4" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     assert machine.succeed("su - nixos -c 'sudo -n id -u'").strip() == "0"
   '';
 
   # INVENTORY: iso.6.3
   heavy-nix-iso-6-3 = live "iso.6.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("su - nixos -c 'sudo true'")
   '';
 
   # INVENTORY: iso.8.2
   heavy-nix-iso-8-2 = live "iso.8.2" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("test ! -e /var/lib/nix-connect/trust.json")
   '';
 
   # INVENTORY: iso.8.3
   heavy-nix-iso-8-3 = live "iso.8.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.succeed("! grep -rq '^ssh-' /etc/ssh/authorized_keys.d 2>/dev/null")
   '';
 
   # INVENTORY: iso.8.4
   heavy-nix-iso-8-4 = liveTwo "iso.8.4" liveDiscovery discovery ''
-    live.wait_for_unit("nix-connect.service")
-    peer.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "live"}
+    ${waitForDaemon "peer"}
     peer.wait_until_succeeds("nixconnect devices | grep -q deploy-target", timeout=90)
     live_id = peer.succeed(
         "nixconnect devices | jq -r '.[] | select(.hostname == \"deploy-target\") | .id'"
@@ -173,24 +173,24 @@ in
         services.nix-connect.stateDir = lib.mkForce "/run/nc-live";
       }
       ''
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         before = machine.succeed("nixconnect status | jq -r .id").strip()
         machine.shutdown()
         machine.start()
-        machine.wait_for_unit("nix-connect.service")
+        ${waitForDaemon "machine"}
         after = machine.succeed("nixconnect status | jq -r .id").strip()
         assert before != after
       '';
 
   # INVENTORY: iso.9.1
   heavy-nix-iso-9-1 = live "iso.9.1" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.fail("command -v disko")
   '';
 
   # INVENTORY: iso.9.3
   heavy-nix-iso-9-3 = live "iso.9.3" { } ''
-    machine.wait_for_unit("nix-connect.service")
+    ${waitForDaemon "machine"}
     machine.fail("nixconnect deploy doesnotexist")
     machine.succeed("! journalctl -u nix-connect.service | grep -qi disko")
   '';

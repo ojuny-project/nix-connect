@@ -47,7 +47,8 @@ in
 
   # INVENTORY: nixos.1.4
   light-nix-nixos-1-4 = check "nixos.1.4" (
-    d.services.nix-connect.package.outPath == h.packages.nixconnect-daemon.outPath
+    d.services.nix-connect.package.outPath
+    == self.packages.${d.system.build.toplevel.system}.nixconnect-daemon.outPath
     && h.has "/bin/nixconnect-daemon" (execStartOf d)
     && h.has "--state-dir /var/lib/nix-connect" (execStartOf d)
   );
