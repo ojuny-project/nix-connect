@@ -276,10 +276,13 @@ in
       extraGroups = [ "nix-connect" ];
     });
 
-    services.openssh.authorizedKeysFiles = lib.optional (cfg.adminAuthorizedKeyFile != "") cfg.adminAuthorizedKeyFile;
+    services.openssh = {
+      enable = true;
+      authorizedKeysFiles = lib.optional (cfg.adminAuthorizedKeyFile != "") cfg.adminAuthorizedKeyFile;
+    };
 
     networking.firewall = lib.mkIf cfg.openFirewall {
-      allowedTCPPorts = [ cfg.infoPort cfg.controlPort ];
+      allowedTCPPorts = [ cfg.infoPort cfg.controlPort cfg.sshPort ];
     };
 
     security.pam.services.${cfg.pamService} = { };

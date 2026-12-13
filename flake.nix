@@ -167,6 +167,14 @@
           nixconnect = packages.nixconnect;
           nixconnect-gui = packages.nixconnect-gui;
           unit-tests = packages.nixconnect-tests;
+          monitor-tests = pkgs.runCommand "nixconnect-monitor-tests" {
+            nativeBuildInputs = [ pkgs.python3 ];
+          } ''
+            cp -r ${./monitor} $TMPDIR/monitor
+            cd $TMPDIR/monitor
+            python3 -m unittest -v test_nixconnect_monitor
+            touch $out
+          '';
         }
       );
 

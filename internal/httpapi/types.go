@@ -90,6 +90,10 @@ type DeployRequest struct {
 	Encrypt          bool   `json:"encrypt,omitempty"`
 	DiskPassphrase   string `json:"diskPassphrase,omitempty"`
 	ESPSize          string `json:"espSize,omitempty"`
+	HomeMode         string `json:"homeMode,omitempty"`
+	HomeDisk         string `json:"homeDisk,omitempty"`
+	HomePartition    string `json:"homePartition,omitempty"`
+	HomeFileSystem   string `json:"homeFileSystem,omitempty"`
 }
 
 type UpdateRequest struct {

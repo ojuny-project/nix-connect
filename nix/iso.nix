@@ -1,5 +1,6 @@
 { config, lib, pkgs, modulesPath, ... }:
 let
+  packages = import ./packages.nix { inherit pkgs; };
   prepaired =
     if builtins.pathExists ../prepaired.json
     then builtins.fromJSON (builtins.readFile ../prepaired.json)
@@ -19,6 +20,28 @@ in
     discovery.auto = true;
     openFirewall = true;
     adminAuthorizedKey = prepaired.adminAuthorizedKey or "";
+  };
+
+  # A deploy opens a monitor on tty2 while tty1 keeps the autologin console
+  # and the nmtui instructions.
+  systemd.services.nix-connect-monitor = {
+    description = "nix-connect deployment monitor";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "nix-connect.service" ];
+    wants = [ "nix-connect.service" ];
+    conflicts = [ "getty@tty2.service" ];
+    environment.TERM = "linux";
+    serviceConfig = {
+      ExecStart = "${packages.nixconnect-monitor}/bin/nixconnect-monitor";
+      Restart = "always";
+      RestartSec = 1;
+      TTYPath = "/dev/tty2";
+      StandardInput = "tty-force";
+      StandardOutput = "tty";
+      StandardError = "tty";
+      TTYReset = true;
+      TTYVHangup = true;
+    };
   };
 
   # Same LAN cache configuration as the Ojuny discovery ISO variant: the live

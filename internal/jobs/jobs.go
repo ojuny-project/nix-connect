@@ -61,6 +61,7 @@ type Job struct {
 	Rollback        string    `json:"rollback,omitempty"`
 	Error           string    `json:"error,omitempty"`
 	Local           bool      `json:"local,omitempty"`
+	Ojuny           bool      `json:"ojuny,omitempty"`
 	Created         time.Time `json:"created"`
 	Updated         time.Time `json:"updated"`
 }

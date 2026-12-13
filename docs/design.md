@@ -95,6 +95,14 @@ produces.
 - The installation settings mirror the Ojuny installer settings: disk,
   firmware, hostname, account, password or SSH keys, locale, keymap, timezone,
   swap, encryption and encryption passphrase.
+- The optional second-drive `/home` step is part of the same install request.
+  `homeMode` is `none`, `reformat` or `existing`. `reformat` requires a whole
+  disk, creates one GPT partition and formats it as ext4, btrfs, xfs or f2fs.
+  `existing` mounts an ext4, btrfs, xfs or f2fs partition without formatting it.
+  Both modes reject the target disk, the live medium, mounted devices, removable
+  and USB media, the ESP and unsupported filesystems. The home device is mounted
+  at `<root>/home` before `regenerate-hardware`, so the generated module records
+  `fileSystems."/home"`. LUKS is not supported for the home device.
 
 ### 4.4 Secure Boot
 
@@ -200,6 +208,12 @@ GUI launches a terminal emulator with the same parameters.
 - `ncon key redeploy <device>...`
 - `ncon key share`, `ncon key receive <device> <secret>`
 - `ncon panic` (revoke all management privileges)
+
+For an Ojuny live install, `deploy` also accepts `--home-mode none|reformat|existing`,
+`--home-disk DISK` for reformat, `--home-partition PARTITION` for existing, and
+`--home-filesystem ext4|btrfs|xfs|f2fs`. The GTK wizard and the TUI deploy form
+expose the same fields, list only eligible whole disks and supported partitions,
+and show the selection on the summary page.
 
 Every command has a GUI equivalent. Mutating commands require the consent gate,
 and the non-interactive form requires `--yes` where a confirmation would
@@ -591,6 +605,11 @@ requires one.
 `POST /v1/devices/{id}/ssh` returns connection parameters and a short-lived agent
 socket path. It does not proxy the session.
 
+A deploy request carries `homeMode`, `homeDisk`, `homePartition` and
+`homeFileSystem` alongside the existing disk and Ojuny install fields. Empty
+`homeMode` means `none`. The target validates the mode and the selected device
+before it runs `regenerate-hardware`.
+
 `GET /v1/jobs` returns local jobs, jobs this manager started on other devices,
 and the own jobs of every online managed device. `GET /v1/jobs/local` returns
 only the caller's jobs, so aggregation does not recurse.
@@ -648,9 +667,11 @@ This is the live-target path.
 1. The administrator selects a discovered live device and a flake URL, branch
    and host.
 2. The administrator answers the install prompts: disk, firmware, hostname,
-   account, password or SSH keys, locale, keymap, timezone, swap, encryption and
-   encryption passphrase. If the selected flake does not include the nix-connect
-   daemon, the warning from section 15.3 applies before the destructive phase.
+   account, password or SSH keys, locale, keymap, timezone, swap, encryption,
+   encryption passphrase, and the optional second-drive `/home` mode, disk,
+   partition and filesystem. If the selected flake does not include the
+   nix-connect daemon, the warning from section 15.3 applies before the
+   destructive phase.
 3. The administration daemon clones the flake, prepares it if needed, and builds
    the system closure.
 4. The daemon copies the closure to the target over one SSH connection, then
@@ -796,16 +817,22 @@ The flow:
 
 1. Clone the registered URL and branch into a job directory.
 2. Create a git backup ref at the pre-edit HEAD.
-3. Run the template's preparation with the install prompt values.
-4. The preparation writes the target hardware and disko module, the bootloader,
+3. Partition and mount the target root disk. When a second-drive `/home` mode
+   is selected, reformat the whole home disk or mount the existing partition at
+   `<target>/home`, then normalize the primary user directory to `1000:100`
+   with mode `0700`. This happens before hardware generation.
+4. Run the template's preparation with the install prompt values.
+5. The preparation writes the target hardware and disko module, the bootloader,
    the user module with the administrator's public key, the host imports, and
-   `ojuny.network.deploy-rs.enable = true`.
-5. In commit mode, stage only the files the preparation touched, commit with the
+   `ojuny.network.deploy-rs.enable = true`. The mounted `/home` is recorded as
+   `fileSystems."/home"` by the hardware generator.
+6. In commit mode, stage only the files the preparation touched, commit with the
    user's git identity, and push the current branch.
-6. Deploy from the pushed revision in commit mode, or from the local prepared
+7. Deploy from the pushed revision in commit mode, or from the local prepared
    tree in no-commit mode.
-7. The target receives the prepared tree, including its git history, in the home
-   directory at the Ojuny repository path.
+8. The target receives the prepared tree, including its git history, in the home
+   directory at the Ojuny repository path. The home device is unmounted after the
+   install.
 
 The target's local checkout matches what was installed, so local rebuilds and the
 settings GUI work.
@@ -904,6 +931,9 @@ A minimal NixOS live image:
 - DHCP on wired interfaces;
 - NetworkManager for `nmtui` on Wi-Fi;
 - auto-login on tty1 with a message explaining that `nmtui` connects Wi-Fi;
+- a full-screen deploy monitor that switches to tty2 when a live deploy starts,
+  shows the phase and a progress bar, exits on Escape, and uses Ojuny branding
+  only when the deployed flake is an Ojuny template;
 - passwordless sudo for the live account, so the consent gate permits installs;
 - no desktop, no installer, no Ojuny Calamares;
 - disko and nixos-install available for the target-side install;
@@ -1226,6 +1256,15 @@ documented shape rules. The CI gate in section 22.3 enforces it.
 31. Fingerprints contain `/` in their base64 form. Control routes receive them
     URL-escaped; a client that sends a raw fingerprint gets a 404 from the
     router.
+32. The second-drive `/home` step has no LUKS support. An encrypted home
+    partition would need a passphrase prompt and an initrd keyfile design that
+    this step does not define.
+33. vfat and NTFS cannot be used as `/home` because they cannot carry the
+    installed user's POSIX ownership. The step accepts ext4, btrfs, xfs and
+    f2fs only.
+34. An existing `/home` with several top-level user directories and no directory
+    matching the installed user stops the install with a named error instead of
+    guessing which directory owns the account.
 
 ## 25. References
 

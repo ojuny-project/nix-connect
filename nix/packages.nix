@@ -122,6 +122,19 @@ in
     postFixup = wrapRuntime;
   });
 
+  nixconnect-monitor = pkgs.writeShellApplication {
+    name = "nixconnect-monitor";
+    runtimeInputs = [
+      pkgs.python3
+      pkgs.ncurses
+      pkgs.kbd
+    ];
+    text = ''
+      export TERMINFO_DIRS=${pkgs.ncurses}/share/terminfo''${TERMINFO_DIRS:+:$TERMINFO_DIRS}
+      exec ${pkgs.python3}/bin/python3 ${../monitor/nixconnect_monitor.py} "$@"
+    '';
+  };
+
   nixconnect-source = pkgs.runCommand "nixconnect-source" { } ''
     mkdir -p $out
     cp -r ${src}/. $out/

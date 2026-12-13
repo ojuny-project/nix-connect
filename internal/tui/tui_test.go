@@ -161,6 +161,55 @@ func TestFormSubmitWithoutDevice(t *testing.T) {
 	}
 }
 
+func TestDeployFormHomeChoices(t *testing.T) {
+	form := newDeployForm(httpapi.Device{Kind: "live", Hostname: "peer"}, httpapi.Status{})
+	if form.values[deployHomeMode] != "none" || form.values[deployHomeFileSystem] != "ext4" {
+		t.Fatalf("unexpected home defaults: %+v", form.values)
+	}
+	form.applyTarget(httpapi.TargetInfo{
+		Firmware: "efi",
+		Disks: []httpapi.Disk{
+			{
+				Path: "/dev/sda",
+				Type: "disk",
+				Size: 512 << 30,
+				Children: []httpapi.Disk{
+					{Path: "/dev/sda1", Type: "part", FileSystem: "ext4", Size: 100 << 30},
+				},
+			},
+			{
+				Path: "/dev/sdb",
+				Type: "disk",
+				Size: 512 << 30,
+				Children: []httpapi.Disk{
+					{Path: "/dev/sdb1", Type: "part", FileSystem: "btrfs", Size: 100 << 30},
+					{Path: "/dev/sdb2", Type: "part", FileSystem: "vfat", Size: 1 << 30},
+				},
+			},
+			{Path: "/dev/sdc", Type: "disk", Size: 32 << 30, Transport: "usb"},
+		},
+	})
+	if form.values[deployDisk] != "/dev/sda" {
+		t.Fatalf("unexpected deploy disk %q", form.values[deployDisk])
+	}
+	homeDisks := form.choices[deployHomeDisk]
+	if len(homeDisks) != 1 || homeDisks[0].value != "/dev/sdb" {
+		t.Fatalf("unexpected home disks %+v", homeDisks)
+	}
+	homePartitions := form.choices[deployHomePartition]
+	if len(homePartitions) != 1 || homePartitions[0].value != "/dev/sdb1" {
+		t.Fatalf("unexpected home partitions %+v", homePartitions)
+	}
+	form.index = deployHomeMode
+	view := model{form: form}.View()
+	if !strings.Contains(view, "home mode") || !strings.Contains(view, "home filesystem") {
+		t.Fatalf("the home controls are missing from the form:\n%s", view)
+	}
+	if !strings.Contains(view, "Home   none") {
+		t.Fatalf("the home summary is missing from the form:\n%s", view)
+	}
+}
+
 func TestTrustViewAndTargetRemovalConfirmation(t *testing.T) {
 	value := sampleModel()
 	updated, command := value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("t")})

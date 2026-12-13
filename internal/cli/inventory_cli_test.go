@@ -396,13 +396,22 @@ func TestUnregisterFlags(t *testing.T) {
 // INVENTORY: cli.17.5
 func TestDeployFlags(t *testing.T) {
 	service := &scriptedService{}
-	output, err := runScripted(t, service, "deploy", "--flake", "repo", "--branch", "dev", "--host", "h", "--password", "pw", "--mode", "manual", "--no-magic-rollback", "--timeout", "30", "peer")
+	output, err := runScripted(t, service, "deploy", "--flake", "repo", "--branch", "dev", "--host", "h", "--password", "pw", "--mode", "manual", "--no-magic-rollback", "--timeout", "30", "--home-mode", "reformat", "--home-disk", "/dev/sdb", "--home-filesystem", "btrfs", "peer")
 	if err != nil || output != "abc\n" {
 		t.Fatalf("unexpected result %q %v", output, err)
 	}
 	request := service.deployReq
 	if request.Repository != "repo" || request.Branch != "dev" || request.Host != "h" || request.Password != "pw" || request.Mode != "manual" || request.MagicRollback == nil || *request.MagicRollback || request.Timeout != 30 {
 		t.Fatalf("unexpected request: %+v", request)
+	}
+	if request.HomeMode != "reformat" || request.HomeDisk != "/dev/sdb" || request.HomeFileSystem != "btrfs" {
+		t.Fatalf("unexpected home request: %+v", request)
+	}
+	if _, err := runScripted(t, service, "deploy", "peer", "--home-mode", "existing", "--home-partition", "/dev/sdb1"); err != nil {
+		t.Fatal(err)
+	}
+	if service.deployReq.HomeMode != "existing" || service.deployReq.HomePartition != "/dev/sdb1" {
+		t.Fatalf("unexpected existing home request: %+v", service.deployReq)
 	}
 	if _, err := runScripted(t, service, "deploy"); err == nil || err.Error() != "nixconnect: deploy requires a device id" {
 		t.Fatalf("unexpected error: %v", err)

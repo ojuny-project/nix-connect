@@ -342,6 +342,10 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 	espSize := set.String("esp-size", "", "ESP size for an Ojuny target")
 	encrypt := set.Bool("encrypt", false, "encrypt the Ojuny root partition with LUKS2")
 	diskPassphrase := set.String("disk-passphrase", "", "LUKS2 passphrase for an Ojuny target")
+	homeMode := set.String("home-mode", "", "second-drive /home mode: none, reformat or existing")
+	homeDisk := set.String("home-disk", "", "whole disk for a reformatted /home")
+	homePartition := set.String("home-partition", "", "existing partition for /home")
+	homeFileSystem := set.String("home-filesystem", "ext4", "filesystem for a reformatted /home: ext4, btrfs, xfs or f2fs")
 	password := set.String("password", "", "sudo password for the target account")
 	passwordStdin := set.Bool("password-stdin", false, "read the sudo password from stdin")
 	mode := set.String("mode", "", "magic rollback mode: automatic or manual")
@@ -404,6 +408,10 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 		ESPSize:          *espSize,
 		Encrypt:          *encrypt,
 		DiskPassphrase:   *diskPassphrase,
+		HomeMode:         *homeMode,
+		HomeDisk:         *homeDisk,
+		HomePartition:    *homePartition,
+		HomeFileSystem:   *homeFileSystem,
 	})
 	if err != nil {
 		return err

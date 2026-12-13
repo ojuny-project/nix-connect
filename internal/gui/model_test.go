@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ojuny-project/nix-connect/internal/disks"
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/registration"
@@ -195,5 +196,61 @@ func TestISOOutputPath(t *testing.T) {
 	}
 	if expanded != filepath.Join(working, "deploy-target-iso") {
 		t.Fatalf("unexpected default ISO output %q", expanded)
+	}
+}
+
+func TestHomeSummaryRows(t *testing.T) {
+	reformat := homeSummaryRows("reformat", "/dev/sdb", "", "btrfs")
+	joined := ""
+	for _, row := range reformat {
+		joined += row[0] + "=" + row[1] + "\n"
+	}
+	for _, expected := range []string{"Home mode=reformat", "Home disk=/dev/sdb", "Home filesystem=btrfs"} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("reformat summary is missing %q:\n%s", expected, joined)
+		}
+	}
+	existing := homeSummaryRows("existing", "", "/dev/sdb1", "")
+	joined = ""
+	for _, row := range existing {
+		joined += row[0] + "=" + row[1] + "\n"
+	}
+	if !strings.Contains(joined, "Home partition=/dev/sdb1") || strings.Contains(joined, "Home filesystem") {
+		t.Fatalf("unexpected existing summary:\n%s", joined)
+	}
+	none := homeSummaryRows("none", "", "", "")
+	if len(none) != 1 || none[0][1] != "none" {
+		t.Fatalf("unexpected none summary %+v", none)
+	}
+}
+
+func TestHomeCandidatesExcludeTheTargetDisk(t *testing.T) {
+	devices := []httpapi.Disk{
+		{
+			Path: "/dev/sda",
+			Type: "disk",
+			Size: 512 << 30,
+			Children: []httpapi.Disk{
+				{Path: "/dev/sda1", Type: "part", FileSystem: "ext4", Size: 100 << 30},
+			},
+		},
+		{
+			Path: "/dev/sdb",
+			Type: "disk",
+			Size: 512 << 30,
+			Children: []httpapi.Disk{
+				{Path: "/dev/sdb1", Type: "part", FileSystem: "ext4", Size: 100 << 30},
+				{Path: "/dev/sdb2", Type: "part", FileSystem: "vfat", Size: 1 << 30},
+			},
+		},
+		{Path: "/dev/sdc", Type: "disk", Size: 32 << 30, Transport: "usb"},
+	}
+	homeDisks := disks.HomeDisks(devices, "/dev/sda")
+	if len(homeDisks) != 1 || homeDisks[0].Path != "/dev/sdb" {
+		t.Fatalf("unexpected home disks %+v", homeDisks)
+	}
+	partitions := disks.HomePartitions(devices, "/dev/sda")
+	if len(partitions) != 1 || partitions[0].Path != "/dev/sdb1" {
+		t.Fatalf("unexpected home partitions %+v", partitions)
 	}
 }

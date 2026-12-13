@@ -376,18 +376,22 @@ func redeployKeys(client *httpapi.Client, ids []string) tea.Cmd {
 }
 
 const (
-	deployRepository = 0
-	deployBranch     = 1
-	deployHost       = 2
-	deployDisk       = 3
-	deployAccount    = 4
-	deployPassword   = 5
-	deployFirmware   = 6
+	deployRepository     = 0
+	deployBranch         = 1
+	deployHost           = 2
+	deployDisk           = 3
+	deployAccount        = 4
+	deployPassword       = 5
+	deployFirmware       = 6
+	deployHomeMode       = 7
+	deployHomeDisk       = 8
+	deployHomePartition  = 9
+	deployHomeFileSystem = 10
 )
 
 func newForm(kind string) *form {
 	labels := map[string][]string{
-		"deploy":     {"flake URL", "branch", "hostname", "disk", "account", "sudo password", "firmware"},
+		"deploy":     {"flake URL", "branch", "hostname", "disk", "account", "sudo password", "firmware", "home mode", "home disk", "home partition", "home filesystem"},
 		"update":     {"sudo password"},
 		"register":   {"flake URL", "branch", "hostname", "account", "sudo password"},
 		"unregister": {"sudo password"},
@@ -441,6 +445,19 @@ func newDeployForm(device httpapi.Device, status httpapi.Status) *form {
 		{value: "efi", label: "efi (UEFI)"},
 		{value: "bios", label: "bios (legacy)"},
 	}
+	value.values[deployHomeMode] = "none"
+	value.choices[deployHomeMode] = []formChoice{
+		{value: "none", label: "none"},
+		{value: "reformat", label: "reformat"},
+		{value: "existing", label: "existing"},
+	}
+	value.values[deployHomeFileSystem] = "ext4"
+	value.choices[deployHomeFileSystem] = []formChoice{
+		{value: "ext4", label: "ext4"},
+		{value: "btrfs", label: "btrfs"},
+		{value: "xfs", label: "xfs"},
+		{value: "f2fs", label: "f2fs"},
+	}
 	value.hints[deployRepository] = "git URL of the flake to deploy"
 	value.hints[deployBranch] = "branch to build"
 	value.hints[deployHost] = "nixosConfigurations.<hostname> in the flake"
@@ -448,6 +465,10 @@ func newDeployForm(device httpapi.Device, status httpapi.Status) *form {
 	value.hints[deployAccount] = "account to create on the target"
 	value.hints[deployPassword] = "sudo password for the target account"
 	value.hints[deployFirmware] = "left/right select; EFI is the usual choice"
+	value.hints[deployHomeMode] = "left/right select; use a second drive for /home or keep it on the root disk"
+	value.hints[deployHomeDisk] = "whole disk for reformat; the target disk, live medium and removable devices are excluded"
+	value.hints[deployHomePartition] = "existing partition for /home; mounted and unsupported partitions are excluded"
+	value.hints[deployHomeFileSystem] = "filesystem for a reformatted /home"
 	return value
 }
 
@@ -515,6 +536,17 @@ func (f *form) cycle(delta int) {
 	f.edited[f.index] = true
 }
 
+func (f *form) homeSummary() string {
+	switch f.values[deployHomeMode] {
+	case "reformat":
+		return "reformat " + f.values[deployHomeDisk] + " (" + f.values[deployHomeFileSystem] + ")"
+	case "existing":
+		return "existing " + f.values[deployHomePartition]
+	default:
+		return "none"
+	}
+}
+
 func (f *form) applyTarget(info httpapi.TargetInfo) {
 	if f.kind != "deploy" {
 		return
@@ -552,6 +584,22 @@ func (f *form) applyTarget(info httpapi.TargetInfo) {
 	}
 	if !f.edited[deployDisk] && len(choices) > 0 {
 		f.values[deployDisk] = choices[0].value
+	}
+	homeDiskChoices := make([]formChoice, 0)
+	for _, disk := range homeDisks(info.Disks, f.values[deployDisk]) {
+		homeDiskChoices = append(homeDiskChoices, formChoice{value: disk.Path, label: diskLabel(disk)})
+	}
+	f.choices[deployHomeDisk] = homeDiskChoices
+	if !f.edited[deployHomeDisk] && len(homeDiskChoices) > 0 {
+		f.values[deployHomeDisk] = homeDiskChoices[0].value
+	}
+	homePartitionChoices := make([]formChoice, 0)
+	for _, partition := range homePartitions(info.Disks, f.values[deployDisk]) {
+		homePartitionChoices = append(homePartitionChoices, formChoice{value: partition.Path, label: partitionLabel(partition)})
+	}
+	f.choices[deployHomePartition] = homePartitionChoices
+	if !f.edited[deployHomePartition] && len(homePartitionChoices) > 0 {
+		f.values[deployHomePartition] = homePartitionChoices[0].value
 	}
 }
 
@@ -1122,7 +1170,7 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 		var job string
 		switch kind {
 		case "deploy":
-			job, err = m.client.Deploy(ctx, device.ID, httpapi.DeployRequest{
+			request := httpapi.DeployRequest{
 				Repository: values[deployRepository],
 				Branch:     values[deployBranch],
 				Host:       values[deployHost],
@@ -1130,7 +1178,16 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 				Account:    values[deployAccount],
 				Password:   values[deployPassword],
 				Firmware:   values[deployFirmware],
-			})
+				HomeMode:   values[deployHomeMode],
+			}
+			switch request.HomeMode {
+			case "reformat":
+				request.HomeDisk = values[deployHomeDisk]
+				request.HomeFileSystem = values[deployHomeFileSystem]
+			case "existing":
+				request.HomePartition = values[deployHomePartition]
+			}
+			job, err = m.client.Deploy(ctx, device.ID, request)
 		case "update":
 			job, err = m.client.Update(ctx, device.ID, httpapi.UpdateRequest{Password: values[0]})
 		case "register":

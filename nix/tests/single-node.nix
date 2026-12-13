@@ -3,7 +3,7 @@ pkgs.testers.nixosTest {
   name = "nix-connect-single-node";
 
   nodes.machine =
-    { ... }:
+    { config, ... }:
     {
       imports = [ ../module.nix ];
 
@@ -26,11 +26,23 @@ pkgs.testers.nixosTest {
       };
 
       networking.firewall.enable = false;
-      services.openssh.enable = true;
+
+      assertions = [
+        {
+          assertion = config.services.openssh.enable;
+          message = "nix-connect must enable the SSH daemon";
+        }
+        {
+          assertion = builtins.elem 22 config.networking.firewall.allowedTCPPorts;
+          message = "nix-connect must open the SSH port";
+        }
+      ];
     };
 
   testScript = ''
     machine.wait_for_unit("nix-connect.service")
+    machine.wait_for_unit("sshd.service")
+    machine.wait_for_open_port(22)
     machine.wait_for_open_port(5060)
     machine.wait_for_open_port(5061)
     machine.succeed("${pkgs.curl}/bin/curl -fsS http://127.0.0.1:5060/.nix-connect/v1/info")

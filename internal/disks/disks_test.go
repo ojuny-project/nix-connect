@@ -1,6 +1,7 @@
 package disks
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
@@ -48,5 +49,52 @@ func TestLabelIncludesPathSizeAndModel(t *testing.T) {
 	label := Label(httpapi.Disk{Path: "/dev/nvme0n1", Size: 512 << 30, Model: "Samsung SSD"})
 	if label == "" {
 		t.Fatal("the disk label is empty")
+	}
+}
+
+func TestHomeDisksExcludeTheTargetDisk(t *testing.T) {
+	devices := []httpapi.Disk{
+		{Path: "/dev/sda", Type: "disk", Size: 512 << 30},
+		{Path: "/dev/sdb", Type: "disk", Size: 512 << 30},
+		{Path: "/dev/sdc", Type: "disk", Size: 512 << 30, Transport: "usb"},
+	}
+	disks := HomeDisks(devices, "/dev/sda")
+	if len(disks) != 1 || disks[0].Path != "/dev/sdb" {
+		t.Fatalf("unexpected home disks %+v", disks)
+	}
+}
+
+func TestHomePartitionsFilterTheTargetDiskAndUnsupportedFilesystems(t *testing.T) {
+	devices := []httpapi.Disk{
+		{
+			Path: "/dev/sda",
+			Type: "disk",
+			Size: 512 << 30,
+			Children: []httpapi.Disk{
+				{Path: "/dev/sda1", Type: "part", FileSystem: "ext4", Size: 100 << 30},
+			},
+		},
+		{
+			Path: "/dev/sdb",
+			Type: "disk",
+			Size: 512 << 30,
+			Children: []httpapi.Disk{
+				{Path: "/dev/sdb1", Type: "part", FileSystem: "ext4", Size: 100 << 30},
+				{Path: "/dev/sdb2", Type: "part", FileSystem: "vfat", Size: 1 << 30},
+				{Path: "/dev/sdb3", Type: "part", FileSystem: "xfs", Size: 50 << 30, Mountpoints: []string{"/data"}},
+				{Path: "/dev/sdb4", Type: "part", FileSystem: "btrfs", Size: 50 << 30, Mountpoints: []string{"/boot"}},
+			},
+		},
+	}
+	partitions := HomePartitions(devices, "/dev/sda")
+	if len(partitions) != 1 || partitions[0].Path != "/dev/sdb1" {
+		t.Fatalf("unexpected home partitions %+v", partitions)
+	}
+	if !IsHomeFileSystem("ext4") || !IsHomeFileSystem("BTRFS") || IsHomeFileSystem("vfat") {
+		t.Fatal("home filesystem detection is wrong")
+	}
+	label := PartitionLabel(httpapi.Disk{Path: "/dev/sdb1", Size: 100 << 30, FileSystem: "ext4"})
+	if !strings.Contains(label, "/dev/sdb1") || !strings.Contains(label, "ext4") {
+		t.Fatalf("unexpected partition label %q", label)
 	}
 }

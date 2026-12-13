@@ -81,6 +81,13 @@ type deployWizard struct {
 	encrypt    *gtk.Switch
 	passphrase *gtk.Entry
 
+	homeMode           *gtk.DropDown
+	homeDisk           *gtk.DropDown
+	homeDiskPaths      []string
+	homePartition      *gtk.DropDown
+	homePartitionPaths []string
+	homeFileSystem     *gtk.DropDown
+
 	summary *gtk.Box
 }
 
@@ -399,7 +406,7 @@ func (w *deployWizard) buildOjunySteps() {
 			if w.encrypt.Active() && w.passphrase.Buffer().Text() == "" {
 				return fmt.Errorf("an encryption passphrase is required")
 			}
-			return nil
+			return w.validateHome()
 		},
 	})
 	w.addStep(wizardStep{name: "summary", title: "Summary", build: w.buildSummary, enter: w.fillSummary})
@@ -515,7 +522,79 @@ func (w *deployWizard) buildOjunyPartition() gtk.Widgetter {
 	w.swap = wizardDropDown(box, "Swap", []string{"none", "small", "suspend"}, "none, a small swap partition, or one large enough for suspend.")
 	w.encrypt = wizardSwitch(box, "Encrypt the root partition", "LUKS2, matching the Calamares partition options.")
 	w.passphrase = wizardEntry(box, "Encryption passphrase", "", true, "Required only when encryption is enabled.")
+	section(box, "Second-drive /home")
+	w.homeMode = wizardDropDown(box, "Home mode", []string{"none", "reformat", "existing"}, "Use a second drive as /home, or keep /home on the root disk. LUKS is not supported for the home device.")
+	w.buildHomeDiskPicker(box)
+	w.buildHomePartitionPicker(box)
+	w.homeFileSystem = wizardDropDown(box, "Home filesystem", []string{"ext4", "btrfs", "xfs", "f2fs"}, "Filesystem for a reformatted home disk. Existing partitions keep their filesystem.")
 	return box
+}
+
+func (w *deployWizard) buildHomeDiskPicker(box *gtk.Box) {
+	candidates := disks.HomeDisks(w.targetDisks, w.diskValue())
+	labels := make([]string, 0, len(candidates)+1)
+	paths := make([]string, 0, len(candidates)+1)
+	labels = append(labels, "Select a home disk")
+	paths = append(paths, "")
+	for _, disk := range candidates {
+		labels = append(labels, disks.Label(disk))
+		paths = append(paths, disk.Path)
+	}
+	w.homeDiskPaths = paths
+	w.homeDisk = wizardDropDown(box, "Home disk", labels, "Whole disks only. The target disk, the live medium, mounted, removable and USB devices are excluded.")
+}
+
+func (w *deployWizard) buildHomePartitionPicker(box *gtk.Box) {
+	candidates := disks.HomePartitions(w.targetDisks, w.diskValue())
+	labels := make([]string, 0, len(candidates)+1)
+	paths := make([]string, 0, len(candidates)+1)
+	labels = append(labels, "Select a home partition")
+	paths = append(paths, "")
+	for _, partition := range candidates {
+		labels = append(labels, disks.PartitionLabel(partition))
+		paths = append(paths, partition.Path)
+	}
+	w.homePartitionPaths = paths
+	w.homePartition = wizardDropDown(box, "Home partition", labels, "Existing ext4, btrfs, xfs or f2fs partitions only. The target disk, the ESP and mounted partitions are excluded.")
+}
+
+func (w *deployWizard) homeDiskValue() string {
+	if w.homeDisk == nil {
+		return ""
+	}
+	index := int(w.homeDisk.Selected())
+	if index < 0 || index >= len(w.homeDiskPaths) {
+		return ""
+	}
+	return w.homeDiskPaths[index]
+}
+
+func (w *deployWizard) homePartitionValue() string {
+	if w.homePartition == nil {
+		return ""
+	}
+	index := int(w.homePartition.Selected())
+	if index < 0 || index >= len(w.homePartitionPaths) {
+		return ""
+	}
+	return w.homePartitionPaths[index]
+}
+
+func (w *deployWizard) validateHome() error {
+	switch selectedString(w.homeMode) {
+	case "reformat":
+		if w.homeDiskValue() == "" {
+			return fmt.Errorf("a home disk is required for reformat")
+		}
+		if w.homeDiskValue() == w.diskValue() {
+			return fmt.Errorf("the home disk must differ from the target disk")
+		}
+	case "existing":
+		if w.homePartitionValue() == "" {
+			return fmt.Errorf("a home partition is required for existing")
+		}
+	}
+	return nil
 }
 
 func (w *deployWizard) buildGenericUser() gtk.Widgetter {
@@ -678,6 +757,12 @@ func (w *deployWizard) fillSummary() {
 			[2]string{"ESP size", w.espSize.Buffer().Text()},
 			[2]string{"Encrypt", boolText(w.encrypt.Active())},
 		)
+		rows = append(rows, homeSummaryRows(
+			selectedString(w.homeMode),
+			w.homeDiskValue(),
+			w.homePartitionValue(),
+			selectedString(w.homeFileSystem),
+		)...)
 	} else {
 		rows = append(rows, [2]string{"Account", w.account.Buffer().Text()})
 	}
@@ -732,6 +817,14 @@ func (w *deployWizard) request() httpapi.DeployRequest {
 		request.ESPSize = strings.TrimSpace(w.espSize.Buffer().Text())
 		request.Encrypt = w.encrypt.Active()
 		request.DiskPassphrase = w.passphrase.Buffer().Text()
+		request.HomeMode = selectedString(w.homeMode)
+		switch request.HomeMode {
+		case "reformat":
+			request.HomeDisk = w.homeDiskValue()
+			request.HomeFileSystem = selectedString(w.homeFileSystem)
+		case "existing":
+			request.HomePartition = w.homePartitionValue()
+		}
 		request.Account = request.User
 	} else {
 		request.Account = strings.TrimSpace(w.account.Buffer().Text())
@@ -881,6 +974,26 @@ func boolText(value bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+// homeSummaryRows is the /home section of the deploy summary. Reformat shows
+// the disk and filesystem; existing shows the partition only.
+func homeSummaryRows(mode, disk, partition, fileSystem string) [][2]string {
+	switch mode {
+	case "reformat":
+		return [][2]string{
+			{"Home mode", mode},
+			{"Home disk", disk},
+			{"Home filesystem", fileSystem},
+		}
+	case "existing":
+		return [][2]string{
+			{"Home mode", mode},
+			{"Home partition", partition},
+		}
+	default:
+		return [][2]string{{"Home mode", "none"}}
+	}
 }
 
 // timezoneOptions reads the IANA zone table the same way the live ISO does.

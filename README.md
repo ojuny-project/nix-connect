@@ -167,6 +167,36 @@ daemon. On Wi-Fi, run `nmtui` from the console. The module option
 `adminAuthorizedKey` seeds the management public key at build time, and
 `adminAuthorizedKeyFile` names the file sshd and the daemon share.
 
+When a deploy starts, the live target switches to tty2 and opens a full-screen
+monitor. It shows the phase, a progress bar, the elapsed time and the result.
+Press Escape to return to the tty1 console. The monitor shows Ojuny marks only
+when the deployed flake is an Ojuny template; any other flake gets a neutral
+"System deployment" title.
+
+## Ojuny install options
+
+A live Ojuny install can use a second drive as `/home`:
+
+```console
+$ nixconnect deploy <device> --flake URL --host <host> \
+    --home-mode reformat --home-disk /dev/sdb --home-filesystem ext4
+$ nixconnect deploy <device> --flake URL --host <host> \
+    --home-mode existing --home-partition /dev/sdb1
+```
+
+`--home-mode` accepts `none`, `reformat` and `existing`. `reformat` requires a
+whole disk, creates one GPT partition and formats it as ext4, btrfs, xfs or
+f2fs. `existing` mounts an ext4, btrfs, xfs or f2fs partition without formatting
+it. Both modes reject the target disk, the live medium, mounted devices,
+removable and USB media, the ESP and unsupported filesystems. The same fields
+are available in the GTK wizard and the TUI deploy form.
+
+The home device is mounted before `regenerate-hardware`, so the generated
+hardware module contains `fileSystems."/home"`. The primary user's directory is
+normalized to mode `0700` and ownership `1000:100`, and the home mount is
+removed after the install. LUKS is not supported for the home device. The
+generic non-Ojuny flake install path is unchanged.
+
 ## Documentation
 
 - [Design](docs/design.md)

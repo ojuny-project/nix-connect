@@ -607,6 +607,11 @@ func (m model) viewFormScreen() string {
 			body.WriteString("\n")
 		}
 	}
+	if m.form.kind == "deploy" {
+		body.WriteString("\n")
+		body.WriteString(dimStyle.Render("Home   " + m.form.homeSummary()))
+		body.WriteString("\n")
+	}
 	title := strings.Title(m.form.kind)
 	if m.form.kind == "iso" {
 		title = "ISO"

@@ -70,6 +70,96 @@ func Label(disk httpapi.Disk) string {
 	return label
 }
 
+// HomeFileSystems are the filesystems the second-drive /home step can create
+// and mount.
+var HomeFileSystems = []string{"ext4", "btrfs", "xfs", "f2fs"}
+
+// IsHomeFileSystem reports whether a filesystem can hold the installed user's
+// home. vfat, NTFS and LUKS are excluded because they cannot carry POSIX
+// ownership or need a passphrase prompt this step does not have.
+func IsHomeFileSystem(fileSystem string) bool {
+	for _, supported := range HomeFileSystems {
+		if strings.EqualFold(fileSystem, supported) {
+			return true
+		}
+	}
+	return false
+}
+
+// HomeDisks lists the whole disks available for a reformatted /home. It applies
+// the install target filters and excludes the selected target disk.
+func HomeDisks(devices []httpapi.Disk, targetDisk string) []httpapi.Disk {
+	eligible := Eligible(devices)
+	result := make([]httpapi.Disk, 0, len(eligible))
+	for _, disk := range eligible {
+		if samePath(disk.Path, targetDisk) {
+			continue
+		}
+		result = append(result, disk)
+	}
+	return result
+}
+
+// HomePartitions lists the existing partitions that can be used as /home. The
+// target disk and its partitions, the live medium, mounted partitions, ESPs and
+// unsupported filesystems are excluded.
+func HomePartitions(devices []httpapi.Disk, targetDisk string) []httpapi.Disk {
+	result := make([]httpapi.Disk, 0, len(devices))
+	for _, disk := range devices {
+		if disk.Type != "disk" || samePath(disk.Path, targetDisk) {
+			continue
+		}
+		if disk.Removable || disk.ReadOnly || strings.EqualFold(disk.Transport, "usb") {
+			continue
+		}
+		if hasFileSystem(disk, "iso9660") || hasFileSystem(disk, "squashfs") {
+			continue
+		}
+		for _, partition := range disk.Children {
+			if partition.Type != "part" || mountedPartition(partition) {
+				continue
+			}
+			if !IsHomeFileSystem(partition.FileSystem) || isESP(partition) {
+				continue
+			}
+			result = append(result, partition)
+		}
+	}
+	return result
+}
+
+// PartitionLabel is the text shown for an existing partition in a picker.
+func PartitionLabel(partition httpapi.Disk) string {
+	label := partition.Path + "  " + FormatSize(partition.Size)
+	if partition.FileSystem != "" {
+		label += "  " + partition.FileSystem
+	}
+	return label
+}
+
+func isESP(partition httpapi.Disk) bool {
+	for _, mountpoint := range partition.Mountpoints {
+		switch strings.TrimSpace(mountpoint) {
+		case "/boot", "/boot/efi", "/efi":
+			return true
+		}
+	}
+	return strings.EqualFold(partition.FileSystem, "vfat")
+}
+
+func mountedPartition(partition httpapi.Disk) bool {
+	for _, mountpoint := range partition.Mountpoints {
+		if strings.TrimSpace(mountpoint) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func samePath(left, right string) bool {
+	return left != "" && right != "" && strings.TrimSpace(left) == strings.TrimSpace(right)
+}
+
 func FormatSize(size uint64) string {
 	const gibibyte = 1 << 30
 	if size >= gibibyte {

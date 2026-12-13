@@ -49,7 +49,13 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	if err != nil {
 		return err
 	}
-	if s.isOjunyTemplate(ctx, source) {
+	ojuny := s.isOjunyTemplate(ctx, source)
+	if _, err := s.JobManager.Update(jobID, func(job *jobs.Job) {
+		job.Ojuny = ojuny
+	}); err != nil {
+		return err
+	}
+	if ojuny {
 		return s.runOjunyInstall(ctx, jobID, request, source)
 	}
 	account := request.Account
@@ -80,6 +86,12 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 		Account:   account,
 	}
 	if err := deploy.WriteWrapper(jobDirectory, spec, true); err != nil {
+		return err
+	}
+	if _, err := s.JobManager.SetState(jobID, jobs.StateBuilding); err != nil {
+		return err
+	}
+	if _, err := s.JobManager.SetPhase(jobID, "building system"); err != nil {
 		return err
 	}
 	install := &deploy.Install{Runner: s.runner()}

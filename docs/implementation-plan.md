@@ -349,6 +349,43 @@ Update:
 - the job survives a daemon restart in the awaiting and confirming states
 - the registration remains on the same repository, branch and host
 
+## Second-drive /home install step
+
+The Ojuny live install path accepts an optional second-drive `/home` selection
+through `httpapi.DeployRequest`:
+
+- `homeMode`: `none`, `reformat` or `existing`; empty means `none`.
+- `homeDisk`: whole disk for `reformat`.
+- `homePartition`: existing partition for `existing`.
+- `homeFileSystem`: `ext4`, `btrfs`, `xfs` or `f2fs` for `reformat`.
+
+`internal/deploy/home.go` implements `HomeLayout`, `HomeMount`, `Prepare`,
+`Normalize`, `Unmount`, `Validate` and the `lsblk`/`blkid` checks. `reformat`
+runs `sgdisk --zap-all`, creates one GPT Linux partition, formats it and mounts
+it at `<root>/home`. `existing` reads the filesystem with `blkid` and mounts the
+partition without formatting it. Both modes reject the target disk, the live
+medium, mounted devices, removable/USB media, the ESP and unsupported
+filesystems. The home device is mounted before `regenerate-hardware` and the
+mount is removed after the install.
+
+The CLI adds `--home-mode`, `--home-disk`, `--home-partition` and
+`--home-filesystem`. The GTK disk page and the TUI deploy form expose the same
+fields, list only eligible whole disks and supported partitions, exclude the
+target disk and mounted partitions, and show the selection in the summary.
+
+`Normalize` ignores `lost+found` and hidden directories, uses a directory that
+matches the user, renames a single differing directory, creates the directory
+when `/home` is empty, sets mode `0700` and changes ownership recursively to
+`1000:100`. Several directories with no match stop with the named error
+`existing /home has multiple user directories and none matches <user>`.
+
+The generated hardware module carries `fileSystems."/home"`. There is no disko
+home entry on this route and no LUKS support for the home device. The generic
+non-Ojuny flake install path is unchanged.
+
+Service tests cover `reformat` and `existing` with a fake runner. Deploy tests
+cover validation, command order, normalization and unmount.
+
 ## Pairing, key rotation and trust
 
 Pairing is one-way. The manager forwards the request to the target over the

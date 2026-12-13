@@ -16,3 +16,15 @@ func diskLabel(disk httpapi.Disk) string {
 func formatDiskSize(size uint64) string {
 	return disks.FormatSize(size)
 }
+
+func homeDisks(devices []httpapi.Disk, targetDisk string) []httpapi.Disk {
+	return disks.HomeDisks(devices, targetDisk)
+}
+
+func homePartitions(devices []httpapi.Disk, targetDisk string) []httpapi.Disk {
+	return disks.HomePartitions(devices, targetDisk)
+}
+
+func partitionLabel(partition httpapi.Disk) string {
+	return disks.PartitionLabel(partition)
+}

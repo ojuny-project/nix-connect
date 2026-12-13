@@ -153,6 +153,39 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	if err := layout.Prepare(ctx, s.runner()); err != nil {
 		return err
 	}
+	homeLayout := deploy.HomeLayout{
+		Root:       root,
+		Mode:       request.HomeMode,
+		Disk:       request.HomeDisk,
+		Partition:  request.HomePartition,
+		FileSystem: request.HomeFileSystem,
+		TargetDisk: request.Disk,
+	}
+	if homeLayout.Mode != "" && homeLayout.Mode != deploy.HomeModeNone {
+		if _, err := s.JobManager.SetPhase(jobID, "preparing /home"); err != nil {
+			return err
+		}
+	}
+	homeMount, err := homeLayout.Prepare(ctx, s.runner())
+	if err != nil {
+		return err
+	}
+	if homeMount.Mode != deploy.HomeModeNone {
+		// The home device is mounted before regenerate-hardware so the
+		// generated hardware module records fileSystems."/home".
+		defer func() {
+			cleanupContext := context.WithoutCancel(ctx)
+			if err := homeLayout.Unmount(cleanupContext, s.runner()); err != nil {
+				s.JobManager.AppendLog(jobID, "unmount home: "+err.Error())
+			}
+		}()
+		if _, err := s.JobManager.SetPhase(jobID, "normalizing /home"); err != nil {
+			return err
+		}
+		if err := homeLayout.Normalize(ctx, s.runner(), username); err != nil {
+			return err
+		}
+	}
 	extraFile := ""
 	if bootConfig := layout.BootConfig(); bootConfig != "" {
 		extraFile = filepath.Join(s.Store.JobDir(jobID), "extra-boot-config.nix")

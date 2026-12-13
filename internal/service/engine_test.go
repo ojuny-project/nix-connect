@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ type engineFakeRunner struct {
 	activation string
 	warning    string
 	disks      string
+	blkid      string
 	allowOjuny bool
 }
 
@@ -52,6 +54,9 @@ func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name str
 	}
 	if name == "lsblk" {
 		return f.disks, nil
+	}
+	if name == "blkid" {
+		return f.blkid, nil
 	}
 	if name == "mkpasswd" {
 		return "$y$j9T$hash\n", nil
@@ -540,5 +545,172 @@ func TestRunLiveDeployRequiresDisk(t *testing.T) {
 		Host:       "host",
 	}); err == nil {
 		t.Fatal("deploy without a disk was accepted")
+	}
+}
+
+func secondHomeDiskListing(disk, partition, fileSystem string) string {
+	partitionFields := ""
+	if partition != "" {
+		partitionFields = fmt.Sprintf(`,"children":[{"name":%q,"path":%q,"size":1073741824,"type":"part","fstype":%q,"mountpoints":[]}]`,
+			filepath.Base(partition), partition, fileSystem)
+	}
+	return fmt.Sprintf(`{"blockdevices":[
+		{"name":"rootdisk","path":"/dev/rootdisk","size":107374182400,"type":"disk","fstype":null,"tran":"sata","rm":false,"ro":false,"mountpoints":[]},
+		{"name":%q,"path":%q,"size":107374182400,"type":"disk","fstype":null,"tran":"sata","rm":false,"ro":false,"mountpoints":[null]%s}
+	]}`, filepath.Base(disk), disk, partitionFields)
+}
+
+func TestRunOjunyInstallReformatsTheSecondHomeDisk(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	disk := filepath.Join(t.TempDir(), "home-disk")
+	partition := disk + "1"
+	if err := os.WriteFile(partition, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &engineFakeRunner{
+		closure:    "/nix/store/abc-system",
+		allowOjuny: true,
+		disks:      secondHomeDiskListing(disk, "", ""),
+	}
+	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository:     "https://example.invalid/flake",
+		Branch:         "main",
+		Host:           "host",
+		Disk:           "/dev/rootdisk",
+		Account:        "alice",
+		User:           "alice",
+		UserPassword:   "secret",
+		Firmware:       "efi",
+		HomeMode:       "reformat",
+		HomeDisk:       disk,
+		HomeFileSystem: "ext4",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := service.JobManager.Get(job.ID)
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	home := filepath.Join(service.InstallRoot, "home")
+	for _, expected := range []string{
+		"sgdisk --zap-all " + disk,
+		"--new=1:0:0 --typecode=1:8300 " + disk,
+		"partprobe " + disk,
+		"udevadm settle --timeout=10",
+		"mkfs.ext4 -F -L home " + partition,
+		"mount " + partition + " " + home,
+		"chown -R 1000:100 " + filepath.Join(home, "alice"),
+		"umount " + home,
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q in the second-drive install:\n%s", expected, joined)
+		}
+	}
+	mountIndex := strings.Index(joined, "mount "+partition+" "+home)
+	hardwareIndex := strings.Index(joined, "#regenerate-hardware")
+	if mountIndex < 0 || hardwareIndex < 0 || mountIndex > hardwareIndex {
+		t.Fatalf("/home was not mounted before hardware generation:\n%s", joined)
+	}
+}
+
+func TestRunOjunyInstallMountsAnExistingHomePartition(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	disk := filepath.Join(t.TempDir(), "home-disk")
+	partition := disk + "1"
+	runner := &engineFakeRunner{
+		closure:    "/nix/store/abc-system",
+		allowOjuny: true,
+		disks:      secondHomeDiskListing(disk, partition, "ext4"),
+		blkid:      "ext4\n",
+	}
+	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository:    "https://example.invalid/flake",
+		Branch:        "main",
+		Host:          "host",
+		Disk:          "/dev/rootdisk",
+		Account:       "alice",
+		User:          "alice",
+		UserPassword:  "secret",
+		Firmware:      "efi",
+		HomeMode:      "existing",
+		HomePartition: partition,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := service.JobManager.Get(job.ID)
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	home := filepath.Join(service.InstallRoot, "home")
+	for _, expected := range []string{
+		"blkid -s TYPE -o value " + partition,
+		"mount -t ext4 " + partition + " " + home,
+		"chown -R 1000:100 " + filepath.Join(home, "alice"),
+		"umount " + home,
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q in the existing-home install:\n%s", expected, joined)
+		}
+	}
+	if strings.Contains(joined, "mkfs.ext4 -F -L home "+partition) {
+		t.Fatalf("the existing partition was formatted:\n%s", joined)
+	}
+}
+
+func TestRunOjunyInstallStopsOnAmbiguousExistingHome(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	for _, name := range []string{"first", "second"} {
+		if err := os.MkdirAll(filepath.Join(service.InstallRoot, "home", name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	disk := filepath.Join(t.TempDir(), "home-disk")
+	partition := disk + "1"
+	runner := &engineFakeRunner{
+		closure:    "/nix/store/abc-system",
+		allowOjuny: true,
+		disks:      secondHomeDiskListing(disk, partition, "ext4"),
+		blkid:      "ext4\n",
+	}
+	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository:    "https://example.invalid/flake",
+		Branch:        "main",
+		Host:          "host",
+		Disk:          "/dev/rootdisk",
+		Account:       "alice",
+		User:          "alice",
+		UserPassword:  "secret",
+		Firmware:      "efi",
+		HomeMode:      "existing",
+		HomePartition: partition,
+	})
+	if err == nil || !strings.Contains(err.Error(), "multiple user directories and none matches alice") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(strings.Join(runner.calls, "\n"), "umount "+filepath.Join(service.InstallRoot, "home")) {
+		t.Fatalf("the home mount was not cleaned up:\n%s", strings.Join(runner.calls, "\n"))
 	}
 }
