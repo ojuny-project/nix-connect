@@ -28,11 +28,16 @@ func startTargetServer(t *testing.T, target *Service) int {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	server := httpapi.NewServer(target, nil)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		_ = server.ServeTLSListener(ctx, listener, certificate, nil)
 	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
@@ -265,9 +270,11 @@ func TestRemoteAccessRequiresAnAcceptedManagerKey(t *testing.T) {
 		t.Fatalf("an unaccepted manager key was allowed: %v", err)
 	}
 	authorizeManager(t, targetStore, adminStore)
-	if _, err := admin.Update(localContext(), targetStore.Identity.Fingerprint(), httpapi.UpdateRequest{}); err != nil {
+	jobID, err := admin.Update(localContext(), targetStore.Identity.Fingerprint(), httpapi.UpdateRequest{})
+	if err != nil {
 		t.Fatal(err)
 	}
+	waitForJobState(t, target.JobManager, jobID, jobs.StateSucceeded)
 }
 
 func TestRemoteRegistrationForwardsToTheTarget(t *testing.T) {
