@@ -61,14 +61,15 @@ type formChoice struct {
 }
 
 type form struct {
-	kind     string
-	deviceID string
-	labels   []string
-	hints    []string
-	values   []string
-	choices  [][]formChoice
-	edited   []bool
-	index    int
+	kind      string
+	deviceID  string
+	labels    []string
+	hints     []string
+	values    []string
+	choices   [][]formChoice
+	edited    []bool
+	index     int
+	homeLUKS  map[string]bool
 }
 
 type loadedMsg struct {
@@ -387,11 +388,13 @@ const (
 	deployHomeDisk       = 8
 	deployHomePartition  = 9
 	deployHomeFileSystem = 10
+	deployHomeEncrypt    = 11
+	deployHomePassphrase = 12
 )
 
 func newForm(kind string) *form {
 	labels := map[string][]string{
-		"deploy":     {"flake URL", "branch", "hostname", "disk", "account", "sudo password", "firmware", "home mode", "home disk", "home partition", "home filesystem"},
+		"deploy":     {"flake URL", "branch", "hostname", "disk", "account", "sudo password", "firmware", "home mode", "home disk", "home partition", "home filesystem", "home encrypt", "home passphrase"},
 		"update":     {"sudo password"},
 		"register":   {"flake URL", "branch", "hostname", "account", "sudo password"},
 		"unregister": {"sudo password"},
@@ -458,6 +461,12 @@ func newDeployForm(device httpapi.Device, status httpapi.Status) *form {
 		{value: "xfs", label: "xfs"},
 		{value: "f2fs", label: "f2fs"},
 	}
+	value.values[deployHomeEncrypt] = "no"
+	value.choices[deployHomeEncrypt] = []formChoice{
+		{value: "no", label: "no"},
+		{value: "yes", label: "yes"},
+	}
+	value.homeLUKS = make(map[string]bool)
 	value.hints[deployRepository] = "git URL of the flake to deploy"
 	value.hints[deployBranch] = "branch to build"
 	value.hints[deployHost] = "nixosConfigurations.<hostname> in the flake"
@@ -467,8 +476,10 @@ func newDeployForm(device httpapi.Device, status httpapi.Status) *form {
 	value.hints[deployFirmware] = "left/right select; EFI is the usual choice"
 	value.hints[deployHomeMode] = "left/right select; use a second drive for /home or keep it on the root disk"
 	value.hints[deployHomeDisk] = "whole disk for reformat; the target disk, live medium and removable devices are excluded"
-	value.hints[deployHomePartition] = "existing partition for /home; mounted and unsupported partitions are excluded"
+	value.hints[deployHomePartition] = "existing partition for /home; LUKS and supported filesystems are offered"
 	value.hints[deployHomeFileSystem] = "filesystem for a reformatted /home"
+	value.hints[deployHomeEncrypt] = "left/right select; LUKS2 applies to reformat, existing LUKS partitions are detected automatically"
+	value.hints[deployHomePassphrase] = "required for an encrypted reformat or an existing LUKS partition; initrd prompts at boot"
 	return value
 }
 
@@ -501,7 +512,8 @@ func newRegisterForm(device httpapi.Device, status httpapi.Status) *form {
 
 func (f *form) displayValue(index int) string {
 	value := f.values[index]
-	if strings.Contains(strings.ToLower(f.labels[index]), "password") || strings.Contains(strings.ToLower(f.labels[index]), "secret") {
+	label := strings.ToLower(f.labels[index])
+	if strings.Contains(label, "password") || strings.Contains(label, "secret") || strings.Contains(label, "passphrase") {
 		if value == "" {
 			return ""
 		}
@@ -539,12 +551,40 @@ func (f *form) cycle(delta int) {
 func (f *form) homeSummary() string {
 	switch f.values[deployHomeMode] {
 	case "reformat":
-		return "reformat " + f.values[deployHomeDisk] + " (" + f.values[deployHomeFileSystem] + ")"
+		summary := "reformat " + f.values[deployHomeDisk] + " (" + f.values[deployHomeFileSystem] + ")"
+		if f.values[deployHomeEncrypt] == "yes" {
+			summary += " LUKS"
+		}
+		return summary
 	case "existing":
-		return "existing " + f.values[deployHomePartition]
+		summary := "existing " + f.values[deployHomePartition]
+		if f.homeLUKS[f.values[deployHomePartition]] {
+			summary += " (LUKS)"
+		}
+		return summary
 	default:
 		return "none"
 	}
+}
+
+func (f *form) validateDeployHome() error {
+	switch f.values[deployHomeMode] {
+	case "reformat":
+		if f.values[deployHomeDisk] == "" {
+			return fmt.Errorf("select a home disk")
+		}
+		if f.values[deployHomeEncrypt] == "yes" && f.values[deployHomePassphrase] == "" {
+			return fmt.Errorf("a home encryption passphrase is required")
+		}
+	case "existing":
+		if f.values[deployHomePartition] == "" {
+			return fmt.Errorf("select a home partition")
+		}
+		if f.homeLUKS[f.values[deployHomePartition]] && f.values[deployHomePassphrase] == "" {
+			return fmt.Errorf("a passphrase is required for the LUKS home partition")
+		}
+	}
+	return nil
 }
 
 func (f *form) applyTarget(info httpapi.TargetInfo) {
@@ -594,8 +634,12 @@ func (f *form) applyTarget(info httpapi.TargetInfo) {
 		f.values[deployHomeDisk] = homeDiskChoices[0].value
 	}
 	homePartitionChoices := make([]formChoice, 0)
+	f.homeLUKS = make(map[string]bool)
 	for _, partition := range homePartitions(info.Disks, f.values[deployDisk]) {
 		homePartitionChoices = append(homePartitionChoices, formChoice{value: partition.Path, label: partitionLabel(partition)})
+		if isLUKS(partition.FileSystem) {
+			f.homeLUKS[partition.Path] = true
+		}
 	}
 	f.choices[deployHomePartition] = homePartitionChoices
 	if !f.edited[deployHomePartition] && len(homePartitionChoices) > 0 {
@@ -1158,6 +1202,13 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 		m.form = nil
 		return m, nil
 	}
+	if m.form.kind == "deploy" {
+		if err := m.form.validateDeployHome(); err != nil {
+			m.err = err
+			m.form = nil
+			return m, nil
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	values := m.form.values
@@ -1184,8 +1235,13 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 			case "reformat":
 				request.HomeDisk = values[deployHomeDisk]
 				request.HomeFileSystem = values[deployHomeFileSystem]
+				request.HomeEncrypt = values[deployHomeEncrypt] == "yes"
+				if request.HomeEncrypt {
+					request.HomePassphrase = values[deployHomePassphrase]
+				}
 			case "existing":
 				request.HomePartition = values[deployHomePartition]
+				request.HomePassphrase = values[deployHomePassphrase]
 			}
 			job, err = m.client.Deploy(ctx, device.ID, request)
 		case "update":

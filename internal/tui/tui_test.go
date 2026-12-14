@@ -163,7 +163,7 @@ func TestFormSubmitWithoutDevice(t *testing.T) {
 
 func TestDeployFormHomeChoices(t *testing.T) {
 	form := newDeployForm(httpapi.Device{Kind: "live", Hostname: "peer"}, httpapi.Status{})
-	if form.values[deployHomeMode] != "none" || form.values[deployHomeFileSystem] != "ext4" {
+	if form.values[deployHomeMode] != "none" || form.values[deployHomeFileSystem] != "ext4" || form.values[deployHomeEncrypt] != "no" {
 		t.Fatalf("unexpected home defaults: %+v", form.values)
 	}
 	form.applyTarget(httpapi.TargetInfo{
@@ -184,6 +184,7 @@ func TestDeployFormHomeChoices(t *testing.T) {
 				Children: []httpapi.Disk{
 					{Path: "/dev/sdb1", Type: "part", FileSystem: "btrfs", Size: 100 << 30},
 					{Path: "/dev/sdb2", Type: "part", FileSystem: "vfat", Size: 1 << 30},
+					{Path: "/dev/sdb3", Type: "part", FileSystem: "crypto_LUKS", Size: 200 << 30},
 				},
 			},
 			{Path: "/dev/sdc", Type: "disk", Size: 32 << 30, Transport: "usb"},
@@ -197,16 +198,49 @@ func TestDeployFormHomeChoices(t *testing.T) {
 		t.Fatalf("unexpected home disks %+v", homeDisks)
 	}
 	homePartitions := form.choices[deployHomePartition]
-	if len(homePartitions) != 1 || homePartitions[0].value != "/dev/sdb1" {
+	if len(homePartitions) != 2 || homePartitions[0].value != "/dev/sdb1" || homePartitions[1].value != "/dev/sdb3" {
 		t.Fatalf("unexpected home partitions %+v", homePartitions)
+	}
+	if !form.homeLUKS["/dev/sdb3"] || form.homeLUKS["/dev/sdb1"] {
+		t.Fatalf("unexpected LUKS partition map %+v", form.homeLUKS)
 	}
 	form.index = deployHomeMode
 	view := model{form: form}.View()
-	if !strings.Contains(view, "home mode") || !strings.Contains(view, "home filesystem") {
-		t.Fatalf("the home controls are missing from the form:\n%s", view)
+	for _, expected := range []string{"home mode", "home filesystem", "home encrypt", "home passphrase", "Home   none"} {
+		if !strings.Contains(view, expected) {
+			t.Fatalf("the home controls are missing %q from the form:\n%s", expected, view)
+		}
 	}
-	if !strings.Contains(view, "Home   none") {
-		t.Fatalf("the home summary is missing from the form:\n%s", view)
+}
+
+func TestDeployFormHomeLUKSValidation(t *testing.T) {
+	form := newDeployForm(httpapi.Device{Kind: "live", Hostname: "peer"}, httpapi.Status{})
+	form.values[deployHomeMode] = "existing"
+	form.values[deployHomePartition] = "/dev/sdb1"
+	form.homeLUKS = map[string]bool{"/dev/sdb1": true}
+	if err := form.validateDeployHome(); err == nil || !strings.Contains(err.Error(), "passphrase is required") {
+		t.Fatalf("a LUKS partition without a passphrase was accepted: %v", err)
+	}
+	form.values[deployHomePassphrase] = "home-secret"
+	if err := form.validateDeployHome(); err != nil {
+		t.Fatalf("a LUKS partition with a passphrase was rejected: %v", err)
+	}
+	if summary := form.homeSummary(); !strings.Contains(summary, "(LUKS)") {
+		t.Fatalf("the LUKS summary is missing: %q", summary)
+	}
+	form.values[deployHomeMode] = "reformat"
+	form.values[deployHomeDisk] = "/dev/sdb"
+	form.values[deployHomeEncrypt] = "yes"
+	form.values[deployHomePassphrase] = ""
+	if err := form.validateDeployHome(); err == nil || !strings.Contains(err.Error(), "passphrase is required") {
+		t.Fatalf("an encrypted reformat without a passphrase was accepted: %v", err)
+	}
+	form.values[deployHomePassphrase] = "home-secret"
+	if err := form.validateDeployHome(); err != nil {
+		t.Fatalf("an encrypted reformat with a passphrase was rejected: %v", err)
+	}
+	if summary := form.homeSummary(); !strings.Contains(summary, "LUKS") {
+		t.Fatalf("the encrypted reformat summary is missing LUKS: %q", summary)
 	}
 }
 

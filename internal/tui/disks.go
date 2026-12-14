@@ -28,3 +28,7 @@ func homePartitions(devices []httpapi.Disk, targetDisk string) []httpapi.Disk {
 func partitionLabel(partition httpapi.Disk) string {
 	return disks.PartitionLabel(partition)
 }
+
+func isLUKS(fileSystem string) bool {
+	return disks.IsLUKS(fileSystem)
+}

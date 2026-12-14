@@ -641,6 +641,7 @@ func (s *Service) InspectFlake(ctx context.Context, request httpapi.FlakeInspect
 		return httpapi.FlakeInfo{}, fmt.Errorf("service: clone %s: %w", repository, err)
 	}
 	info := httpapi.FlakeInfo{Repository: repository}
+	info.Branches = remoteBranches(ctx, s.runner(), repository)
 	ojunyApps := 0
 	for _, app := range []string{"prepare-repo", "regenerate-hardware"} {
 		if _, err := s.runner().Run(ctx, directory, nil, "nix", "eval", "--raw",
@@ -657,6 +658,30 @@ func (s *Service) InspectFlake(ctx context.Context, request httpapi.FlakeInspect
 		}
 	}
 	return info, nil
+}
+
+// remoteBranches lists the remote heads of a repository. Listing is advisory:
+// a failed or empty listing leaves the branch list empty and never blocks the
+// inspection.
+func remoteBranches(ctx context.Context, runner deploy.Runner, repository string) []string {
+	output, err := runner.Run(ctx, "", nil, "git", "ls-remote", "--heads", "--", repository)
+	if err != nil {
+		return nil
+	}
+	branches := make([]string, 0)
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		name, ok := strings.CutPrefix(fields[1], "refs/heads/")
+		if !ok || name == "" {
+			continue
+		}
+		branches = append(branches, name)
+	}
+	sort.Strings(branches)
+	return branches
 }
 
 func (s *Service) Deploy(ctx context.Context, id string, request httpapi.DeployRequest) (string, error) {

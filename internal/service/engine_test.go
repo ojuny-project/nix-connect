@@ -19,25 +19,37 @@ import (
 )
 
 type engineFakeRunner struct {
-	calls      []string
-	closure    string
-	activation string
-	warning    string
-	disks      string
-	blkid      string
-	allowOjuny bool
+	calls        []string
+	inputs       []string
+	closure      string
+	activation   string
+	warning      string
+	disks        string
+	blkid        string
+	blkidOutputs map[string]string
+	branches     string
+	branchesErr  error
+	allowOjuny   bool
 }
 
 func (f *engineFakeRunner) RunInput(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) (string, error) {
-	if _, err := io.ReadAll(stdin); err != nil {
+	data, err := io.ReadAll(stdin)
+	if err != nil {
 		return "", err
 	}
+	f.inputs = append(f.inputs, string(data))
 	return f.Run(ctx, dir, env, name, args...)
 }
 
 func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name string, args ...string) (string, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 	if name == "git" {
+		if len(args) > 0 && args[0] == "ls-remote" {
+			if f.branchesErr != nil {
+				return "", f.branchesErr
+			}
+			return f.branches, nil
+		}
 		for _, argument := range args {
 			if argument != "clone" {
 				continue
@@ -56,6 +68,11 @@ func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name str
 		return f.disks, nil
 	}
 	if name == "blkid" {
+		if f.blkidOutputs != nil {
+			if output, ok := f.blkidOutputs[strings.Join(args, " ")]; ok {
+				return output, nil
+			}
+		}
 		return f.blkid, nil
 	}
 	if name == "mkpasswd" {
@@ -288,7 +305,13 @@ func TestRunLiveDeployUsesTheTemplateInstallerWithoutDisko(t *testing.T) {
 
 func TestInspectFlakeDetectsTheFlow(t *testing.T) {
 	service, _ := newTestService(t)
-	runner := &engineFakeRunner{closure: "/nix/store/abc-system", allowOjuny: true}
+	runner := &engineFakeRunner{
+		closure:    "/nix/store/abc-system",
+		allowOjuny: true,
+		branches: "aaa refs/heads/main\n" +
+			"bbb refs/heads/dev\n" +
+			"ccc refs/heads/feature/widgets\n",
+	}
 	service.EngineRunner = runner
 	ctx := httpapi.WithPeer(context.Background(), "local")
 	info, err := service.InspectFlake(ctx, httpapi.FlakeInspectRequest{Repository: "https://example.invalid/flake", Branch: "main"})
@@ -301,8 +324,21 @@ func TestInspectFlakeDetectsTheFlow(t *testing.T) {
 	if len(info.Hosts) != 1 || info.Hosts[0] != "host" {
 		t.Fatalf("unexpected hosts %v", info.Hosts)
 	}
+	if joined := strings.Join(info.Branches, ","); joined != "dev,feature/widgets,main" {
+		t.Fatalf("unexpected branches %q", joined)
+	}
+	found := false
+	for _, call := range runner.calls {
+		if call == "git ls-remote --heads -- https://example.invalid/flake" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("the remote heads were not listed: %v", runner.calls)
+	}
 
-	generic := &engineFakeRunner{closure: "/nix/store/abc-system"}
+	generic := &engineFakeRunner{closure: "/nix/store/abc-system", branches: "aaa refs/heads/main\n"}
 	service.EngineRunner = generic
 	info, err = service.InspectFlake(ctx, httpapi.FlakeInspectRequest{Repository: "https://example.invalid/flake", Branch: "main"})
 	if err != nil {
@@ -310,6 +346,57 @@ func TestInspectFlakeDetectsTheFlow(t *testing.T) {
 	}
 	if info.Ojuny {
 		t.Fatal("a generic flake was classified as an Ojuny template")
+	}
+}
+
+func TestInspectFlakeKeepsAnEmptyBranchListWhenListingFails(t *testing.T) {
+	service, _ := newTestService(t)
+	service.EngineRunner = &engineFakeRunner{
+		closure:     "/nix/store/abc-system",
+		allowOjuny:  true,
+		branchesErr: errors.New("git: no remote"),
+	}
+	ctx := httpapi.WithPeer(context.Background(), "local")
+	info, err := service.InspectFlake(ctx, httpapi.FlakeInspectRequest{Repository: "https://example.invalid/flake", Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Ojuny {
+		t.Fatal("the failed branch listing broke the inspection")
+	}
+	if len(info.Branches) != 0 {
+		t.Fatalf("a failed listing returned branches %v", info.Branches)
+	}
+}
+
+func TestInspectFlakeListsBranchesWithoutABranch(t *testing.T) {
+	service, _ := newTestService(t)
+	runner := &engineFakeRunner{
+		closure:    "/nix/store/abc-system",
+		allowOjuny: true,
+		branches:   "aaa refs/heads/master\n",
+	}
+	service.EngineRunner = runner
+	ctx := httpapi.WithPeer(context.Background(), "local")
+	info, err := service.InspectFlake(ctx, httpapi.FlakeInspectRequest{Repository: "https://example.invalid/flake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(info.Branches, ","); joined != "master" {
+		t.Fatalf("unexpected branches %q", joined)
+	}
+	cloneFound := false
+	for _, call := range runner.calls {
+		if !strings.HasPrefix(call, "git clone ") {
+			continue
+		}
+		cloneFound = true
+		if strings.Contains(call, "--branch") {
+			t.Fatalf("the listing clone selected a branch: %s", call)
+		}
+	}
+	if !cloneFound {
+		t.Fatalf("the flake was not cloned: %v", runner.calls)
 	}
 }
 
@@ -670,6 +757,149 @@ func TestRunOjunyInstallMountsAnExistingHomePartition(t *testing.T) {
 	}
 	if strings.Contains(joined, "mkfs.ext4 -F -L home "+partition) {
 		t.Fatalf("the existing partition was formatted:\n%s", joined)
+	}
+}
+
+func TestRunOjunyInstallReformatsEncryptedHomeDisk(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	disk := filepath.Join(t.TempDir(), "home-disk")
+	partition := disk + "1"
+	if err := os.WriteFile(partition, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &engineFakeRunner{
+		closure:    "/nix/store/abc-system",
+		allowOjuny: true,
+		disks:      secondHomeDiskListing(disk, "", ""),
+		blkidOutputs: map[string]string{
+			"-s UUID -o value " + partition: "home-luks-uuid\n",
+		},
+	}
+	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository:     "https://example.invalid/flake",
+		Branch:         "main",
+		Host:           "host",
+		Disk:           "/dev/rootdisk",
+		Account:        "alice",
+		User:           "alice",
+		UserPassword:   "secret",
+		Firmware:       "efi",
+		HomeMode:       "reformat",
+		HomeDisk:       disk,
+		HomeFileSystem: "ext4",
+		HomeEncrypt:    true,
+		HomePassphrase: "home-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := service.JobManager.Get(job.ID)
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	mapper := "/dev/mapper/crypthome"
+	home := filepath.Join(service.InstallRoot, "home")
+	for _, expected := range []string{
+		"cryptsetup luksFormat --type luks2 --batch-mode --key-file - " + partition,
+		"cryptsetup open --key-file - " + partition + " crypthome",
+		"mkfs.ext4 -F -L home " + mapper,
+		"mount " + mapper + " " + home,
+		"cryptsetup close crypthome",
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q in the encrypted home install:\n%s", expected, joined)
+		}
+	}
+	if strings.Contains(joined, "home-secret") {
+		t.Fatalf("the passphrase appears in argv:\n%s", joined)
+	}
+	passphrases := 0
+	for _, input := range runner.inputs {
+		if input == "home-secret" {
+			passphrases++
+		}
+	}
+	if passphrases != 2 {
+		t.Fatalf("got %d passphrase stdin writes, want luksFormat and open: %v", passphrases, runner.inputs)
+	}
+	mountIndex := strings.Index(joined, "mount "+mapper+" "+home)
+	hardwareIndex := strings.Index(joined, "#regenerate-hardware")
+	if mountIndex < 0 || hardwareIndex < 0 || mountIndex > hardwareIndex {
+		t.Fatalf("the encrypted /home was not mounted before hardware generation:\n%s", joined)
+	}
+}
+
+func TestRunOjunyInstallMountsAnExistingLUKSHomePartition(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	disk := filepath.Join(t.TempDir(), "home-disk")
+	partition := disk + "1"
+	mapper := "/dev/mapper/crypthome"
+	runner := &engineFakeRunner{
+		closure:    "/nix/store/abc-system",
+		allowOjuny: true,
+		disks:      secondHomeDiskListing(disk, partition, "crypto_LUKS"),
+		blkidOutputs: map[string]string{
+			"-s TYPE -o value " + partition: "crypto_LUKS\n",
+			"-s UUID -o value " + partition: "existing-luks-uuid\n",
+			"-s TYPE -o value " + mapper:    "ext4\n",
+		},
+	}
+	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository:     "https://example.invalid/flake",
+		Branch:         "main",
+		Host:           "host",
+		Disk:           "/dev/rootdisk",
+		Account:        "alice",
+		User:           "alice",
+		UserPassword:   "secret",
+		Firmware:       "efi",
+		HomeMode:       "existing",
+		HomePartition:  partition,
+		HomePassphrase: "home-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := service.JobManager.Get(job.ID)
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	home := filepath.Join(service.InstallRoot, "home")
+	for _, expected := range []string{
+		"cryptsetup open --key-file - " + partition + " crypthome",
+		"blkid -s TYPE -o value " + mapper,
+		"mount -t ext4 " + mapper + " " + home,
+		"cryptsetup close crypthome",
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q in the existing LUKS install:\n%s", expected, joined)
+		}
+	}
+	if strings.Contains(joined, "mkfs.ext4 -F -L home "+partition) || strings.Contains(joined, "mkfs.ext4 -F -L home "+mapper) {
+		t.Fatalf("the existing LUKS partition was formatted:\n%s", joined)
+	}
+	passphrases := 0
+	for _, input := range runner.inputs {
+		if input == "home-secret" {
+			passphrases++
+		}
+	}
+	if passphrases != 1 {
+		t.Fatalf("got %d passphrase stdin writes, want one open: %v", passphrases, runner.inputs)
 	}
 }
 

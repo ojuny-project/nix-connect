@@ -200,27 +200,48 @@ func TestISOOutputPath(t *testing.T) {
 }
 
 func TestHomeSummaryRows(t *testing.T) {
-	reformat := homeSummaryRows("reformat", "/dev/sdb", "", "btrfs")
+	reformat := homeSummaryRows("reformat", "/dev/sdb", "", "btrfs", "LUKS")
 	joined := ""
 	for _, row := range reformat {
 		joined += row[0] + "=" + row[1] + "\n"
 	}
-	for _, expected := range []string{"Home mode=reformat", "Home disk=/dev/sdb", "Home filesystem=btrfs"} {
+	for _, expected := range []string{"Home mode=reformat", "Home disk=/dev/sdb", "Home filesystem=btrfs", "Home encryption=LUKS"} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("reformat summary is missing %q:\n%s", expected, joined)
 		}
 	}
-	existing := homeSummaryRows("existing", "", "/dev/sdb1", "")
+	existing := homeSummaryRows("existing", "", "/dev/sdb1", "", "LUKS")
 	joined = ""
 	for _, row := range existing {
 		joined += row[0] + "=" + row[1] + "\n"
 	}
-	if !strings.Contains(joined, "Home partition=/dev/sdb1") || strings.Contains(joined, "Home filesystem") {
+	if !strings.Contains(joined, "Home partition=/dev/sdb1") || !strings.Contains(joined, "Home encryption=LUKS") || strings.Contains(joined, "Home filesystem") {
 		t.Fatalf("unexpected existing summary:\n%s", joined)
 	}
-	none := homeSummaryRows("none", "", "", "")
+	none := homeSummaryRows("none", "", "", "", "none")
 	if len(none) != 1 || none[0][1] != "none" {
 		t.Fatalf("unexpected none summary %+v", none)
+	}
+	if homeEncryptionText("reformat", true, "") != "LUKS" ||
+		homeEncryptionText("reformat", false, "") != "none" ||
+		homeEncryptionText("existing", false, "crypto_LUKS") != "LUKS" ||
+		homeEncryptionText("existing", true, "ext4") != "none" {
+		t.Fatal("home encryption summary is wrong")
+	}
+}
+
+func TestBranchListText(t *testing.T) {
+	if got := branchListText(nil); got != "No branches found." {
+		t.Fatalf("a failed listing rendered %q", got)
+	}
+	if got := branchListText([]string{}); got != "No branches found." {
+		t.Fatalf("an empty branch list rendered %q", got)
+	}
+	text := branchListText([]string{"dev", "feature/widgets", "main"})
+	for _, expected := range []string{"dev", "feature/widgets", "main", "Branches:"} {
+		if !strings.Contains(text, expected) {
+			t.Fatalf("branch list is missing %q: %q", expected, text)
+		}
 	}
 }
 
@@ -241,6 +262,7 @@ func TestHomeCandidatesExcludeTheTargetDisk(t *testing.T) {
 			Children: []httpapi.Disk{
 				{Path: "/dev/sdb1", Type: "part", FileSystem: "ext4", Size: 100 << 30},
 				{Path: "/dev/sdb2", Type: "part", FileSystem: "vfat", Size: 1 << 30},
+				{Path: "/dev/sdb3", Type: "part", FileSystem: "crypto_LUKS", Size: 200 << 30},
 			},
 		},
 		{Path: "/dev/sdc", Type: "disk", Size: 32 << 30, Transport: "usb"},
@@ -250,7 +272,7 @@ func TestHomeCandidatesExcludeTheTargetDisk(t *testing.T) {
 		t.Fatalf("unexpected home disks %+v", homeDisks)
 	}
 	partitions := disks.HomePartitions(devices, "/dev/sda")
-	if len(partitions) != 1 || partitions[0].Path != "/dev/sdb1" {
+	if len(partitions) != 2 || partitions[0].Path != "/dev/sdb1" || partitions[1].Path != "/dev/sdb3" {
 		t.Fatalf("unexpected home partitions %+v", partitions)
 	}
 }

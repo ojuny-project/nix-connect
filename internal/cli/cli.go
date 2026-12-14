@@ -60,6 +60,8 @@ func Run(args []string) error {
 		return confirm(ctx, client, arguments)
 	case "cancel":
 		return cancel(ctx, client, arguments)
+	case "branches":
+		return branches(ctx, client, arguments)
 	case "register":
 		return register(ctx, client, arguments)
 	case "unregister":
@@ -104,6 +106,7 @@ Commands:
   job [--error] <job>             show a job, or only its error
   confirm <job>                   confirm a pending deployment
   cancel <job>                    cancel a job
+  branches --flake URL            list the remote branches of a flake
   register <device> --flake URL   register a flake on a device
   unregister <device>             remove a device registration
   deploy <device> --flake URL     install or deploy a different flake
@@ -275,6 +278,26 @@ func cancel(ctx context.Context, client *httpapi.Client, args []string) error {
 	return client.Cancel(ctx, args[0])
 }
 
+func branches(ctx context.Context, client *httpapi.Client, args []string) error {
+	set := flag.NewFlagSet("branches", flag.ContinueOnError)
+	repository := set.String("flake", "", "flake git URL")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	url := strings.TrimSpace(*repository)
+	if url == "" {
+		return errors.New("nixconnect: branches requires --flake URL")
+	}
+	info, err := client.InspectFlake(ctx, httpapi.FlakeInspectRequest{Repository: url})
+	if err != nil {
+		return fmt.Errorf("nixconnect: cannot list branches: %w", err)
+	}
+	for _, branch := range info.Branches {
+		fmt.Println(branch)
+	}
+	return nil
+}
+
 func register(ctx context.Context, client *httpapi.Client, args []string) error {
 	set := flag.NewFlagSet("register", flag.ContinueOnError)
 	repository := set.String("flake", "", "flake git URL")
@@ -346,6 +369,8 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 	homeDisk := set.String("home-disk", "", "whole disk for a reformatted /home")
 	homePartition := set.String("home-partition", "", "existing partition for /home")
 	homeFileSystem := set.String("home-filesystem", "ext4", "filesystem for a reformatted /home: ext4, btrfs, xfs or f2fs")
+	homeEncrypt := set.Bool("home-encrypt", false, "encrypt a reformatted /home with LUKS2")
+	homePassphrase := set.String("home-passphrase", "", "LUKS2 passphrase for an encrypted or existing LUKS /home")
 	password := set.String("password", "", "sudo password for the target account")
 	passwordStdin := set.Bool("password-stdin", false, "read the sudo password from stdin")
 	mode := set.String("mode", "", "magic rollback mode: automatic or manual")
@@ -412,6 +437,8 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 		HomeDisk:         *homeDisk,
 		HomePartition:    *homePartition,
 		HomeFileSystem:   *homeFileSystem,
+		HomeEncrypt:      *homeEncrypt,
+		HomePassphrase:   *homePassphrase,
 	})
 	if err != nil {
 		return err

@@ -160,6 +160,8 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		Partition:  request.HomePartition,
 		FileSystem: request.HomeFileSystem,
 		TargetDisk: request.Disk,
+		Encrypt:    request.HomeEncrypt,
+		Passphrase: request.HomePassphrase,
 	}
 	if homeLayout.Mode != "" && homeLayout.Mode != deploy.HomeModeNone {
 		if _, err := s.JobManager.SetPhase(jobID, "preparing /home"); err != nil {
@@ -175,7 +177,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		// generated hardware module records fileSystems."/home".
 		defer func() {
 			cleanupContext := context.WithoutCancel(ctx)
-			if err := homeLayout.Unmount(cleanupContext, s.runner()); err != nil {
+			if err := homeLayout.Unmount(cleanupContext, s.runner(), homeMount); err != nil {
 				s.JobManager.AppendLog(jobID, "unmount home: "+err.Error())
 			}
 		}()

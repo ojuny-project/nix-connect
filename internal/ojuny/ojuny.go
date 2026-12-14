@@ -19,7 +19,12 @@ type Preparer struct {
 
 func (p *Preparer) Clone(ctx context.Context, url, branch, dir string) error {
 	git := p.git()
-	output, err := p.Runner.Run(ctx, "", nil, git, "clone", "--branch", branch, "--single-branch", url, dir)
+	args := []string{"clone"}
+	if branch != "" {
+		args = append(args, "--branch", branch)
+	}
+	args = append(args, "--single-branch", url, dir)
+	output, err := p.Runner.Run(ctx, "", nil, git, args...)
 	if err != nil {
 		return fmt.Errorf("ojuny: clone: %w: %s", err, output)
 	}

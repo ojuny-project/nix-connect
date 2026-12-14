@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 type homeRunner struct {
 	calls    []string
+	inputs   []string
 	outputs  map[string]string
 	failures map[string]error
 }
@@ -36,6 +38,15 @@ func (r *homeRunner) Run(_ context.Context, _ string, _ []string, name string, a
 		}
 	}
 	return "", nil
+}
+
+func (r *homeRunner) RunInput(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) (string, error) {
+	data, err := io.ReadAll(stdin)
+	if err != nil {
+		return "", err
+	}
+	r.inputs = append(r.inputs, string(data))
+	return r.Run(ctx, dir, env, name, args...)
 }
 
 func (r *homeRunner) joined() string {
@@ -125,6 +136,168 @@ func TestHomeExistingMountsWithoutFormatting(t *testing.T) {
 	}
 }
 
+func TestHomeExistingPlainMountsWithEncryptionToggleOn(t *testing.T) {
+	root := t.TempDir()
+	partition := "/dev/other1"
+	runner := &homeRunner{outputs: map[string]string{
+		"blkid -s TYPE -o value " + partition: "ext4\n",
+	}}
+	layout := HomeLayout{
+		Root:       root,
+		Mode:       HomeModeExisting,
+		Partition:  partition,
+		TargetDisk: "/dev/rootdisk",
+		Encrypt:    true,
+		Devices: []HomeDevice{
+			homeBlockDevice("/dev/other", HomeDevice{Path: partition, Type: "part", FileSystem: "ext4"}),
+		},
+	}
+	mount, err := layout.Prepare(context.Background(), runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mount.Encrypted || mount.ParentUUID != "" || mount.Device != partition {
+		t.Fatalf("a plain existing partition became encrypted: %+v", mount)
+	}
+	if strings.Contains(runner.joined(), "cryptsetup") {
+		t.Fatalf("a plain existing partition ran cryptsetup:\n%s", runner.joined())
+	}
+}
+
+func TestHomeReformatLUKSFormatsAndMountsTheMapper(t *testing.T) {
+	root := t.TempDir()
+	disk := filepath.Join(t.TempDir(), "homedisk")
+	partition := partitionDevice(disk, 1)
+	if err := os.WriteFile(partition, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &homeRunner{outputs: map[string]string{
+		"blkid -s UUID -o value " + partition: "luks-parent-uuid\n",
+	}}
+	layout := HomeLayout{
+		Root:       root,
+		Mode:       HomeModeReformat,
+		Disk:       disk,
+		FileSystem: "ext4",
+		Encrypt:    true,
+		Passphrase: "home-secret",
+		TargetDisk: "/dev/rootdisk",
+		Devices:    []HomeDevice{homeBlockDevice(disk)},
+	}
+	mount, err := layout.Prepare(context.Background(), runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapper := "/dev/mapper/crypthome"
+	if !mount.Encrypted || mount.Mapper != "crypthome" || mount.ParentUUID != "luks-parent-uuid" || mount.Device != mapper {
+		t.Fatalf("unexpected encrypted mount %+v", mount)
+	}
+	joined := runner.joined()
+	for _, expected := range []string{
+		"sgdisk --zap-all " + disk,
+		"cryptsetup luksFormat --type luks2 --batch-mode --key-file - " + partition,
+		"cryptsetup open --key-file - " + partition + " crypthome",
+		"mkfs.ext4 -F -L home " + mapper,
+		"mount " + mapper + " " + mount.Mountpoint,
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q:\n%s", expected, joined)
+		}
+	}
+	luksIndex := strings.Index(joined, "cryptsetup luksFormat")
+	openIndex := strings.Index(joined, "cryptsetup open")
+	formatIndex := strings.Index(joined, "mkfs.ext4")
+	if luksIndex < 0 || openIndex < luksIndex || formatIndex < openIndex {
+		t.Fatalf("the LUKS commands are out of order:\n%s", joined)
+	}
+	if strings.Contains(joined, "home-secret") {
+		t.Fatalf("the passphrase appears in argv:\n%s", joined)
+	}
+	if len(runner.inputs) != 2 {
+		t.Fatalf("got %d stdin writes, want luksFormat and open: %v", len(runner.inputs), runner.inputs)
+	}
+	for _, input := range runner.inputs {
+		if input != "home-secret" {
+			t.Fatalf("stdin carried %q, want the passphrase alone", input)
+		}
+	}
+}
+
+func TestHomeExistingLUKSOpensAndMountsTheMapper(t *testing.T) {
+	root := t.TempDir()
+	partition := "/dev/other1"
+	mapper := "/dev/mapper/crypthome"
+	runner := &homeRunner{outputs: map[string]string{
+		"blkid -s TYPE -o value " + partition: "crypto_LUKS\n",
+		"blkid -s UUID -o value " + partition: "existing-luks-uuid\n",
+		"blkid -s TYPE -o value " + mapper:    "btrfs\n",
+	}}
+	layout := HomeLayout{
+		Root:       root,
+		Mode:       HomeModeExisting,
+		Partition:  partition,
+		Passphrase: "home-secret",
+		TargetDisk: "/dev/rootdisk",
+		Devices: []HomeDevice{
+			homeBlockDevice("/dev/other", HomeDevice{Path: partition, Type: "part", FileSystem: "crypto_LUKS"}),
+		},
+	}
+	mount, err := layout.Prepare(context.Background(), runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mount.Encrypted || mount.Mapper != "crypthome" || mount.ParentUUID != "existing-luks-uuid" || mount.FileSystem != "btrfs" || mount.Device != mapper {
+		t.Fatalf("unexpected existing LUKS mount %+v", mount)
+	}
+	joined := runner.joined()
+	for _, expected := range []string{
+		"blkid -s TYPE -o value " + partition,
+		"blkid -s UUID -o value " + partition,
+		"cryptsetup open --key-file - " + partition + " crypthome",
+		"blkid -s TYPE -o value " + mapper,
+		"mount -t btrfs " + mapper + " " + mount.Mountpoint,
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q:\n%s", expected, joined)
+		}
+	}
+	for _, forbidden := range []string{"sgdisk", "mkfs.", "partprobe"} {
+		if strings.Contains(joined, forbidden) {
+			t.Fatalf("existing LUKS mode formatted the partition with %q:\n%s", forbidden, joined)
+		}
+	}
+	if len(runner.inputs) != 1 || runner.inputs[0] != "home-secret" {
+		t.Fatalf("unexpected stdin writes %v", runner.inputs)
+	}
+}
+
+func TestHomeExistingLUKSRejectsUnsupportedInnerFileSystem(t *testing.T) {
+	root := t.TempDir()
+	partition := "/dev/other1"
+	mapper := "/dev/mapper/crypthome"
+	runner := &homeRunner{outputs: map[string]string{
+		"blkid -s TYPE -o value " + partition: "crypto_LUKS\n",
+		"blkid -s UUID -o value " + partition: "existing-luks-uuid\n",
+		"blkid -s TYPE -o value " + mapper:    "vfat\n",
+	}}
+	layout := HomeLayout{
+		Root:       root,
+		Mode:       HomeModeExisting,
+		Partition:  partition,
+		Passphrase: "home-secret",
+		Devices: []HomeDevice{
+			homeBlockDevice("/dev/other", HomeDevice{Path: partition, Type: "part", FileSystem: "crypto_LUKS"}),
+		},
+	}
+	_, err := layout.Prepare(context.Background(), runner)
+	if err == nil || !strings.Contains(err.Error(), "the LUKS /home must contain ext4, btrfs, xfs or f2fs") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(runner.joined(), "cryptsetup close crypthome") {
+		t.Fatalf("the mapper was left open:\n%s", runner.joined())
+	}
+}
+
 func TestHomeReformatValidation(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -165,6 +338,11 @@ func TestHomeReformatValidation(t *testing.T) {
 			name:    "missing filesystem",
 			layout:  HomeLayout{Mode: HomeModeReformat, Disk: "/dev/sdb", Devices: []HomeDevice{homeBlockDevice("/dev/sdb")}},
 			message: "reformat requires a filesystem",
+		},
+		{
+			name:    "missing encryption passphrase",
+			layout:  HomeLayout{Mode: HomeModeReformat, Disk: "/dev/sdb", FileSystem: "ext4", Encrypt: true, Devices: []HomeDevice{homeBlockDevice("/dev/sdb")}},
+			message: "an encryption passphrase is required",
 		},
 		{
 			name:    "unsupported filesystem",
@@ -225,7 +403,14 @@ func TestHomeExistingValidation(t *testing.T) {
 			layout:    HomeLayout{Mode: HomeModeExisting, Partition: "/dev/sdb1"},
 			partition: HomeDevice{Path: "/dev/sdb1", Type: "part"},
 			outputs:   map[string]string{"blkid -s TYPE -o value /dev/sdb1": "vfat\n"},
-			message:   "existing /home must be ext4, btrfs, xfs or f2fs",
+			message:   "existing /home must be ext4, btrfs, xfs, f2fs or LUKS",
+		},
+		{
+			name:      "LUKS without passphrase",
+			layout:    HomeLayout{Mode: HomeModeExisting, Partition: "/dev/sdb1"},
+			partition: HomeDevice{Path: "/dev/sdb1", Type: "part", FileSystem: "crypto_LUKS"},
+			outputs:   map[string]string{"blkid -s TYPE -o value /dev/sdb1": "crypto_LUKS\n"},
+			message:   "an encryption passphrase is required",
 		},
 		{
 			name:      "blkid failure",
@@ -351,21 +536,38 @@ func TestHomeUnmountRemovesTheMount(t *testing.T) {
 	root := t.TempDir()
 	runner := &homeRunner{}
 	layout := HomeLayout{Root: root, Mode: HomeModeExisting}
-	if err := layout.Unmount(context.Background(), runner); err != nil {
+	mount := HomeMount{Encrypted: false}
+	if err := layout.Unmount(context.Background(), runner, mount); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(runner.joined(), "umount "+filepath.Join(root, "home")) {
 		t.Fatalf("the home mount was not removed:\n%s", runner.joined())
 	}
 	runner = &homeRunner{failures: map[string]error{"mountpoint": errors.New("not mounted")}}
-	if err := layout.Unmount(context.Background(), runner); err != nil {
+	if err := layout.Unmount(context.Background(), runner, mount); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(runner.joined(), "umount") {
 		t.Fatalf("an unmounted home was unmounted:\n%s", runner.joined())
 	}
-	if err := (HomeLayout{Mode: HomeModeNone}).Unmount(context.Background(), &homeRunner{}); err != nil {
+	if err := (HomeLayout{Mode: HomeModeNone}).Unmount(context.Background(), &homeRunner{}, HomeMount{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHomeUnmountClosesTheMapperAfterUmount(t *testing.T) {
+	root := t.TempDir()
+	runner := &homeRunner{}
+	layout := HomeLayout{Root: root, Mode: HomeModeExisting}
+	mount := HomeMount{Encrypted: true, Mapper: "crypthome"}
+	if err := layout.Unmount(context.Background(), runner, mount); err != nil {
+		t.Fatal(err)
+	}
+	joined := runner.joined()
+	umountIndex := strings.Index(joined, "umount "+filepath.Join(root, "home"))
+	closeIndex := strings.Index(joined, "cryptsetup close crypthome")
+	if umountIndex < 0 || closeIndex < 0 || closeIndex < umountIndex {
+		t.Fatalf("the mapper was not closed after the unmount:\n%s", joined)
 	}
 }
 

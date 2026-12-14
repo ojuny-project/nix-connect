@@ -181,21 +181,57 @@ A live Ojuny install can use a second drive as `/home`:
 $ nixconnect deploy <device> --flake URL --host <host> \
     --home-mode reformat --home-disk /dev/sdb --home-filesystem ext4
 $ nixconnect deploy <device> --flake URL --host <host> \
+    --home-mode reformat --home-disk /dev/sdb --home-filesystem btrfs \
+    --home-encrypt --home-passphrase 'secret'
+$ nixconnect deploy <device> --flake URL --host <host> \
     --home-mode existing --home-partition /dev/sdb1
 ```
 
 `--home-mode` accepts `none`, `reformat` and `existing`. `reformat` requires a
 whole disk, creates one GPT partition and formats it as ext4, btrfs, xfs or
-f2fs. `existing` mounts an ext4, btrfs, xfs or f2fs partition without formatting
-it. Both modes reject the target disk, the live medium, mounted devices,
-removable and USB media, the ESP and unsupported filesystems. The same fields
-are available in the GTK wizard and the TUI deploy form.
+f2fs. `existing` mounts an ext4, btrfs, xfs or f2fs partition—or an existing
+`crypto_LUKS` partition—without formatting it. Both modes reject the target disk,
+the live medium, mounted devices, removable and USB media, the ESP and
+unsupported filesystems. The same fields are available in the GTK wizard and
+the TUI deploy form.
+
+LUKS is optional for both modes. For `reformat`, enable `--home-encrypt` and
+provide `--home-passphrase`. For `existing`, a plain supported partition mounts
+directly, while a `crypto_LUKS` partition requires the passphrase and is opened
+as `crypthome`; encryption is not mandatory for existing partitions. The boot
+passphrase is prompted by initrd at boot. No keyfile is written or configured.
 
 The home device is mounted before `regenerate-hardware`, so the generated
 hardware module contains `fileSystems."/home"`. The primary user's directory is
-normalized to mode `0700` and ownership `1000:100`, and the home mount is
-removed after the install. LUKS is not supported for the home device. The
-generic non-Ojuny flake install path is unchanged.
+normalized to mode `0700` and ownership `1000:100`, the home mount is unmounted
+and the LUKS mapper is closed after the install. The generic non-Ojuny flake
+install path is unchanged.
+
+## Branch selection
+
+One fork can serve several devices: keep one branch per device in the same
+repository and select the branch for each deployment. The registration stores
+that branch and every later update uses it.
+
+The GTK deploy wizard shows the remote branch names below the branch field. The
+field stays editable, so a branch that is not listed can still be typed. The
+list refreshes when the flake URL changes, and a failed listing only leaves the
+list empty; the wizard keeps working with the typed branch.
+
+`nixconnect branches --flake URL` prints the same remote branch names one per
+line.
+
+The branch is part of the registration and of every deploy and publish request:
+
+```console
+$ nixconnect register <device> --flake URL --branch <device-branch> --host <host>
+$ nixconnect deploy <device> --flake URL --branch <device-branch> --host <host>
+$ nixconnect publish --remote URL --branch <device-branch>
+```
+
+`--branch` defaults to `main` on `register` and `deploy`. On `publish` an empty
+`--branch` keeps the registered branch, falling back to `main`. The branch list
+is advisory and does not change the existing flag behavior or the install flow.
 
 ## Documentation
 

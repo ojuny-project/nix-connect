@@ -22,6 +22,10 @@ type fakeService struct {
 	selectKey string
 	isoSource string
 	received  httpapi.KeyReceiveRequest
+	register  httpapi.RegisterRequest
+	deploy    httpapi.DeployRequest
+	publish   httpapi.PublishRequest
+	inspect   httpapi.FlakeInspectRequest
 }
 
 func (f *fakeService) Status(context.Context) httpapi.Status {
@@ -33,13 +37,23 @@ func (f *fakeService) Devices(context.Context) []httpapi.Device {
 }
 
 func (f *fakeService) InspectFlake(_ context.Context, request httpapi.FlakeInspectRequest) (httpapi.FlakeInfo, error) {
-	return httpapi.FlakeInfo{Repository: request.Repository, Ojuny: true, Hosts: []string{"host"}}, nil
+	f.inspect = request
+	return httpapi.FlakeInfo{
+		Repository: request.Repository,
+		Ojuny:      true,
+		Hosts:      []string{"host"},
+		Branches:   []string{"main", "dev"},
+	}, nil
 }
 
-func (f *fakeService) Register(context.Context, string, httpapi.RegisterRequest) error { return nil }
-func (f *fakeService) Unregister(context.Context, string, string) error                { return nil }
+func (f *fakeService) Register(_ context.Context, _ string, request httpapi.RegisterRequest) error {
+	f.register = request
+	return nil
+}
+func (f *fakeService) Unregister(context.Context, string, string) error { return nil }
 
-func (f *fakeService) Deploy(context.Context, string, httpapi.DeployRequest) (string, error) {
+func (f *fakeService) Deploy(_ context.Context, _ string, request httpapi.DeployRequest) (string, error) {
+	f.deploy = request
 	return "deploy-job", nil
 }
 
@@ -147,7 +161,8 @@ func (f *fakeService) SetISOSource(_ context.Context, source string) error {
 	return nil
 }
 
-func (f *fakeService) Publish(context.Context, httpapi.PublishRequest) (string, error) {
+func (f *fakeService) Publish(_ context.Context, request httpapi.PublishRequest) (string, error) {
+	f.publish = request
 	return "publish-job", nil
 }
 
@@ -247,22 +262,45 @@ func TestRunReadCommands(t *testing.T) {
 	}
 }
 
+func TestRunBranchesCommand(t *testing.T) {
+	socket, service, _ := startServer(t)
+	output, err := runCLI(t, socket, "branches", "--flake", "https://example.invalid/flake")
+	if err != nil || output != "main\ndev\n" {
+		t.Fatalf("branches: %q %v", output, err)
+	}
+	if service.inspect.Repository != "https://example.invalid/flake" || service.inspect.Branch != "" {
+		t.Fatalf("unexpected inspect request: %+v", service.inspect)
+	}
+	if output, err := runCLI(t, socket, "branches"); err == nil {
+		t.Fatalf("branches without --flake was accepted: %q", output)
+	}
+}
+
 func TestRunMutationCommands(t *testing.T) {
 	socket, service, _ := startServer(t)
-	if output, err := runCLI(t, socket, "register", "peer", "--flake", "repo", "--branch", "main", "--host", "host"); err != nil {
+	if output, err := runCLI(t, socket, "register", "peer", "--flake", "repo", "--branch", "register-branch", "--host", "host"); err != nil {
 		t.Fatalf("register: %q %v", output, err)
+	}
+	if service.register.Branch != "register-branch" {
+		t.Fatalf("register did not forward --branch: %+v", service.register)
 	}
 	if output, err := runCLI(t, socket, "unregister", "peer"); err != nil {
 		t.Fatalf("unregister: %q %v", output, err)
 	}
-	if output, err := runCLI(t, socket, "deploy", "peer", "--flake", "repo", "--branch", "main", "--host", "host"); err != nil || !strings.Contains(output, "deploy-job") {
+	if output, err := runCLI(t, socket, "deploy", "peer", "--flake", "repo", "--branch", "deploy-branch", "--host", "host"); err != nil || !strings.Contains(output, "deploy-job") {
 		t.Fatalf("deploy: %q %v", output, err)
+	}
+	if service.deploy.Branch != "deploy-branch" {
+		t.Fatalf("deploy did not forward --branch: %+v", service.deploy)
 	}
 	if output, err := runCLI(t, socket, "update", "peer"); err != nil || !strings.Contains(output, "update-job") {
 		t.Fatalf("update: %q %v", output, err)
 	}
-	if output, err := runCLI(t, socket, "publish", "--remote", "https://example.invalid/new", "--branch", "main"); err != nil || !strings.Contains(output, "publish-job") {
+	if output, err := runCLI(t, socket, "publish", "--remote", "https://example.invalid/new", "--branch", "publish-branch"); err != nil || !strings.Contains(output, "publish-job") {
 		t.Fatalf("publish: %q %v", output, err)
+	}
+	if service.publish.Branch != "publish-branch" {
+		t.Fatalf("publish did not forward --branch: %+v", service.publish)
 	}
 	if output, err := runCLI(t, socket, "build-iso"); err != nil || !strings.Contains(output, "iso-job") {
 		t.Fatalf("build-iso: %q %v", output, err)

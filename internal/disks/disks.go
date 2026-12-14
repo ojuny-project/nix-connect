@@ -71,12 +71,11 @@ func Label(disk httpapi.Disk) string {
 }
 
 // HomeFileSystems are the filesystems the second-drive /home step can create
-// and mount.
+// and mount inside a plain or LUKS partition.
 var HomeFileSystems = []string{"ext4", "btrfs", "xfs", "f2fs"}
 
 // IsHomeFileSystem reports whether a filesystem can hold the installed user's
-// home. vfat, NTFS and LUKS are excluded because they cannot carry POSIX
-// ownership or need a passphrase prompt this step does not have.
+// home. vfat and NTFS are excluded because they cannot carry POSIX ownership.
 func IsHomeFileSystem(fileSystem string) bool {
 	for _, supported := range HomeFileSystems {
 		if strings.EqualFold(fileSystem, supported) {
@@ -84,6 +83,30 @@ func IsHomeFileSystem(fileSystem string) bool {
 		}
 	}
 	return false
+}
+
+// IsExistingHomeFileSystem reports whether an existing partition can be used as
+// /home. A LUKS container is accepted because its inner filesystem is checked
+// after the mapper is opened.
+func IsExistingHomeFileSystem(fileSystem string) bool {
+	return IsHomeFileSystem(fileSystem) || strings.EqualFold(fileSystem, "crypto_LUKS")
+}
+
+// IsLUKS reports whether the filesystem marker is a LUKS container.
+func IsLUKS(fileSystem string) bool {
+	return strings.EqualFold(fileSystem, "crypto_LUKS")
+}
+
+// PartitionFileSystem returns the filesystem reported for a partition path.
+func PartitionFileSystem(devices []httpapi.Disk, path string) string {
+	for _, disk := range devices {
+		for _, partition := range disk.Children {
+			if samePath(partition.Path, path) {
+				return partition.FileSystem
+			}
+		}
+	}
+	return ""
 }
 
 // HomeDisks lists the whole disks available for a reformatted /home. It applies
@@ -102,7 +125,8 @@ func HomeDisks(devices []httpapi.Disk, targetDisk string) []httpapi.Disk {
 
 // HomePartitions lists the existing partitions that can be used as /home. The
 // target disk and its partitions, the live medium, mounted partitions, ESPs and
-// unsupported filesystems are excluded.
+// unsupported filesystems are excluded. Plain supported filesystems and LUKS
+// containers are offered.
 func HomePartitions(devices []httpapi.Disk, targetDisk string) []httpapi.Disk {
 	result := make([]httpapi.Disk, 0, len(devices))
 	for _, disk := range devices {
@@ -119,7 +143,7 @@ func HomePartitions(devices []httpapi.Disk, targetDisk string) []httpapi.Disk {
 			if partition.Type != "part" || mountedPartition(partition) {
 				continue
 			}
-			if !IsHomeFileSystem(partition.FileSystem) || isESP(partition) {
+			if !IsExistingHomeFileSystem(partition.FileSystem) || isESP(partition) {
 				continue
 			}
 			result = append(result, partition)

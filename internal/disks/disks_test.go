@@ -83,15 +83,22 @@ func TestHomePartitionsFilterTheTargetDiskAndUnsupportedFilesystems(t *testing.T
 				{Path: "/dev/sdb2", Type: "part", FileSystem: "vfat", Size: 1 << 30},
 				{Path: "/dev/sdb3", Type: "part", FileSystem: "xfs", Size: 50 << 30, Mountpoints: []string{"/data"}},
 				{Path: "/dev/sdb4", Type: "part", FileSystem: "btrfs", Size: 50 << 30, Mountpoints: []string{"/boot"}},
+				{Path: "/dev/sdb5", Type: "part", FileSystem: "crypto_LUKS", Size: 200 << 30},
 			},
 		},
 	}
 	partitions := HomePartitions(devices, "/dev/sda")
-	if len(partitions) != 1 || partitions[0].Path != "/dev/sdb1" {
+	if len(partitions) != 2 || partitions[0].Path != "/dev/sdb1" || partitions[1].Path != "/dev/sdb5" {
 		t.Fatalf("unexpected home partitions %+v", partitions)
 	}
 	if !IsHomeFileSystem("ext4") || !IsHomeFileSystem("BTRFS") || IsHomeFileSystem("vfat") {
 		t.Fatal("home filesystem detection is wrong")
+	}
+	if !IsExistingHomeFileSystem("crypto_LUKS") || !IsLUKS("Crypto_LUKS") || IsLUKS("ext4") {
+		t.Fatal("existing LUKS detection is wrong")
+	}
+	if fileSystem := PartitionFileSystem(devices, "/dev/sdb5"); fileSystem != "crypto_LUKS" {
+		t.Fatalf("unexpected partition filesystem %q", fileSystem)
 	}
 	label := PartitionLabel(httpapi.Disk{Path: "/dev/sdb1", Size: 100 << 30, FileSystem: "ext4"})
 	if !strings.Contains(label, "/dev/sdb1") || !strings.Contains(label, "ext4") {

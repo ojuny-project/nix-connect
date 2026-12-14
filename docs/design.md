@@ -97,12 +97,17 @@ produces.
   swap, encryption and encryption passphrase.
 - The optional second-drive `/home` step is part of the same install request.
   `homeMode` is `none`, `reformat` or `existing`. `reformat` requires a whole
-  disk, creates one GPT partition and formats it as ext4, btrfs, xfs or f2fs.
-  `existing` mounts an ext4, btrfs, xfs or f2fs partition without formatting it.
-  Both modes reject the target disk, the live medium, mounted devices, removable
-  and USB media, the ESP and unsupported filesystems. The home device is mounted
-  at `<root>/home` before `regenerate-hardware`, so the generated module records
-  `fileSystems."/home"`. LUKS is not supported for the home device.
+  disk, creates one GPT partition and formats it as ext4, btrfs, xfs or f2fs,
+  optionally inside LUKS2. `existing` mounts an ext4, btrfs, xfs or f2fs
+  partition without formatting it, or opens an existing `crypto_LUKS` partition
+  and mounts its inner filesystem. Both modes reject the target disk, the live
+  medium, mounted devices, removable and USB media, the ESP and unsupported
+  filesystems. LUKS is optional for both modes: `homeEncrypt` and
+  `homePassphrase` encrypt a reformat, and an existing LUKS partition requires
+  the passphrase. The boot passphrase is prompted by initrd; no keyfile is
+  written. The home device is mounted at `<root>/home` before
+  `regenerate-hardware`, so the generated module records
+  `fileSystems."/home"`.
 
 ### 4.4 Secure Boot
 
@@ -210,10 +215,12 @@ GUI launches a terminal emulator with the same parameters.
 - `ncon panic` (revoke all management privileges)
 
 For an Ojuny live install, `deploy` also accepts `--home-mode none|reformat|existing`,
-`--home-disk DISK` for reformat, `--home-partition PARTITION` for existing, and
-`--home-filesystem ext4|btrfs|xfs|f2fs`. The GTK wizard and the TUI deploy form
-expose the same fields, list only eligible whole disks and supported partitions,
-and show the selection on the summary page.
+`--home-disk DISK` for reformat, `--home-partition PARTITION` for existing,
+`--home-filesystem ext4|btrfs|xfs|f2fs`, and `--home-encrypt` with
+`--home-passphrase PASSPHRASE` for an encrypted reformat or an existing LUKS
+partition. The GTK wizard and the TUI deploy form expose the same fields, list
+only eligible whole disks and supported or LUKS partitions, and show the
+selection and encryption state on the summary page.
 
 Every command has a GUI equivalent. Mutating commands require the consent gate,
 and the non-interactive form requires `--yes` where a confirmation would
@@ -605,10 +612,12 @@ requires one.
 `POST /v1/devices/{id}/ssh` returns connection parameters and a short-lived agent
 socket path. It does not proxy the session.
 
-A deploy request carries `homeMode`, `homeDisk`, `homePartition` and
-`homeFileSystem` alongside the existing disk and Ojuny install fields. Empty
-`homeMode` means `none`. The target validates the mode and the selected device
-before it runs `regenerate-hardware`.
+A deploy request carries `homeMode`, `homeDisk`, `homePartition`,
+`homeFileSystem`, `homeEncrypt` and `homePassphrase` alongside the existing disk
+and Ojuny install fields. Empty `homeMode` means `none`. `homeEncrypt` defaults
+to false; a passphrase is required only when encrypting a reformat or opening an
+existing LUKS partition. The target validates the mode, passphrase and selected
+device before it runs `regenerate-hardware`.
 
 `GET /v1/jobs` returns local jobs, jobs this manager started on other devices,
 and the own jobs of every online managed device. `GET /v1/jobs/local` returns
@@ -669,9 +678,9 @@ This is the live-target path.
 2. The administrator answers the install prompts: disk, firmware, hostname,
    account, password or SSH keys, locale, keymap, timezone, swap, encryption,
    encryption passphrase, and the optional second-drive `/home` mode, disk,
-   partition and filesystem. If the selected flake does not include the
-   nix-connect daemon, the warning from section 15.3 applies before the
-   destructive phase.
+   partition, filesystem, encryption and passphrase. If the selected flake does
+   not include the nix-connect daemon, the warning from section 15.3 applies
+   before the destructive phase.
 3. The administration daemon clones the flake, prepares it if needed, and builds
    the system closure.
 4. The daemon copies the closure to the target over one SSH connection, then
@@ -818,9 +827,10 @@ The flow:
 1. Clone the registered URL and branch into a job directory.
 2. Create a git backup ref at the pre-edit HEAD.
 3. Partition and mount the target root disk. When a second-drive `/home` mode
-   is selected, reformat the whole home disk or mount the existing partition at
-   `<target>/home`, then normalize the primary user directory to `1000:100`
-   with mode `0700`. This happens before hardware generation.
+   is selected, reformat the whole home disk—optionally with LUKS2—or mount the
+   existing partition, opening it as `crypthome` when it is `crypto_LUKS`, then
+   normalize the primary user directory to `1000:100` with mode `0700`. This
+   happens before hardware generation.
 4. Run the template's preparation with the install prompt values.
 5. The preparation writes the target hardware and disko module, the bootloader,
    the user module with the administrator's public key, the host imports, and
@@ -1256,12 +1266,13 @@ documented shape rules. The CI gate in section 22.3 enforces it.
 31. Fingerprints contain `/` in their base64 form. Control routes receive them
     URL-escaped; a client that sends a raw fingerprint gets a 404 from the
     router.
-32. The second-drive `/home` step has no LUKS support. An encrypted home
-    partition would need a passphrase prompt and an initrd keyfile design that
-    this step does not define.
+32. LUKS is optional for both second-drive `/home` modes. The home passphrase
+    transits to the target during install, is passed to `cryptsetup` on stdin,
+    and is never written to a keyfile. The boot passphrase is prompted by
+    initrd; a missing home device or wrong passphrase fails the boot mount.
 33. vfat and NTFS cannot be used as `/home` because they cannot carry the
-    installed user's POSIX ownership. The step accepts ext4, btrfs, xfs and
-    f2fs only.
+    installed user's POSIX ownership. Plain and LUKS containers must hold ext4,
+    btrfs, xfs or f2fs.
 34. An existing `/home` with several top-level user directories and no directory
     matching the installed user stops the install with a named error instead of
     guessing which directory owns the account.

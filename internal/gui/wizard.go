@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	gtk "github.com/diamondburned/gotk4/pkg/gtk/v4"
@@ -14,6 +15,9 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/disks"
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 )
+
+// branchRefreshDelay limits how often typing the flake URL starts an inspect.
+const branchRefreshDelay = 500 * time.Millisecond
 
 type wizardStep struct {
 	name    string
@@ -45,6 +49,8 @@ type deployWizard struct {
 
 	repository       *gtk.Entry
 	branch           *gtk.Entry
+	branchList       *gtk.Label
+	branchRevision   int
 	targetRepository *gtk.Entry
 	clonePath        *gtk.Entry
 	info             httpapi.FlakeInfo
@@ -87,6 +93,8 @@ type deployWizard struct {
 	homePartition      *gtk.DropDown
 	homePartitionPaths []string
 	homeFileSystem     *gtk.DropDown
+	homeEncrypt        *gtk.Switch
+	homePassphrase     *gtk.Entry
 
 	summary *gtk.Box
 }
@@ -300,6 +308,7 @@ func (w *deployWizard) detect() {
 				return
 			}
 			w.info = info
+			w.setBranchList(branchListText(info.Branches))
 			w.targetDisks = target.Disks
 			w.targetFirmware = target.Firmware
 			if targetErr != nil {
@@ -325,15 +334,78 @@ func (w *deployWizard) detect() {
 func (w *deployWizard) buildSource() gtk.Widgetter {
 	box := wizardPage("Git source", "nix-connect clones this flake on the daemon, checks whether it is an Ojuny template and then shows only the tabs that flow supports.")
 	w.repository = wizardEntry(box, "Flake URL", "", false, "Git URL of the flake.")
+	w.repository.ConnectChanged(func() { w.repositoryChanged() })
 	return box
 }
 
 func (w *deployWizard) buildTargetGit() gtk.Widgetter {
 	box := wizardPage("Target git setup", "The prepared repository is staged into the target user's home. The origin URL is what the installed system uses for future rebuilds.")
 	w.branch = wizardEntry(box, "Branch", "main", false, "Git branch to evaluate.")
+	w.branchList = wizardBranchList(box)
 	w.targetRepository = wizardEntry(box, "Target origin repository", "", false, "Optional. Empty keeps the source URL as origin.")
 	w.clonePath = wizardEntry(box, "Clone path", "repos/nix-flake", false, "Path inside the target home, relative to /home/<user>.")
 	return box
+}
+
+// repositoryChanged refreshes the advisory branch list when the flake URL
+// changes. The branch entry stays editable and a failed listing is ignored.
+func (w *deployWizard) repositoryChanged() {
+	if w.branchList == nil || w.repository == nil {
+		return
+	}
+	repository := strings.TrimSpace(w.repository.Buffer().Text())
+	w.branchRevision++
+	revision := w.branchRevision
+	if repository == "" {
+		w.setBranchList("")
+		return
+	}
+	w.setBranchList("Loading branches...")
+	go func() {
+		time.Sleep(branchRefreshDelay)
+		glib.IdleAdd(func() {
+			if revision != w.branchRevision {
+				return
+			}
+			if repository != strings.TrimSpace(w.repository.Buffer().Text()) {
+				return
+			}
+			w.fetchBranches(repository, "", revision)
+		})
+	}()
+}
+
+func (w *deployWizard) fetchBranches(repository, branch string, revision int) {
+	go func() {
+		ctx, cancel := w.app.withTimeout(30)
+		defer cancel()
+		info, err := w.app.client.InspectFlake(ctx, httpapi.FlakeInspectRequest{Repository: repository, Branch: branch})
+		glib.IdleAdd(func() {
+			if revision != w.branchRevision {
+				return
+			}
+			if err != nil {
+				w.setBranchList(branchListText(nil))
+				return
+			}
+			w.setBranchList(branchListText(info.Branches))
+		})
+	}()
+}
+
+func (w *deployWizard) setBranchList(text string) {
+	if w.branchList == nil {
+		return
+	}
+	w.branchList.SetText(text)
+	w.branchList.SetVisible(text != "")
+}
+
+func branchListText(branches []string) string {
+	if len(branches) == 0 {
+		return "No branches found."
+	}
+	return "Branches: " + strings.Join(branches, ", ")
 }
 
 func (w *deployWizard) selectedHost() string {
@@ -523,10 +595,12 @@ func (w *deployWizard) buildOjunyPartition() gtk.Widgetter {
 	w.encrypt = wizardSwitch(box, "Encrypt the root partition", "LUKS2, matching the Calamares partition options.")
 	w.passphrase = wizardEntry(box, "Encryption passphrase", "", true, "Required only when encryption is enabled.")
 	section(box, "Second-drive /home")
-	w.homeMode = wizardDropDown(box, "Home mode", []string{"none", "reformat", "existing"}, "Use a second drive as /home, or keep /home on the root disk. LUKS is not supported for the home device.")
+	w.homeMode = wizardDropDown(box, "Home mode", []string{"none", "reformat", "existing"}, "Use a second drive as /home, or keep /home on the root disk. LUKS is optional and prompted from initrd at boot.")
 	w.buildHomeDiskPicker(box)
 	w.buildHomePartitionPicker(box)
 	w.homeFileSystem = wizardDropDown(box, "Home filesystem", []string{"ext4", "btrfs", "xfs", "f2fs"}, "Filesystem for a reformatted home disk. Existing partitions keep their filesystem.")
+	w.homeEncrypt = wizardSwitch(box, "Encrypt the home disk", "LUKS2 for reformat. Existing LUKS partitions are detected automatically. The boot passphrase is prompted by initrd; no keyfile is written.")
+	w.homePassphrase = wizardEntry(box, "Home encryption passphrase", "", true, "Required when reformat encryption is enabled or the selected existing partition is LUKS.")
 	return box
 }
 
@@ -555,7 +629,7 @@ func (w *deployWizard) buildHomePartitionPicker(box *gtk.Box) {
 		paths = append(paths, partition.Path)
 	}
 	w.homePartitionPaths = paths
-	w.homePartition = wizardDropDown(box, "Home partition", labels, "Existing ext4, btrfs, xfs or f2fs partitions only. The target disk, the ESP and mounted partitions are excluded.")
+	w.homePartition = wizardDropDown(box, "Home partition", labels, "Existing ext4, btrfs, xfs, f2fs or LUKS partitions. The target disk, the ESP and mounted partitions are excluded.")
 }
 
 func (w *deployWizard) homeDiskValue() string {
@@ -580,6 +654,21 @@ func (w *deployWizard) homePartitionValue() string {
 	return w.homePartitionPaths[index]
 }
 
+func (w *deployWizard) homeEncryptEnabled() bool {
+	return w.homeEncrypt != nil && w.homeEncrypt.Active()
+}
+
+func (w *deployWizard) homePassphraseValue() string {
+	if w.homePassphrase == nil {
+		return ""
+	}
+	return w.homePassphrase.Buffer().Text()
+}
+
+func (w *deployWizard) homePartitionFileSystem() string {
+	return disks.PartitionFileSystem(w.targetDisks, w.homePartitionValue())
+}
+
 func (w *deployWizard) validateHome() error {
 	switch selectedString(w.homeMode) {
 	case "reformat":
@@ -589,9 +678,15 @@ func (w *deployWizard) validateHome() error {
 		if w.homeDiskValue() == w.diskValue() {
 			return fmt.Errorf("the home disk must differ from the target disk")
 		}
+		if w.homeEncryptEnabled() && w.homePassphraseValue() == "" {
+			return fmt.Errorf("a home encryption passphrase is required")
+		}
 	case "existing":
 		if w.homePartitionValue() == "" {
 			return fmt.Errorf("a home partition is required for existing")
+		}
+		if disks.IsLUKS(w.homePartitionFileSystem()) && w.homePassphraseValue() == "" {
+			return fmt.Errorf("a passphrase is required for the LUKS home partition")
 		}
 	}
 	return nil
@@ -762,6 +857,7 @@ func (w *deployWizard) fillSummary() {
 			w.homeDiskValue(),
 			w.homePartitionValue(),
 			selectedString(w.homeFileSystem),
+			homeEncryptionText(selectedString(w.homeMode), w.homeEncryptEnabled(), w.homePartitionFileSystem()),
 		)...)
 	} else {
 		rows = append(rows, [2]string{"Account", w.account.Buffer().Text()})
@@ -822,8 +918,13 @@ func (w *deployWizard) request() httpapi.DeployRequest {
 		case "reformat":
 			request.HomeDisk = w.homeDiskValue()
 			request.HomeFileSystem = selectedString(w.homeFileSystem)
+			request.HomeEncrypt = w.homeEncryptEnabled()
+			if request.HomeEncrypt {
+				request.HomePassphrase = w.homePassphraseValue()
+			}
 		case "existing":
 			request.HomePartition = w.homePartitionValue()
+			request.HomePassphrase = w.homePassphraseValue()
 		}
 		request.Account = request.User
 	} else {
@@ -908,6 +1009,20 @@ func wizardEntry(box *gtk.Box, label, value string, password bool, hint string) 
 	return entry
 }
 
+// wizardBranchList shows the remote branches below the editable branch entry.
+func wizardBranchList(box *gtk.Box) *gtk.Label {
+	label := gtk.NewLabel("")
+	label.AddCSSClass("nc-muted")
+	label.SetXAlign(0)
+	label.SetWrap(true)
+	label.SetWrapMode(pango.WrapWordChar)
+	label.SetMaxWidthChars(64)
+	label.SetSelectable(true)
+	label.SetVisible(false)
+	box.Append(label)
+	return label
+}
+
 func wizardDropDown(box *gtk.Box, label string, options []string, hint string) *gtk.DropDown {
 	field := gtk.NewBox(gtk.OrientationVertical, 3)
 	text := gtk.NewLabel(label)
@@ -977,22 +1092,44 @@ func boolText(value bool) string {
 }
 
 // homeSummaryRows is the /home section of the deploy summary. Reformat shows
-// the disk and filesystem; existing shows the partition only.
-func homeSummaryRows(mode, disk, partition, fileSystem string) [][2]string {
+// the disk, filesystem and encryption; existing shows the partition and whether
+// it is LUKS.
+func homeSummaryRows(mode, disk, partition, fileSystem, encryption string) [][2]string {
 	switch mode {
 	case "reformat":
 		return [][2]string{
 			{"Home mode", mode},
 			{"Home disk", disk},
 			{"Home filesystem", fileSystem},
+			{"Home encryption", encryption},
 		}
 	case "existing":
 		return [][2]string{
 			{"Home mode", mode},
 			{"Home partition", partition},
+			{"Home encryption", encryption},
 		}
 	default:
 		return [][2]string{{"Home mode", "none"}}
+	}
+}
+
+// homeEncryptionText summarises the optional home encryption. Existing LUKS
+// partitions are detected from their filesystem marker.
+func homeEncryptionText(mode string, reformatEncrypt bool, existingFileSystem string) string {
+	switch mode {
+	case "reformat":
+		if reformatEncrypt {
+			return "LUKS"
+		}
+		return "none"
+	case "existing":
+		if strings.EqualFold(existingFileSystem, "crypto_LUKS") {
+			return "LUKS"
+		}
+		return "none"
+	default:
+		return "none"
 	}
 }
 

@@ -358,20 +358,30 @@ through `httpapi.DeployRequest`:
 - `homeDisk`: whole disk for `reformat`.
 - `homePartition`: existing partition for `existing`.
 - `homeFileSystem`: `ext4`, `btrfs`, `xfs` or `f2fs` for `reformat`.
+- `homeEncrypt`: optional LUKS2 for `reformat`; defaults to false.
+- `homePassphrase`: LUKS2 passphrase for an encrypted `reformat` or an existing
+  `crypto_LUKS` partition.
 
 `internal/deploy/home.go` implements `HomeLayout`, `HomeMount`, `Prepare`,
 `Normalize`, `Unmount`, `Validate` and the `lsblk`/`blkid` checks. `reformat`
-runs `sgdisk --zap-all`, creates one GPT Linux partition, formats it and mounts
-it at `<root>/home`. `existing` reads the filesystem with `blkid` and mounts the
-partition without formatting it. Both modes reject the target disk, the live
-medium, mounted devices, removable/USB media, the ESP and unsupported
-filesystems. The home device is mounted before `regenerate-hardware` and the
-mount is removed after the install.
+runs `sgdisk --zap-all`, creates one GPT Linux partition, optionally runs
+`cryptsetup luksFormat` and opens it as `crypthome`, formats it and mounts it at
+`<root>/home`. `existing` reads the filesystem with `blkid`: a plain ext4,
+btrfs, xfs or f2fs partition mounts directly, while `crypto_LUKS` requires the
+passphrase, opens `crypthome`, detects the inner filesystem with `blkid` and
+mounts the mapper without formatting. Both modes reject the target disk, the
+live medium, mounted devices, removable/USB media, the ESP and unsupported
+filesystems. LUKS is optional for both modes; a plain existing partition does
+not require a passphrase. The home device is mounted before
+`regenerate-hardware`; after the install the mount is removed and the mapper is
+closed. No keyfile is written; initrd prompts for the boot passphrase.
 
-The CLI adds `--home-mode`, `--home-disk`, `--home-partition` and
-`--home-filesystem`. The GTK disk page and the TUI deploy form expose the same
-fields, list only eligible whole disks and supported partitions, exclude the
-target disk and mounted partitions, and show the selection in the summary.
+The CLI adds `--home-mode`, `--home-disk`, `--home-partition`,
+`--home-filesystem`, `--home-encrypt` and `--home-passphrase`. The GTK disk page
+and the TUI deploy form expose the same fields, list only eligible whole disks
+and supported or LUKS partitions, exclude the target disk and mounted
+partitions, mask the passphrase, and show the selection and encryption state in
+the summary.
 
 `Normalize` ignores `lost+found` and hidden directories, uses a directory that
 matches the user, renames a single differing directory, creates the directory
@@ -380,11 +390,33 @@ when `/home` is empty, sets mode `0700` and changes ownership recursively to
 `existing /home has multiple user directories and none matches <user>`.
 
 The generated hardware module carries `fileSystems."/home"`. There is no disko
-home entry on this route and no LUKS support for the home device. The generic
-non-Ojuny flake install path is unchanged.
+home entry on this route. LUKS is optional for both home modes and the boot
+passphrase is prompted by initrd without a keyfile. The generic non-Ojuny flake
+install path is unchanged.
 
-Service tests cover `reformat` and `existing` with a fake runner. Deploy tests
-cover validation, command order, normalization and unmount.
+Service tests cover plain and LUKS `reformat` and `existing` with a fake runner.
+Deploy tests cover validation, passphrase handling, command order, normalization
+and unmount including mapper close ordering.
+
+## Flake branch selection
+
+`POST /v1/flake/inspect` returns `branches` alongside `ojuny` and `hosts`.
+`Service.InspectFlake` runs `git ls-remote --heads -- <repository>` with the
+daemon's runner, keeps the names after `refs/heads/` and sorts them. A failed
+listing returns no branches and does not fail the inspection.
+
+The GTK deploy wizard shows the branch names below the branch entry while the
+entry stays editable. Changing the flake URL re-runs the inspection after a
+short delay and refreshes the list; a failed refresh shows an empty list.
+
+The CLI carries `--branch` on `register`, `deploy` and `publish`. `register` and
+`deploy` default to `main`; `publish` keeps the registered branch when the flag
+is empty and falls back to `main`. The existing flag behavior is unchanged and
+the branch list is additive.
+
+One fork can serve multiple devices with one branch per device. Register and
+deploy each device with its branch, and publish a no-commit device with the same
+branch.
 
 ## Pairing, key rotation and trust
 

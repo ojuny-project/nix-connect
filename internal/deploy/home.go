@@ -18,13 +18,15 @@ const (
 
 	homeDirectory = "home"
 	homeESPType   = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+	homeMapper    = "crypthome"
 )
 
 var homeFileSystems = []string{"ext4", "btrfs", "xfs", "f2fs"}
 
 // HomeLayout mirrors the second-drive /home step the Ojuny installers expose.
 // Reformat destroys the selected whole disk and creates one Linux partition.
-// Existing mounts a partition without formatting it.
+// Existing mounts a partition without formatting it. Encryption is optional;
+// an existing LUKS partition is detected and opened with the passphrase.
 type HomeLayout struct {
 	Root       string
 	Mode       string
@@ -32,6 +34,8 @@ type HomeLayout struct {
 	Partition  string
 	FileSystem string
 	TargetDisk string
+	Encrypt    bool
+	Passphrase string
 	// Devices is the block-device tree used to validate the selection. When it
 	// is nil, Prepare reads the local tree with lsblk.
 	Devices []HomeDevice
@@ -58,13 +62,25 @@ type HomeDevice struct {
 }
 
 // HomeMount is the device and mount point a prepared home layout uses. Source
-// is the whole disk for reformat and the partition for existing.
+// is the whole disk for reformat and the partition for existing. For LUKS,
+// Device is the mapper device, Mapper is the mapper name and ParentUUID is the
+// UUID of the underlying LUKS container.
 type HomeMount struct {
 	Mode       string
 	Source     string
 	Device     string
 	FileSystem string
 	Mountpoint string
+	Encrypted  bool
+	Mapper     string
+	ParentUUID string
+}
+
+func mapperDevice(mapper string) string {
+	if mapper == "" {
+		mapper = homeMapper
+	}
+	return filepath.Join("/dev/mapper", mapper)
 }
 
 func (layout HomeLayout) root() string {
@@ -121,11 +137,25 @@ func (layout HomeLayout) Prepare(ctx context.Context, runner Runner) (HomeMount,
 	}
 	switch mount.Mode {
 	case HomeModeReformat:
-		if err := layout.reformat(ctx, runner, mount); err != nil {
+		if err := layout.reformat(ctx, runner, &mount); err != nil {
 			return HomeMount{}, err
 		}
 	case HomeModeExisting:
+		if mount.Encrypted {
+			if err := layout.openMapper(ctx, runner, mount.Source, mount.Mapper); err != nil {
+				return HomeMount{}, err
+			}
+			fileSystem, err := innerHomeFileSystem(ctx, runner, mount.Device)
+			if err != nil {
+				_ = layout.closeMapper(ctx, runner, mount.Mapper)
+				return HomeMount{}, err
+			}
+			mount.FileSystem = fileSystem
+		}
 		if output, err := runner.Run(ctx, "", nil, "mount", "-t", mount.FileSystem, mount.Device, mount.Mountpoint); err != nil {
+			if mount.Encrypted {
+				_ = layout.closeMapper(ctx, runner, mount.Mapper)
+			}
 			return HomeMount{}, fmt.Errorf("deploy: mount home: %w: %s", err, output)
 		}
 	}
@@ -190,8 +220,9 @@ func (layout HomeLayout) Normalize(ctx context.Context, runner Runner, username 
 	return nil
 }
 
-// Unmount removes the /home mount when it is mounted.
-func (layout HomeLayout) Unmount(ctx context.Context, runner Runner) error {
+// Unmount removes the /home mount when it is mounted and closes the LUKS
+// mapper the layout opened.
+func (layout HomeLayout) Unmount(ctx context.Context, runner Runner, mount HomeMount) error {
 	switch layout.mode() {
 	case HomeModeNone:
 		return nil
@@ -200,11 +231,15 @@ func (layout HomeLayout) Unmount(ctx context.Context, runner Runner) error {
 		return errors.New("deploy: home mode must be none, reformat or existing")
 	}
 	home := layout.mountpoint()
-	if _, err := runner.Run(ctx, "", nil, "mountpoint", "-q", home); err != nil {
-		return nil
+	if _, err := runner.Run(ctx, "", nil, "mountpoint", "-q", home); err == nil {
+		if output, err := runner.Run(ctx, "", nil, "umount", home); err != nil {
+			return fmt.Errorf("deploy: umount home: %w: %s", err, output)
+		}
 	}
-	if output, err := runner.Run(ctx, "", nil, "umount", home); err != nil {
-		return fmt.Errorf("deploy: umount home: %w: %s", err, output)
+	if mount.Encrypted {
+		if err := layout.closeMapper(ctx, runner, mount.Mapper); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -218,6 +253,9 @@ func (layout HomeLayout) resolve(ctx context.Context, runner Runner) (HomeMount,
 		if err != nil {
 			return HomeMount{}, err
 		}
+		if layout.Encrypt && layout.Passphrase == "" {
+			return HomeMount{}, errors.New("deploy: an encryption passphrase is required")
+		}
 		devices, err := layout.blockDevices(ctx, runner)
 		if err != nil {
 			return HomeMount{}, err
@@ -226,13 +264,19 @@ func (layout HomeLayout) resolve(ctx context.Context, runner Runner) (HomeMount,
 		if err != nil {
 			return HomeMount{}, err
 		}
-		return HomeMount{
+		mount := HomeMount{
 			Mode:       HomeModeReformat,
 			Source:     disk.Path,
 			Device:     partitionDevice(disk.Path, 1),
 			FileSystem: fileSystem,
 			Mountpoint: layout.mountpoint(),
-		}, nil
+			Encrypted:  layout.Encrypt,
+		}
+		if mount.Encrypted {
+			mount.Mapper = homeMapper
+			mount.Device = mapperDevice(mount.Mapper)
+		}
+		return mount, nil
 	case HomeModeExisting:
 		devices, err := layout.blockDevices(ctx, runner)
 		if err != nil {
@@ -242,17 +286,7 @@ func (layout HomeLayout) resolve(ctx context.Context, runner Runner) (HomeMount,
 		if err != nil {
 			return HomeMount{}, err
 		}
-		fileSystem, err := layout.existingFileSystem(ctx, runner, partition)
-		if err != nil {
-			return HomeMount{}, err
-		}
-		return HomeMount{
-			Mode:       HomeModeExisting,
-			Source:     partition.Path,
-			Device:     partition.Path,
-			FileSystem: fileSystem,
-			Mountpoint: layout.mountpoint(),
-		}, nil
+		return layout.existingMount(ctx, runner, partition)
 	default:
 		return HomeMount{}, errors.New("deploy: home mode must be none, reformat or existing")
 	}
@@ -319,19 +353,86 @@ func (layout HomeLayout) existingPartition(devices []HomeDevice) (HomeDevice, er
 	return partition, nil
 }
 
-func (layout HomeLayout) existingFileSystem(ctx context.Context, runner Runner, partition HomeDevice) (string, error) {
-	output, err := runner.Run(ctx, "", nil, "blkid", "-s", "TYPE", "-o", "value", partition.Path)
-	if err != nil {
-		return "", fmt.Errorf("deploy: blkid %s: %w: %s", partition.Path, err, output)
+func (layout HomeLayout) existingMount(ctx context.Context, runner Runner, partition HomeDevice) (HomeMount, error) {
+	mount := HomeMount{
+		Mode:       HomeModeExisting,
+		Source:     partition.Path,
+		Device:     partition.Path,
+		Mountpoint: layout.mountpoint(),
 	}
-	fileSystem := strings.ToLower(strings.TrimSpace(output))
+	fileSystem, err := blkidHomeValue(ctx, runner, "TYPE", partition.Path)
+	if err != nil {
+		return HomeMount{}, err
+	}
+	fileSystem = strings.ToLower(fileSystem)
+	switch {
+	case strings.EqualFold(fileSystem, "crypto_luks"):
+		if layout.Passphrase == "" {
+			return HomeMount{}, errors.New("deploy: an encryption passphrase is required")
+		}
+		parentUUID, err := blkidHomeValue(ctx, runner, "UUID", partition.Path)
+		if err != nil {
+			return HomeMount{}, err
+		}
+		if parentUUID == "" {
+			return HomeMount{}, fmt.Errorf("deploy: could not read the UUID of %s", partition.Path)
+		}
+		mount.Encrypted = true
+		mount.Mapper = homeMapper
+		mount.Device = mapperDevice(mount.Mapper)
+		mount.ParentUUID = parentUUID
+	case supportedHomeFileSystem(fileSystem):
+		mount.FileSystem = fileSystem
+	default:
+		return HomeMount{}, errors.New("deploy: existing /home must be ext4, btrfs, xfs, f2fs or LUKS")
+	}
+	return mount, nil
+}
+
+func innerHomeFileSystem(ctx context.Context, runner Runner, device string) (string, error) {
+	fileSystem, err := blkidHomeValue(ctx, runner, "TYPE", device)
+	if err != nil {
+		return "", err
+	}
+	fileSystem = strings.ToLower(fileSystem)
 	if !supportedHomeFileSystem(fileSystem) {
-		return "", errors.New("deploy: existing /home must be ext4, btrfs, xfs or f2fs")
+		return "", errors.New("deploy: the LUKS /home must contain ext4, btrfs, xfs or f2fs")
 	}
 	return fileSystem, nil
 }
 
-func (layout HomeLayout) reformat(ctx context.Context, runner Runner, mount HomeMount) error {
+func blkidHomeValue(ctx context.Context, runner Runner, selector, device string) (string, error) {
+	output, err := runner.Run(ctx, "", nil, "blkid", "-s", selector, "-o", "value", device)
+	if err != nil {
+		return "", fmt.Errorf("deploy: blkid %s: %w: %s", device, err, output)
+	}
+	return strings.TrimSpace(output), nil
+}
+
+func (layout HomeLayout) openMapper(ctx context.Context, runner Runner, device, mapper string) error {
+	if layout.Passphrase == "" {
+		return errors.New("deploy: an encryption passphrase is required")
+	}
+	if mapper == "" {
+		mapper = homeMapper
+	}
+	if output, err := RunInput(ctx, runner, strings.NewReader(layout.Passphrase), "cryptsetup", "open", "--key-file", "-", device, mapper); err != nil {
+		return fmt.Errorf("deploy: cryptsetup open: %w: %s", err, output)
+	}
+	return nil
+}
+
+func (layout HomeLayout) closeMapper(ctx context.Context, runner Runner, mapper string) error {
+	if mapper == "" {
+		mapper = homeMapper
+	}
+	if output, err := runner.Run(ctx, "", nil, "cryptsetup", "close", mapper); err != nil {
+		return fmt.Errorf("deploy: cryptsetup close: %w: %s", err, output)
+	}
+	return nil
+}
+
+func (layout HomeLayout) reformat(ctx context.Context, runner Runner, mount *HomeMount) error {
 	commands := [][]string{
 		{"sgdisk", "--zap-all", mount.Source},
 		{"sgdisk", "--new=1:0:0", "--typecode=1:8300", mount.Source},
@@ -348,8 +449,28 @@ func (layout HomeLayout) reformat(ctx context.Context, runner Runner, mount Home
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	if err := waitForHomeDevice(mount.Device, timeout); err != nil {
+	partition := partitionDevice(mount.Source, 1)
+	if err := waitForHomeDevice(partition, timeout); err != nil {
 		return err
+	}
+	if mount.Encrypted {
+		if layout.Passphrase == "" {
+			return errors.New("deploy: an encryption passphrase is required")
+		}
+		if output, err := RunInput(ctx, runner, strings.NewReader(layout.Passphrase), "cryptsetup", "luksFormat", "--type", "luks2", "--batch-mode", "--key-file", "-", partition); err != nil {
+			return fmt.Errorf("deploy: cryptsetup luksFormat: %w: %s", err, output)
+		}
+		parentUUID, err := blkidHomeValue(ctx, runner, "UUID", partition)
+		if err != nil {
+			return err
+		}
+		if parentUUID == "" {
+			return fmt.Errorf("deploy: could not read the UUID of %s", partition)
+		}
+		mount.ParentUUID = parentUUID
+		if err := layout.openMapper(ctx, runner, partition, mount.Mapper); err != nil {
+			return err
+		}
 	}
 	format := []string{"mkfs." + mount.FileSystem}
 	switch mount.FileSystem {
@@ -362,9 +483,15 @@ func (layout HomeLayout) reformat(ctx context.Context, runner Runner, mount Home
 	}
 	format = append(format, mount.Device)
 	if output, err := runner.Run(ctx, "", nil, format[0], format[1:]...); err != nil {
+		if mount.Encrypted {
+			_ = layout.closeMapper(ctx, runner, mount.Mapper)
+		}
 		return fmt.Errorf("deploy: %s: %w: %s", format[0], err, output)
 	}
 	if output, err := runner.Run(ctx, "", nil, "mount", mount.Device, mount.Mountpoint); err != nil {
+		if mount.Encrypted {
+			_ = layout.closeMapper(ctx, runner, mount.Mapper)
+		}
 		return fmt.Errorf("deploy: mount home: %w: %s", err, output)
 	}
 	return nil

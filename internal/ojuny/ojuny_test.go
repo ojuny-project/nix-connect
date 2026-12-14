@@ -22,8 +22,13 @@ func TestCloneCommitPush(t *testing.T) {
 		"git rev-parse HEAD": "abc123\n",
 	}}
 	preparer := &Preparer{Runner: runner}
-	if err := preparer.Clone(context.Background(), "https://example.invalid/flake", "main", t.TempDir()); err != nil {
+	dir := t.TempDir()
+	if err := preparer.Clone(context.Background(), "https://example.invalid/flake", "main", dir); err != nil {
 		t.Fatal(err)
+	}
+	want := "git clone --branch main --single-branch https://example.invalid/flake " + dir
+	if len(runner.calls) == 0 || runner.calls[0] != want {
+		t.Fatalf("unexpected clone calls %v", runner.calls)
 	}
 	if err := preparer.Commit(context.Background(), t.TempDir(), "prepare"); err != nil {
 		t.Fatal(err)
@@ -37,6 +42,19 @@ func TestCloneCommitPush(t *testing.T) {
 	}
 	if !strings.HasPrefix(ref, "refs/nixconnect/backup/job-") {
 		t.Fatalf("unexpected backup ref %q", ref)
+	}
+}
+
+func TestCloneWithoutABranchUsesTheDefaultBranch(t *testing.T) {
+	runner := &fakeRunner{}
+	preparer := &Preparer{Runner: runner}
+	dir := t.TempDir()
+	if err := preparer.Clone(context.Background(), "https://example.invalid/flake", "", dir); err != nil {
+		t.Fatal(err)
+	}
+	want := "git clone --single-branch https://example.invalid/flake " + dir
+	if len(runner.calls) != 1 || runner.calls[0] != want {
+		t.Fatalf("unexpected clone calls %v", runner.calls)
 	}
 }
 

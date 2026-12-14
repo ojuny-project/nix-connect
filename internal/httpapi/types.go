@@ -94,6 +94,8 @@ type DeployRequest struct {
 	HomeDisk         string `json:"homeDisk,omitempty"`
 	HomePartition    string `json:"homePartition,omitempty"`
 	HomeFileSystem   string `json:"homeFileSystem,omitempty"`
+	HomeEncrypt      bool   `json:"homeEncrypt,omitempty"`
+	HomePassphrase   string `json:"homePassphrase,omitempty"`
 }
 
 type UpdateRequest struct {
@@ -199,6 +201,7 @@ type FlakeInfo struct {
 	Repository string   `json:"repository"`
 	Ojuny      bool     `json:"ojuny"`
 	Hosts      []string `json:"hosts"`
+	Branches   []string `json:"branches,omitempty"`
 }
 
 type ISORequest struct {

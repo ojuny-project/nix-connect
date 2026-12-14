@@ -223,7 +223,7 @@ func TestClientReadsBoundedBody(t *testing.T) {
 // INVENTORY: api.37.3
 func TestNoDiskSelection(t *testing.T) {
 	requestType := reflect.TypeOf(DeployRequest{})
-	for _, name := range []string{"Disk", "HomeMode", "HomeDisk", "HomePartition", "HomeFileSystem"} {
+	for _, name := range []string{"Disk", "HomeMode", "HomeDisk", "HomePartition", "HomeFileSystem", "HomeEncrypt", "HomePassphrase"} {
 		if _, ok := requestType.FieldByName(name); !ok {
 			t.Fatalf("DeployRequest no longer carries %s", name)
 		}
@@ -233,6 +233,8 @@ func TestNoDiskSelection(t *testing.T) {
 		"HomeDisk":       "homeDisk",
 		"HomePartition":  "homePartition",
 		"HomeFileSystem": "homeFileSystem",
+		"HomeEncrypt":    "homeEncrypt",
+		"HomePassphrase": "homePassphrase",
 	} {
 		field, ok := requestType.FieldByName(name)
 		if !ok || !strings.Contains(field.Tag.Get("json"), tag) {
