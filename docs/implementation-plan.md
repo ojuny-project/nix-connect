@@ -360,28 +360,38 @@ through `httpapi.DeployRequest`:
 - `homeFileSystem`: `ext4`, `btrfs`, `xfs` or `f2fs` for `reformat`.
 - `homeEncrypt`: optional LUKS2 for `reformat`; defaults to false.
 - `homePassphrase`: LUKS2 passphrase for an encrypted `reformat` or an existing
-  `crypto_LUKS` partition.
+  `crypto_LUKS` partition. Optional when root encryption supplies the passphrase
+  (`Encrypt` and `DiskPassphrase`).
 
 `internal/deploy/home.go` implements `HomeLayout`, `HomeMount`, `Prepare`,
 `Normalize`, `Unmount`, `Validate` and the `lsblk`/`blkid` checks. `reformat`
 runs `sgdisk --zap-all`, creates one GPT Linux partition, optionally runs
 `cryptsetup luksFormat` and opens it as `crypthome`, formats it and mounts it at
-`<root>/home`. `existing` reads the filesystem with `blkid`: a plain ext4,
-btrfs, xfs or f2fs partition mounts directly, while `crypto_LUKS` requires the
-passphrase, opens `crypthome`, detects the inner filesystem with `blkid` and
-mounts the mapper without formatting. Both modes reject the target disk, the
-live medium, mounted devices, removable/USB media, the ESP and unsupported
-filesystems. LUKS is optional for both modes; a plain existing partition does
-not require a passphrase. The home device is mounted before
-`regenerate-hardware`; after the install the mount is removed and the mapper is
-closed. No keyfile is written; initrd prompts for the boot passphrase.
+`<root>/home`. When root encryption is enabled, an encrypted reformat reuses
+the root passphrase instead of requiring a separate home passphrase. `existing`
+reads the filesystem with `blkid`: a plain ext4, btrfs, xfs or f2fs partition
+mounts directly, while `crypto_LUKS` opens `crypthome`, detects the inner
+filesystem with `blkid` and mounts the mapper without formatting. An existing
+LUKS partition uses the home passphrase, or the root passphrase when the home
+passphrase is empty and root encryption is enabled. If both are set and differ,
+the home passphrase opens the mapper and the root passphrase is added as an
+additional key using a temporary mode-0600 key file deleted immediately. Both
+modes reject the target disk, the live medium, mounted devices, removable/USB
+media, the ESP and unsupported filesystems. LUKS is optional for both modes; a
+plain existing partition does not require a passphrase. The home device is
+mounted before `regenerate-hardware`; after the install the mount is removed and
+the mapper is closed. No persistent keyfile is written; initrd prompts for the
+boot passphrase.
 
 The CLI adds `--home-mode`, `--home-disk`, `--home-partition`,
-`--home-filesystem`, `--home-encrypt` and `--home-passphrase`. The GTK disk page
-and the TUI deploy form expose the same fields, list only eligible whole disks
-and supported or LUKS partitions, exclude the target disk and mounted
-partitions, mask the passphrase, and show the selection and encryption state in
-the summary.
+`--home-filesystem`, `--home-encrypt` and `--home-passphrase`. The GTK wizard
+places the home controls on a separate Home drive page after Disk format. The
+page hides controls for the selected mode: reformat shows the disk, filesystem
+and optional encryption/passphrase, existing shows the partition and LUKS
+passphrase, and none hides all home drive controls. The TUI deploy form applies
+the same conditional visibility, skips hidden rows during navigation, excludes
+the selected root disk (including a manually typed path) from the home disk
+choices, masks passphrases, and shows only the encryption state in the summary.
 
 `Normalize` ignores `lost+found` and hidden directories, uses a directory that
 matches the user, renames a single differing directory, creates the directory
@@ -390,13 +400,17 @@ when `/home` is empty, sets mode `0700` and changes ownership recursively to
 `existing /home has multiple user directories and none matches <user>`.
 
 The generated hardware module carries `fileSystems."/home"`. There is no disko
-home entry on this route. LUKS is optional for both home modes and the boot
-passphrase is prompted by initrd without a keyfile. The generic non-Ojuny flake
-install path is unchanged.
+home entry on this route. LUKS is optional for both home modes, shared root
+passphrase handling is supported, and the boot passphrase is prompted by initrd
+without a persistent keyfile. The generic non-Ojuny flake install path is
+unchanged.
 
-Service tests cover plain and LUKS `reformat` and `existing` with a fake runner.
-Deploy tests cover validation, passphrase handling, command order, normalization
-and unmount including mapper close ordering.
+Service tests cover plain and LUKS `reformat` and `existing`, including shared
+root passphrases and the added root key case, with a fake runner. Deploy tests
+cover validation, passphrase handling, temporary key-file cleanup, command order,
+normalization and unmount including mapper close ordering. GUI and TUI tests
+cover the separate conditional home page/rows, root disk filtering and summary
+text.
 
 ## Flake branch selection
 

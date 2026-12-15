@@ -222,11 +222,53 @@ func TestHomeSummaryRows(t *testing.T) {
 	if len(none) != 1 || none[0][1] != "none" {
 		t.Fatalf("unexpected none summary %+v", none)
 	}
-	if homeEncryptionText("reformat", true, "") != "LUKS" ||
-		homeEncryptionText("reformat", false, "") != "none" ||
-		homeEncryptionText("existing", false, "crypto_LUKS") != "LUKS" ||
-		homeEncryptionText("existing", true, "ext4") != "none" {
-		t.Fatal("home encryption summary is wrong")
+	cases := []struct {
+		text string
+		want string
+	}{
+		{homeEncryptionText("reformat", true, "", "", "", false), "LUKS"},
+		{homeEncryptionText("reformat", false, "", "", "", false), "none"},
+		{homeEncryptionText("reformat", true, "", "", "root-secret", true), "LUKS (root passphrase)"},
+		{homeEncryptionText("existing", false, "crypto_LUKS", "home-secret", "", false), "LUKS"},
+		{homeEncryptionText("existing", true, "ext4", "", "", false), "none"},
+		{homeEncryptionText("existing", false, "crypto_LUKS", "", "root-secret", true), "LUKS (root passphrase)"},
+		{homeEncryptionText("existing", false, "crypto_LUKS", "root-secret", "root-secret", true), "LUKS (root passphrase)"},
+		{homeEncryptionText("existing", false, "crypto_LUKS", "home-secret", "root-secret", true), "LUKS (adds root passphrase key)"},
+	}
+	for _, test := range cases {
+		if test.text != test.want {
+			t.Fatalf("home encryption summary is %q, want %q", test.text, test.want)
+		}
+		if strings.Contains(test.text, "home-secret") || strings.Contains(test.text, "root-secret") {
+			t.Fatalf("home encryption summary leaked a passphrase: %q", test.text)
+		}
+	}
+}
+
+func TestHomeFieldVisibility(t *testing.T) {
+	none := homeFieldVisibilityFor("none", true, "crypto_LUKS", false)
+	if none != (homeFieldVisibility{}) {
+		t.Fatalf("none mode shows home options: %+v", none)
+	}
+	reformat := homeFieldVisibilityFor("reformat", false, "", false)
+	if !reformat.disk || !reformat.fileSystem || !reformat.encrypt || reformat.partition || reformat.passphrase {
+		t.Fatalf("unexpected reformat visibility: %+v", reformat)
+	}
+	encrypted := homeFieldVisibilityFor("reformat", true, "", false)
+	if !encrypted.passphrase || !encrypted.encrypt {
+		t.Fatalf("encrypted reformat does not show the passphrase: %+v", encrypted)
+	}
+	shared := homeFieldVisibilityFor("reformat", true, "", true)
+	if shared.passphrase || !shared.encrypt {
+		t.Fatalf("shared root encryption should hide the separate passphrase: %+v", shared)
+	}
+	existingLUKS := homeFieldVisibilityFor("existing", true, "crypto_LUKS", false)
+	if !existingLUKS.partition || !existingLUKS.passphrase || existingLUKS.disk || existingLUKS.fileSystem || existingLUKS.encrypt {
+		t.Fatalf("unexpected existing LUKS visibility: %+v", existingLUKS)
+	}
+	existingPlain := homeFieldVisibilityFor("existing", true, "ext4", false)
+	if !existingPlain.partition || existingPlain.passphrase || existingPlain.disk || existingPlain.fileSystem || existingPlain.encrypt {
+		t.Fatalf("unexpected existing plain visibility: %+v", existingPlain)
 	}
 }
 

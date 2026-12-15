@@ -90,11 +90,16 @@ type deployWizard struct {
 	homeMode           *gtk.DropDown
 	homeDisk           *gtk.DropDown
 	homeDiskPaths      []string
+	homeDiskField      *gtk.Box
 	homePartition      *gtk.DropDown
 	homePartitionPaths []string
+	homePartitionField *gtk.Box
 	homeFileSystem     *gtk.DropDown
+	homeFileSystemField *gtk.Box
 	homeEncrypt        *gtk.Switch
+	homeEncryptField   *gtk.Box
 	homePassphrase     *gtk.Entry
+	homePassphraseField *gtk.Box
 
 	summary *gtk.Box
 }
@@ -478,7 +483,17 @@ func (w *deployWizard) buildOjunySteps() {
 			if w.encrypt.Active() && w.passphrase.Buffer().Text() == "" {
 				return fmt.Errorf("an encryption passphrase is required")
 			}
-			return w.validateHome()
+			return nil
+		},
+	})
+	w.addStep(wizardStep{
+		name:   "home",
+		title:  "Home drive",
+		build:  w.buildOjunyHome,
+		collect: w.validateHome,
+		enter: func() {
+			w.refreshHomeChoices()
+			w.updateHomeVisibility()
 		},
 	})
 	w.addStep(wizardStep{name: "summary", title: "Summary", build: w.buildSummary, enter: w.fillSummary})
@@ -594,42 +609,134 @@ func (w *deployWizard) buildOjunyPartition() gtk.Widgetter {
 	w.swap = wizardDropDown(box, "Swap", []string{"none", "small", "suspend"}, "none, a small swap partition, or one large enough for suspend.")
 	w.encrypt = wizardSwitch(box, "Encrypt the root partition", "LUKS2, matching the Calamares partition options.")
 	w.passphrase = wizardEntry(box, "Encryption passphrase", "", true, "Required only when encryption is enabled.")
-	section(box, "Second-drive /home")
-	w.homeMode = wizardDropDown(box, "Home mode", []string{"none", "reformat", "existing"}, "Use a second drive as /home, or keep /home on the root disk. LUKS is optional and prompted from initrd at boot.")
-	w.buildHomeDiskPicker(box)
-	w.buildHomePartitionPicker(box)
-	w.homeFileSystem = wizardDropDown(box, "Home filesystem", []string{"ext4", "btrfs", "xfs", "f2fs"}, "Filesystem for a reformatted home disk. Existing partitions keep their filesystem.")
-	w.homeEncrypt = wizardSwitch(box, "Encrypt the home disk", "LUKS2 for reformat. Existing LUKS partitions are detected automatically. The boot passphrase is prompted by initrd; no keyfile is written.")
-	w.homePassphrase = wizardEntry(box, "Home encryption passphrase", "", true, "Required when reformat encryption is enabled or the selected existing partition is LUKS.")
 	return box
 }
 
-func (w *deployWizard) buildHomeDiskPicker(box *gtk.Box) {
-	candidates := disks.HomeDisks(w.targetDisks, w.diskValue())
-	labels := make([]string, 0, len(candidates)+1)
-	paths := make([]string, 0, len(candidates)+1)
-	labels = append(labels, "Select a home disk")
-	paths = append(paths, "")
-	for _, disk := range candidates {
-		labels = append(labels, disks.Label(disk))
-		paths = append(paths, disk.Path)
+func (w *deployWizard) buildOjunyHome() gtk.Widgetter {
+	box := wizardPage("Home drive", "Optionally use a second drive as /home. Reformat creates one Linux partition; existing mounts a partition without formatting. LUKS is optional for both modes and the boot passphrase is prompted by initrd.")
+	w.homeMode = wizardDropDown(box, "Home mode", []string{"none", "reformat", "existing"}, "Use a second drive as /home, or keep /home on the root disk.")
+	w.homeDisk, w.homeDiskField = wizardDropDownField(box, "Home disk", []string{"Select a home disk"}, "Whole disks only. The target disk, live medium, mounted, removable and USB devices are excluded.")
+	w.homePartition, w.homePartitionField = wizardDropDownField(box, "Home partition", []string{"Select a home partition"}, "Existing ext4, btrfs, xfs, f2fs or LUKS partitions. The target disk, the ESP and mounted partitions are excluded.")
+	w.homeFileSystem, w.homeFileSystemField = wizardDropDownField(box, "Home filesystem", []string{"ext4", "btrfs", "xfs", "f2fs"}, "Filesystem for a reformatted home disk. Existing partitions keep their filesystem.")
+	w.homeEncrypt, w.homeEncryptField = wizardSwitchField(box, "Encrypt the home disk", "LUKS2 for reformat. Existing LUKS partitions are detected automatically. Reuses the root passphrase when root encryption is enabled; the boot passphrase is prompted by initrd and no keyfile is written.")
+	w.homePassphrase, w.homePassphraseField = wizardEntryField(box, "Home encryption passphrase", "", true, "Required for an encrypted reformat or a LUKS existing partition unless it uses the root encryption passphrase.")
+	w.refreshHomeChoices()
+	w.homeMode.NotifyProperty("selected", func() { w.updateHomeVisibility() })
+	w.homePartition.NotifyProperty("selected", func() { w.updateHomeVisibility() })
+	w.homeEncrypt.NotifyProperty("active", func() { w.updateHomeVisibility() })
+	if w.encrypt != nil {
+		w.encrypt.NotifyProperty("active", func() { w.updateHomeVisibility() })
 	}
-	w.homeDiskPaths = paths
-	w.homeDisk = wizardDropDown(box, "Home disk", labels, "Whole disks only. The target disk, the live medium, mounted, removable and USB devices are excluded.")
+	if w.passphrase != nil {
+		w.passphrase.NotifyProperty("text", func() { w.updateHomeVisibility() })
+	}
+	w.updateHomeVisibility()
+	return box
 }
 
-func (w *deployWizard) buildHomePartitionPicker(box *gtk.Box) {
-	candidates := disks.HomePartitions(w.targetDisks, w.diskValue())
-	labels := make([]string, 0, len(candidates)+1)
-	paths := make([]string, 0, len(candidates)+1)
-	labels = append(labels, "Select a home partition")
-	paths = append(paths, "")
-	for _, partition := range candidates {
-		labels = append(labels, disks.PartitionLabel(partition))
-		paths = append(paths, partition.Path)
+func (w *deployWizard) refreshHomeChoices() {
+	if w.homeDisk == nil || w.homePartition == nil {
+		return
 	}
-	w.homePartitionPaths = paths
-	w.homePartition = wizardDropDown(box, "Home partition", labels, "Existing ext4, btrfs, xfs, f2fs or LUKS partitions. The target disk, the ESP and mounted partitions are excluded.")
+	rootDisk := w.diskValue()
+
+	diskCandidates := disks.HomeDisks(w.targetDisks, rootDisk)
+	diskLabels := make([]string, 0, len(diskCandidates)+1)
+	diskPaths := make([]string, 0, len(diskCandidates)+1)
+	diskLabels = append(diskLabels, "Select a home disk")
+	diskPaths = append(diskPaths, "")
+	for _, disk := range diskCandidates {
+		diskLabels = append(diskLabels, disks.Label(disk))
+		diskPaths = append(diskPaths, disk.Path)
+	}
+	currentDisk := w.homeDiskValue()
+	w.homeDiskPaths = diskPaths
+	w.homeDisk.SetModel(gtk.NewStringList(diskLabels))
+	diskSelection := indexOfPath(diskPaths, currentDisk)
+	if diskSelection < 0 {
+		diskSelection = 0
+	}
+	w.homeDisk.SetSelected(uint(diskSelection))
+
+	partitionCandidates := disks.HomePartitions(w.targetDisks, rootDisk)
+	partitionLabels := make([]string, 0, len(partitionCandidates)+1)
+	partitionPaths := make([]string, 0, len(partitionCandidates)+1)
+	partitionLabels = append(partitionLabels, "Select a home partition")
+	partitionPaths = append(partitionPaths, "")
+	for _, partition := range partitionCandidates {
+		partitionLabels = append(partitionLabels, disks.PartitionLabel(partition))
+		partitionPaths = append(partitionPaths, partition.Path)
+	}
+	currentPartition := w.homePartitionValue()
+	w.homePartitionPaths = partitionPaths
+	w.homePartition.SetModel(gtk.NewStringList(partitionLabels))
+	partitionSelection := indexOfPath(partitionPaths, currentPartition)
+	if partitionSelection < 0 {
+		partitionSelection = 0
+	}
+	w.homePartition.SetSelected(uint(partitionSelection))
+}
+
+func indexOfPath(paths []string, path string) int {
+	if path == "" {
+		return -1
+	}
+	for index, candidate := range paths {
+		if candidate == path {
+			return index
+		}
+	}
+	return -1
+}
+
+type homeFieldVisibility struct {
+	disk       bool
+	partition  bool
+	fileSystem bool
+	encrypt    bool
+	passphrase bool
+}
+
+func homeFieldVisibilityFor(mode string, encrypt bool, existingFileSystem string, rootShared bool) homeFieldVisibility {
+	switch mode {
+	case "reformat":
+		return homeFieldVisibility{
+			disk:       true,
+			fileSystem: true,
+			encrypt:    true,
+			passphrase: encrypt && !rootShared,
+		}
+	case "existing":
+		return homeFieldVisibility{
+			partition:  true,
+			passphrase: disks.IsLUKS(existingFileSystem),
+		}
+	default:
+		return homeFieldVisibility{}
+	}
+}
+
+func (w *deployWizard) updateHomeVisibility() {
+	if w.homeMode == nil {
+		return
+	}
+	visibility := homeFieldVisibilityFor(
+		selectedString(w.homeMode),
+		w.homeEncryptEnabled(),
+		w.homePartitionFileSystem(),
+		w.rootEncryptionShared(),
+	)
+	setFieldVisible(w.homeDiskField, visibility.disk)
+	setFieldVisible(w.homePartitionField, visibility.partition)
+	setFieldVisible(w.homeFileSystemField, visibility.fileSystem)
+	setFieldVisible(w.homeEncryptField, visibility.encrypt)
+	setFieldVisible(w.homePassphraseField, visibility.passphrase)
+}
+
+func setFieldVisible(field *gtk.Box, visible bool) {
+	if field != nil {
+		field.SetVisible(visible)
+	}
 }
 
 func (w *deployWizard) homeDiskValue() string {
@@ -669,6 +776,17 @@ func (w *deployWizard) homePartitionFileSystem() string {
 	return disks.PartitionFileSystem(w.targetDisks, w.homePartitionValue())
 }
 
+func (w *deployWizard) rootPassphraseValue() string {
+	if w.passphrase == nil {
+		return ""
+	}
+	return w.passphrase.Buffer().Text()
+}
+
+func (w *deployWizard) rootEncryptionShared() bool {
+	return w.encrypt != nil && w.encrypt.Active() && w.rootPassphraseValue() != ""
+}
+
 func (w *deployWizard) validateHome() error {
 	switch selectedString(w.homeMode) {
 	case "reformat":
@@ -678,14 +796,14 @@ func (w *deployWizard) validateHome() error {
 		if w.homeDiskValue() == w.diskValue() {
 			return fmt.Errorf("the home disk must differ from the target disk")
 		}
-		if w.homeEncryptEnabled() && w.homePassphraseValue() == "" {
+		if w.homeEncryptEnabled() && !w.rootEncryptionShared() && w.homePassphraseValue() == "" {
 			return fmt.Errorf("a home encryption passphrase is required")
 		}
 	case "existing":
 		if w.homePartitionValue() == "" {
 			return fmt.Errorf("a home partition is required for existing")
 		}
-		if disks.IsLUKS(w.homePartitionFileSystem()) && w.homePassphraseValue() == "" {
+		if disks.IsLUKS(w.homePartitionFileSystem()) && !w.rootEncryptionShared() && w.homePassphraseValue() == "" {
 			return fmt.Errorf("a passphrase is required for the LUKS home partition")
 		}
 	}
@@ -754,10 +872,13 @@ func (w *deployWizard) buildDiskPicker(box *gtk.Box) {
 	w.diskCustom = custom
 
 	w.diskPicker.NotifyProperty("selected", func() {
-		if w.diskCustom == nil {
-			return
+		if w.diskCustom != nil {
+			w.diskCustom.SetVisible(w.selectedDiskIndex() == len(w.diskPaths)-1)
 		}
-		w.diskCustom.SetVisible(w.selectedDiskIndex() == len(w.diskPaths)-1)
+		w.refreshHomeChoices()
+	})
+	w.diskEntry.NotifyProperty("text", func() {
+		w.refreshHomeChoices()
 	})
 	switch {
 	case len(eligible) == 1:
@@ -857,7 +978,7 @@ func (w *deployWizard) fillSummary() {
 			w.homeDiskValue(),
 			w.homePartitionValue(),
 			selectedString(w.homeFileSystem),
-			homeEncryptionText(selectedString(w.homeMode), w.homeEncryptEnabled(), w.homePartitionFileSystem()),
+			homeEncryptionText(selectedString(w.homeMode), w.homeEncryptEnabled(), w.homePartitionFileSystem(), w.homePassphraseValue(), w.rootPassphraseValue(), w.encrypt != nil && w.encrypt.Active()),
 		)...)
 	} else {
 		rows = append(rows, [2]string{"Account", w.account.Buffer().Text()})
@@ -919,12 +1040,14 @@ func (w *deployWizard) request() httpapi.DeployRequest {
 			request.HomeDisk = w.homeDiskValue()
 			request.HomeFileSystem = selectedString(w.homeFileSystem)
 			request.HomeEncrypt = w.homeEncryptEnabled()
-			if request.HomeEncrypt {
+			if request.HomeEncrypt && !w.rootEncryptionShared() {
 				request.HomePassphrase = w.homePassphraseValue()
 			}
 		case "existing":
 			request.HomePartition = w.homePartitionValue()
-			request.HomePassphrase = w.homePassphraseValue()
+			if disks.IsLUKS(w.homePartitionFileSystem()) {
+				request.HomePassphrase = w.homePassphraseValue()
+			}
 		}
 		request.Account = request.User
 	} else {
@@ -982,6 +1105,11 @@ func wizardPage(title, description string) *gtk.Box {
 }
 
 func wizardEntry(box *gtk.Box, label, value string, password bool, hint string) *gtk.Entry {
+	entry, _ := wizardEntryField(box, label, value, password, hint)
+	return entry
+}
+
+func wizardEntryField(box *gtk.Box, label, value string, password bool, hint string) (*gtk.Entry, *gtk.Box) {
 	field := gtk.NewBox(gtk.OrientationVertical, 3)
 	text := gtk.NewLabel(label)
 	text.AddCSSClass("nc-field-label")
@@ -1006,7 +1134,7 @@ func wizardEntry(box *gtk.Box, label, value string, password bool, hint string) 
 		field.Append(note)
 	}
 	box.Append(field)
-	return entry
+	return entry, field
 }
 
 // wizardBranchList shows the remote branches below the editable branch entry.
@@ -1024,6 +1152,11 @@ func wizardBranchList(box *gtk.Box) *gtk.Label {
 }
 
 func wizardDropDown(box *gtk.Box, label string, options []string, hint string) *gtk.DropDown {
+	dropdown, _ := wizardDropDownField(box, label, options, hint)
+	return dropdown
+}
+
+func wizardDropDownField(box *gtk.Box, label string, options []string, hint string) (*gtk.DropDown, *gtk.Box) {
 	field := gtk.NewBox(gtk.OrientationVertical, 3)
 	text := gtk.NewLabel(label)
 	text.AddCSSClass("nc-field-label")
@@ -1042,10 +1175,16 @@ func wizardDropDown(box *gtk.Box, label string, options []string, hint string) *
 		field.Append(note)
 	}
 	box.Append(field)
-	return dropdown
+	return dropdown, field
 }
 
 func wizardSwitch(box *gtk.Box, label, hint string) *gtk.Switch {
+	toggle, _ := wizardSwitchField(box, label, hint)
+	return toggle
+}
+
+func wizardSwitchField(box *gtk.Box, label, hint string) (*gtk.Switch, *gtk.Box) {
+	container := gtk.NewBox(gtk.OrientationVertical, 3)
 	field := gtk.NewBox(gtk.OrientationHorizontal, 8)
 	text := gtk.NewLabel(label)
 	text.SetXAlign(0)
@@ -1053,7 +1192,7 @@ func wizardSwitch(box *gtk.Box, label, hint string) *gtk.Switch {
 	field.Append(text)
 	toggle := gtk.NewSwitch()
 	field.Append(toggle)
-	box.Append(field)
+	container.Append(field)
 	if hint != "" {
 		note := gtk.NewLabel(hint)
 		note.AddCSSClass("nc-muted")
@@ -1061,9 +1200,10 @@ func wizardSwitch(box *gtk.Box, label, hint string) *gtk.Switch {
 		note.SetWrap(true)
 		note.SetWrapMode(pango.WrapWordChar)
 		note.SetMaxWidthChars(64)
-		box.Append(note)
+		container.Append(note)
 	}
-	return toggle
+	box.Append(container)
+	return toggle, container
 }
 
 func selectedString(dropdown *gtk.DropDown) string {
@@ -1114,20 +1254,31 @@ func homeSummaryRows(mode, disk, partition, fileSystem, encryption string) [][2]
 	}
 }
 
-// homeEncryptionText summarises the optional home encryption. Existing LUKS
-// partitions are detected from their filesystem marker.
-func homeEncryptionText(mode string, reformatEncrypt bool, existingFileSystem string) string {
+// homeEncryptionText summarises the optional home encryption without exposing
+// any passphrase. Existing LUKS partitions are detected from their filesystem
+// marker.
+func homeEncryptionText(mode string, reformatEncrypt bool, existingFileSystem, homePassphrase, rootPassphrase string, rootEncrypt bool) string {
+	rootShared := rootEncrypt && rootPassphrase != ""
 	switch mode {
 	case "reformat":
-		if reformatEncrypt {
-			return "LUKS"
+		if !reformatEncrypt {
+			return "none"
 		}
-		return "none"
+		if rootShared {
+			return "LUKS (root passphrase)"
+		}
+		return "LUKS"
 	case "existing":
-		if strings.EqualFold(existingFileSystem, "crypto_LUKS") {
+		if !strings.EqualFold(existingFileSystem, "crypto_LUKS") {
+			return "none"
+		}
+		if !rootShared {
 			return "LUKS"
 		}
-		return "none"
+		if homePassphrase == "" || homePassphrase == rootPassphrase {
+			return "LUKS (root passphrase)"
+		}
+		return "LUKS (adds root passphrase key)"
 	default:
 		return "none"
 	}

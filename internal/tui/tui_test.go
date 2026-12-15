@@ -206,10 +206,95 @@ func TestDeployFormHomeChoices(t *testing.T) {
 	}
 	form.index = deployHomeMode
 	view := model{form: form}.View()
-	for _, expected := range []string{"home mode", "home filesystem", "home encrypt", "home passphrase", "Home   none"} {
-		if !strings.Contains(view, expected) {
-			t.Fatalf("the home controls are missing %q from the form:\n%s", expected, view)
+	if !strings.Contains(view, "home mode") || !strings.Contains(view, "Home   none") {
+		t.Fatalf("the home mode is missing from the form:\n%s", view)
+	}
+	for _, hidden := range []string{"home disk", "home partition", "home filesystem", "home encrypt", "home passphrase"} {
+		if strings.Contains(view, hidden) {
+			t.Fatalf("none mode shows %q:\n%s", hidden, view)
 		}
+	}
+	form.values[deployHomeMode] = "reformat"
+	view = model{form: form}.View()
+	for _, expected := range []string{"home disk", "home filesystem", "home encrypt"} {
+		if !strings.Contains(view, expected) {
+			t.Fatalf("reformat mode is missing %q:\n%s", expected, view)
+		}
+	}
+	for _, hidden := range []string{"home partition", "home passphrase"} {
+		if strings.Contains(view, hidden) {
+			t.Fatalf("reformat mode without encryption shows %q:\n%s", hidden, view)
+		}
+	}
+	form.values[deployHomeEncrypt] = "yes"
+	view = model{form: form}.View()
+	if !strings.Contains(view, "home passphrase") {
+		t.Fatalf("encrypted reformat is missing the passphrase:\n%s", view)
+	}
+	form.values[deployHomeMode] = "existing"
+	form.values[deployHomePartition] = "/dev/sdb3"
+	view = model{form: form}.View()
+	for _, expected := range []string{"home partition", "home passphrase"} {
+		if !strings.Contains(view, expected) {
+			t.Fatalf("existing LUKS mode is missing %q:\n%s", expected, view)
+		}
+	}
+	for _, hidden := range []string{"home disk", "home filesystem", "home encrypt"} {
+		if strings.Contains(view, hidden) {
+			t.Fatalf("existing mode shows %q:\n%s", hidden, view)
+		}
+	}
+}
+
+func TestDeployFormHomeChoicesFollowRootDisk(t *testing.T) {
+	form := newDeployForm(httpapi.Device{Kind: "live", Hostname: "peer"}, httpapi.Status{})
+	form.applyTarget(httpapi.TargetInfo{
+		Disks: []httpapi.Disk{
+			{Path: "/dev/sda", Type: "disk", Size: 512 << 30},
+			{Path: "/dev/sdb", Type: "disk", Size: 512 << 30},
+		},
+	})
+	form.values[deployDisk] = "/dev/sdb"
+	form.refreshHomeChoices()
+	if len(form.choices[deployHomeDisk]) != 1 || form.choices[deployHomeDisk][0].value != "/dev/sda" {
+		t.Fatalf("home disk choices do not exclude the selected root disk: %+v", form.choices[deployHomeDisk])
+	}
+	form.index = deployDisk
+	form.edited[deployDisk] = false
+	form.values[deployDisk] = ""
+	updated, _ := model{form: form}.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/dev/sda")})
+	form = updated.(model).form
+	if form.values[deployDisk] != "/dev/sda" {
+		t.Fatalf("manual root path was not entered: %q", form.values[deployDisk])
+	}
+	if len(form.choices[deployHomeDisk]) != 1 || form.choices[deployHomeDisk][0].value != "/dev/sdb" {
+		t.Fatalf("manual root path was not excluded from home disks: %+v", form.choices[deployHomeDisk])
+	}
+}
+
+func TestDeployFormHomeNavigationSkipsHiddenRows(t *testing.T) {
+	form := newDeployForm(httpapi.Device{Kind: "live", Hostname: "peer"}, httpapi.Status{})
+	form.index = deployFirmware
+	updated, _ := model{form: form}.Update(tea.KeyMsg{Type: tea.KeyTab})
+	form = updated.(model).form
+	if form.index != deployHomeMode {
+		t.Fatalf("tab did not reach home mode: %d", form.index)
+	}
+	updated, _ = model{form: form}.Update(tea.KeyMsg{Type: tea.KeyTab})
+	form = updated.(model).form
+	if form.index != deployHomeMode {
+		t.Fatalf("none mode tapped into a hidden home row: %d", form.index)
+	}
+	form.values[deployHomeMode] = "reformat"
+	updated, _ = model{form: form}.Update(tea.KeyMsg{Type: tea.KeyTab})
+	form = updated.(model).form
+	if form.index != deployHomeDisk {
+		t.Fatalf("reformat mode did not reach home disk: %d", form.index)
+	}
+	updated, _ = model{form: form}.Update(tea.KeyMsg{Type: tea.KeyTab})
+	form = updated.(model).form
+	if form.index != deployHomeFileSystem {
+		t.Fatalf("home partition should be skipped in reformat mode: %d", form.index)
 	}
 }
 

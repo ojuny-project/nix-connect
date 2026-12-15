@@ -903,6 +903,210 @@ func TestRunOjunyInstallMountsAnExistingLUKSHomePartition(t *testing.T) {
 	}
 }
 
+func TestRunOjunyInstallReformatsEncryptedHomeWithRootPassphrase(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	disk := filepath.Join(t.TempDir(), "home-disk")
+	partition := disk + "1"
+	if err := os.WriteFile(partition, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &engineFakeRunner{
+		closure:    "/nix/store/abc-system",
+		allowOjuny: true,
+		disks:      secondHomeDiskListing(disk, "", ""),
+		blkidOutputs: map[string]string{
+			"-s UUID -o value " + partition: "shared-home-uuid\n",
+		},
+	}
+	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository:     "https://example.invalid/flake",
+		Branch:         "main",
+		Host:           "host",
+		Disk:           "/dev/rootdisk",
+		Account:        "alice",
+		User:           "alice",
+		UserPassword:   "secret",
+		Firmware:       "efi",
+		Encrypt:        true,
+		DiskPassphrase: "root-secret",
+		HomeMode:       "reformat",
+		HomeDisk:       disk,
+		HomeFileSystem: "ext4",
+		HomeEncrypt:    true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := service.JobManager.Get(job.ID)
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	home := filepath.Join(service.InstallRoot, "home")
+	for _, expected := range []string{
+		"cryptsetup luksFormat --type luks2 --batch-mode --key-file - " + partition,
+		"cryptsetup open --key-file - " + partition + " crypthome",
+		"mount /dev/mapper/crypthome " + home,
+		"cryptsetup close crypthome",
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q in the shared-passphrase install:\n%s", expected, joined)
+		}
+	}
+	if strings.Contains(joined, "luksAddKey") {
+		t.Fatalf("a fresh reformat added an extra key:\n%s", joined)
+	}
+	if countTestInput(runner.inputs, "root-secret") != 4 || countTestInput(runner.inputs, "home-secret") != 0 {
+		t.Fatalf("unexpected stdin writes %v", runner.inputs)
+	}
+	if strings.Contains(joined, "root-secret") || strings.Contains(joined, "home-secret") {
+		t.Fatalf("a passphrase appears in argv:\n%s", joined)
+	}
+	logLines, err := service.JobManager.Log(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logText := strings.Join(logLines, "\n")
+	if strings.Contains(logText, "root-secret") || strings.Contains(logText, "home-secret") {
+		t.Fatalf("a passphrase appears in the job log:\n%s", logText)
+	}
+}
+
+func TestRunOjunyInstallExistingLUKSUsesRootPassphrase(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	disk := filepath.Join(t.TempDir(), "home-disk")
+	partition := disk + "1"
+	mapper := "/dev/mapper/crypthome"
+	runner := &engineFakeRunner{
+		closure:    "/nix/store/abc-system",
+		allowOjuny: true,
+		disks:      secondHomeDiskListing(disk, partition, "crypto_LUKS"),
+		blkidOutputs: map[string]string{
+			"-s TYPE -o value " + partition: "crypto_LUKS\n",
+			"-s UUID -o value " + partition: "existing-luks-uuid\n",
+			"-s TYPE -o value " + mapper:    "ext4\n",
+		},
+	}
+	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository:     "https://example.invalid/flake",
+		Branch:         "main",
+		Host:           "host",
+		Disk:           "/dev/rootdisk",
+		Account:        "alice",
+		User:           "alice",
+		UserPassword:   "secret",
+		Firmware:       "efi",
+		Encrypt:        true,
+		DiskPassphrase: "root-secret",
+		HomeMode:       "existing",
+		HomePartition:  partition,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := service.JobManager.Get(job.ID)
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	home := filepath.Join(service.InstallRoot, "home")
+	for _, expected := range []string{
+		"cryptsetup open --key-file - " + partition + " crypthome",
+		"mount -t ext4 " + mapper + " " + home,
+		"cryptsetup close crypthome",
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q in the existing LUKS install:\n%s", expected, joined)
+		}
+	}
+	if strings.Contains(joined, "luksAddKey") {
+		t.Fatalf("empty home passphrase added a key:\n%s", joined)
+	}
+	if countTestInput(runner.inputs, "root-secret") != 3 || countTestInput(runner.inputs, "home-secret") != 0 {
+		t.Fatalf("unexpected stdin writes %v", runner.inputs)
+	}
+	if strings.Contains(joined, "root-secret") || strings.Contains(joined, "home-secret") {
+		t.Fatalf("a passphrase appears in argv:\n%s", joined)
+	}
+}
+
+func TestRunOjunyInstallExistingLUKSAddsRootKey(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	disk := filepath.Join(t.TempDir(), "home-disk")
+	partition := disk + "1"
+	mapper := "/dev/mapper/crypthome"
+	runner := &engineFakeRunner{
+		closure:    "/nix/store/abc-system",
+		allowOjuny: true,
+		disks:      secondHomeDiskListing(disk, partition, "crypto_LUKS"),
+		blkidOutputs: map[string]string{
+			"-s TYPE -o value " + partition: "crypto_LUKS\n",
+			"-s UUID -o value " + partition: "existing-luks-uuid\n",
+			"-s TYPE -o value " + mapper:    "ext4\n",
+		},
+	}
+	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository:     "https://example.invalid/flake",
+		Branch:         "main",
+		Host:           "host",
+		Disk:           "/dev/rootdisk",
+		Account:        "alice",
+		User:           "alice",
+		UserPassword:   "secret",
+		Firmware:       "efi",
+		Encrypt:        true,
+		DiskPassphrase: "root-secret",
+		HomeMode:       "existing",
+		HomePartition:  partition,
+		HomePassphrase: "home-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := service.JobManager.Get(job.ID)
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	if !strings.Contains(joined, "cryptsetup luksAddKey --key-file - "+partition+" ") {
+		t.Fatalf("the root passphrase key was not added:\n%s", joined)
+	}
+	if countTestInput(runner.inputs, "root-secret") != 2 || countTestInput(runner.inputs, "home-secret") != 2 {
+		t.Fatalf("unexpected stdin writes %v", runner.inputs)
+	}
+	if strings.Contains(joined, "root-secret") || strings.Contains(joined, "home-secret") {
+		t.Fatalf("a passphrase appears in argv:\n%s", joined)
+	}
+}
+
+func countTestInput(inputs []string, value string) int {
+	count := 0
+	for _, input := range inputs {
+		if input == value {
+			count++
+		}
+	}
+	return count
+}
+
 func TestRunOjunyInstallStopsOnAmbiguousExistingHome(t *testing.T) {
 	service, store := newTestService(t)
 	store.Config.Kind = "live"

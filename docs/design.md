@@ -103,11 +103,23 @@ produces.
   and mounts its inner filesystem. Both modes reject the target disk, the live
   medium, mounted devices, removable and USB media, the ESP and unsupported
   filesystems. LUKS is optional for both modes: `homeEncrypt` and
-  `homePassphrase` encrypt a reformat, and an existing LUKS partition requires
-  the passphrase. The boot passphrase is prompted by initrd; no keyfile is
-  written. The home device is mounted at `<root>/home` before
-  `regenerate-hardware`, so the generated module records
+  `homePassphrase` encrypt a reformat, and an existing LUKS partition uses the
+  home passphrase or the root passphrase. When root encryption is enabled
+  (`Encrypt` and `DiskPassphrase`), an encrypted reformat reuses the root
+  passphrase; an existing LUKS partition opened with a differing home passphrase
+  gets the root passphrase added as an additional key via a temporary mode-0600
+  key file deleted immediately. The boot passphrase is prompted by initrd; no
+  persistent keyfile is written. The home device is mounted at `<root>/home`
+  before `regenerate-hardware`, so the generated module records
   `fileSystems."/home"`.
+- The GTK wizard places the home controls on a separate Home drive page after
+  Disk format. The page shows only the controls for the selected mode: none hides
+  all home drive controls, reformat shows disk, filesystem and optional
+  encryption/passphrase, and existing shows the partition picker and LUKS
+  passphrase when needed. The home disk choices exclude the currently selected
+  root disk, including a manually entered root device path. The TUI deploy form
+  applies the same conditional visibility and choice filtering, skipping hidden
+  rows during navigation.
 
 ### 4.4 Secure Boot
 
@@ -218,9 +230,12 @@ For an Ojuny live install, `deploy` also accepts `--home-mode none|reformat|exis
 `--home-disk DISK` for reformat, `--home-partition PARTITION` for existing,
 `--home-filesystem ext4|btrfs|xfs|f2fs`, and `--home-encrypt` with
 `--home-passphrase PASSPHRASE` for an encrypted reformat or an existing LUKS
-partition. The GTK wizard and the TUI deploy form expose the same fields, list
-only eligible whole disks and supported or LUKS partitions, and show the
-selection and encryption state on the summary page.
+partition. `--home-passphrase` is optional when root encryption is enabled with
+`--encrypt` and `--disk-passphrase`; the root passphrase is reused for a
+reformat, or added as an additional key to an existing LUKS partition when a
+different home passphrase opens it. The GTK wizard and the TUI deploy form expose
+the same fields, list only eligible whole disks and supported or LUKS partitions,
+and show the selection and encryption state on the summary page.
 
 Every command has a GUI equivalent. Mutating commands require the consent gate,
 and the non-interactive form requires `--yes` where a confirmation would
@@ -616,8 +631,13 @@ A deploy request carries `homeMode`, `homeDisk`, `homePartition`,
 `homeFileSystem`, `homeEncrypt` and `homePassphrase` alongside the existing disk
 and Ojuny install fields. Empty `homeMode` means `none`. `homeEncrypt` defaults
 to false; a passphrase is required only when encrypting a reformat or opening an
-existing LUKS partition. The target validates the mode, passphrase and selected
-device before it runs `regenerate-hardware`.
+existing LUKS partition, unless root encryption (`Encrypt` and `DiskPassphrase`)
+supplies it. With root encryption enabled, an encrypted reformat reuses the root
+passphrase; an existing LUKS partition with an empty `homePassphrase` opens with
+the root passphrase, and a differing `homePassphrase` adds the root passphrase
+as an additional key using a temporary mode-0600 key file deleted immediately.
+The target validates the mode, passphrase and selected device before it runs
+`regenerate-hardware`.
 
 `GET /v1/jobs` returns local jobs, jobs this manager started on other devices,
 and the own jobs of every online managed device. `GET /v1/jobs/local` returns
@@ -827,10 +847,14 @@ The flow:
 1. Clone the registered URL and branch into a job directory.
 2. Create a git backup ref at the pre-edit HEAD.
 3. Partition and mount the target root disk. When a second-drive `/home` mode
-   is selected, reformat the whole home disk—optionally with LUKS2—or mount the
-   existing partition, opening it as `crypthome` when it is `crypto_LUKS`, then
-   normalize the primary user directory to `1000:100` with mode `0700`. This
-   happens before hardware generation.
+   is selected, reformat the whole home disk—optionally with LUKS2, reusing the
+   root passphrase when root encryption is enabled—or mount the existing
+   partition. An existing `crypto_LUKS` partition opens as `crypthome` with the
+   home passphrase or the root passphrase; when both are set and differ, the home
+   passphrase opens it and the root passphrase is added as an additional key
+   through a temporary mode-0600 key file deleted immediately. Normalize the
+   primary user directory to `1000:100` with mode `0700` before hardware
+   generation.
 4. Run the template's preparation with the install prompt values.
 5. The preparation writes the target hardware and disko module, the bootloader,
    the user module with the administrator's public key, the host imports, and
@@ -1267,9 +1291,13 @@ documented shape rules. The CI gate in section 22.3 enforces it.
     URL-escaped; a client that sends a raw fingerprint gets a 404 from the
     router.
 32. LUKS is optional for both second-drive `/home` modes. The home passphrase
-    transits to the target during install, is passed to `cryptsetup` on stdin,
-    and is never written to a keyfile. The boot passphrase is prompted by
-    initrd; a missing home device or wrong passphrase fails the boot mount.
+    transits to the target during install and is passed to `cryptsetup` on
+    stdin. When root encryption is enabled, a fresh home reformat reuses the root
+    passphrase; an existing LUKS partition with a differing home passphrase adds
+    the root passphrase as an additional key through a temporary mode-0600 key
+    file that is deleted immediately. No persistent keyfile is written. The boot
+    passphrase is prompted by initrd; a missing home device or wrong passphrase
+    fails the boot mount.
 33. vfat and NTFS cannot be used as `/home` because they cannot carry the
     installed user's POSIX ownership. Plain and LUKS containers must hold ext4,
     btrfs, xfs or f2fs.

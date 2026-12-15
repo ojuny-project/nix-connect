@@ -596,6 +596,9 @@ func (m model) viewFormScreen() string {
 	}
 	var body strings.Builder
 	for index, label := range m.form.labels {
+		if !m.form.visible(index) {
+			continue
+		}
 		cursor := "  "
 		if index == m.form.index {
 			cursor = "▸ "

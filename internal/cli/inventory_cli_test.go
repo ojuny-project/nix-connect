@@ -413,6 +413,18 @@ func TestDeployFlags(t *testing.T) {
 	if service.deployReq.HomeMode != "existing" || service.deployReq.HomePartition != "/dev/sdb1" || service.deployReq.HomePassphrase != "homesec" || service.deployReq.HomeEncrypt {
 		t.Fatalf("unexpected existing home request: %+v", service.deployReq)
 	}
+	if _, err := runScripted(t, service, "deploy", "peer", "--home-mode", "reformat", "--home-disk", "/dev/sdb", "--home-encrypt", "--encrypt", "--disk-passphrase", "rootsec"); err != nil {
+		t.Fatal(err)
+	}
+	if !service.deployReq.HomeEncrypt || service.deployReq.HomePassphrase != "" || !service.deployReq.Encrypt || service.deployReq.DiskPassphrase != "rootsec" {
+		t.Fatalf("shared root passphrase was not left to the backend: %+v", service.deployReq)
+	}
+	if _, err := runScripted(t, service, "deploy", "peer", "--home-mode", "existing", "--home-partition", "/dev/sdb1", "--home-passphrase", "homesec", "--encrypt", "--disk-passphrase", "rootsec"); err != nil {
+		t.Fatal(err)
+	}
+	if service.deployReq.HomeMode != "existing" || service.deployReq.HomePassphrase != "homesec" || !service.deployReq.Encrypt || service.deployReq.DiskPassphrase != "rootsec" {
+		t.Fatalf("unexpected existing LUKS request: %+v", service.deployReq)
+	}
 	if _, err := runScripted(t, service, "deploy"); err == nil || err.Error() != "nixconnect: deploy requires a device id" {
 		t.Fatalf("unexpected error: %v", err)
 	}

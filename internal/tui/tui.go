@@ -61,15 +61,16 @@ type formChoice struct {
 }
 
 type form struct {
-	kind      string
-	deviceID  string
-	labels    []string
-	hints     []string
-	values    []string
-	choices   [][]formChoice
-	edited    []bool
-	index     int
-	homeLUKS  map[string]bool
+	kind        string
+	deviceID    string
+	labels      []string
+	hints       []string
+	values      []string
+	choices     [][]formChoice
+	edited      []bool
+	index       int
+	targetDisks []httpapi.Disk
+	homeLUKS    map[string]bool
 }
 
 type loadedMsg struct {
@@ -546,6 +547,105 @@ func (f *form) cycle(delta int) {
 	}
 	f.values[f.index] = choices[current].value
 	f.edited[f.index] = true
+	if f.index == deployDisk {
+		f.refreshHomeChoices()
+	}
+}
+
+func (f *form) visible(index int) bool {
+	if f.kind != "deploy" {
+		return true
+	}
+	switch index {
+	case deployHomeDisk, deployHomeFileSystem, deployHomeEncrypt:
+		return f.values[deployHomeMode] == "reformat"
+	case deployHomePartition:
+		return f.values[deployHomeMode] == "existing"
+	case deployHomePassphrase:
+		switch f.values[deployHomeMode] {
+		case "reformat":
+			return f.values[deployHomeEncrypt] == "yes"
+		case "existing":
+			return f.homeLUKS[f.values[deployHomePartition]]
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (f *form) nextVisible(index int) int {
+	for candidate := index + 1; candidate < len(f.values); candidate++ {
+		if f.visible(candidate) {
+			return candidate
+		}
+	}
+	return index
+}
+
+func (f *form) previousVisible(index int) int {
+	for candidate := index - 1; candidate >= 0; candidate-- {
+		if f.visible(candidate) {
+			return candidate
+		}
+	}
+	return index
+}
+
+func (f *form) lastVisible() int {
+	for candidate := len(f.values) - 1; candidate >= 0; candidate-- {
+		if f.visible(candidate) {
+			return candidate
+		}
+	}
+	return 0
+}
+
+func (f *form) refreshHomeChoices() {
+	if f.kind != "deploy" {
+		return
+	}
+	rootDisk := f.values[deployDisk]
+	homeDiskChoices := make([]formChoice, 0)
+	for _, disk := range homeDisks(f.targetDisks, rootDisk) {
+		homeDiskChoices = append(homeDiskChoices, formChoice{value: disk.Path, label: diskLabel(disk)})
+	}
+	f.choices[deployHomeDisk] = homeDiskChoices
+	if !containsFormChoice(homeDiskChoices, f.values[deployHomeDisk]) {
+		if len(homeDiskChoices) > 0 {
+			f.values[deployHomeDisk] = homeDiskChoices[0].value
+		} else {
+			f.values[deployHomeDisk] = ""
+		}
+	}
+	homePartitionChoices := make([]formChoice, 0)
+	f.homeLUKS = make(map[string]bool)
+	for _, partition := range homePartitions(f.targetDisks, rootDisk) {
+		homePartitionChoices = append(homePartitionChoices, formChoice{value: partition.Path, label: partitionLabel(partition)})
+		if isLUKS(partition.FileSystem) {
+			f.homeLUKS[partition.Path] = true
+		}
+	}
+	f.choices[deployHomePartition] = homePartitionChoices
+	if !containsFormChoice(homePartitionChoices, f.values[deployHomePartition]) {
+		if len(homePartitionChoices) > 0 {
+			f.values[deployHomePartition] = homePartitionChoices[0].value
+		} else {
+			f.values[deployHomePartition] = ""
+		}
+	}
+}
+
+func containsFormChoice(choices []formChoice, value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, choice := range choices {
+		if choice.value == value {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *form) homeSummary() string {
@@ -611,6 +711,7 @@ func (f *form) applyTarget(info httpapi.TargetInfo) {
 			f.values[deployFirmware] = "efi"
 		}
 	}
+	f.targetDisks = info.Disks
 	eligible := eligibleDisks(info.Disks)
 	choices := make([]formChoice, 0, len(eligible))
 	for _, disk := range eligible {
@@ -625,26 +726,7 @@ func (f *form) applyTarget(info httpapi.TargetInfo) {
 	if !f.edited[deployDisk] && len(choices) > 0 {
 		f.values[deployDisk] = choices[0].value
 	}
-	homeDiskChoices := make([]formChoice, 0)
-	for _, disk := range homeDisks(info.Disks, f.values[deployDisk]) {
-		homeDiskChoices = append(homeDiskChoices, formChoice{value: disk.Path, label: diskLabel(disk)})
-	}
-	f.choices[deployHomeDisk] = homeDiskChoices
-	if !f.edited[deployHomeDisk] && len(homeDiskChoices) > 0 {
-		f.values[deployHomeDisk] = homeDiskChoices[0].value
-	}
-	homePartitionChoices := make([]formChoice, 0)
-	f.homeLUKS = make(map[string]bool)
-	for _, partition := range homePartitions(info.Disks, f.values[deployDisk]) {
-		homePartitionChoices = append(homePartitionChoices, formChoice{value: partition.Path, label: partitionLabel(partition)})
-		if isLUKS(partition.FileSystem) {
-			f.homeLUKS[partition.Path] = true
-		}
-	}
-	f.choices[deployHomePartition] = homePartitionChoices
-	if !f.edited[deployHomePartition] && len(homePartitionChoices) > 0 {
-		f.values[deployHomePartition] = homePartitionChoices[0].value
-	}
+	f.refreshHomeChoices()
 }
 
 func (m model) selected() (httpapi.Device, bool) {
@@ -1116,6 +1198,9 @@ func (m model) updateForm(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 			value := []rune(m.form.values[m.form.index])
 			m.form.values[m.form.index] = string(value[:len(value)-1])
 		}
+		if m.form.index == deployDisk {
+			m.form.refreshHomeChoices()
+		}
 		return m, nil
 	case tea.KeyLeft:
 		m.form.cycle(-1)
@@ -1124,20 +1209,16 @@ func (m model) updateForm(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.form.cycle(1)
 		return m, nil
 	case tea.KeyTab, tea.KeyDown:
-		if m.form.index < len(m.form.values)-1 {
-			m.form.index++
-		}
+		m.form.index = m.form.nextVisible(m.form.index)
 		return m, nil
 	case tea.KeyShiftTab, tea.KeyUp:
-		if m.form.index > 0 {
-			m.form.index--
-		}
+		m.form.index = m.form.previousVisible(m.form.index)
 		return m, nil
 	case tea.KeyEnter:
-		if m.form.index == len(m.form.values)-1 {
+		if m.form.index == m.form.lastVisible() {
 			return m.submitForm()
 		}
-		m.form.index++
+		m.form.index = m.form.nextVisible(m.form.index)
 		return m, nil
 	case tea.KeyRunes:
 		if !m.form.edited[m.form.index] {
@@ -1145,6 +1226,9 @@ func (m model) updateForm(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.form.edited[m.form.index] = true
 		}
 		m.form.values[m.form.index] += string(message.Runes)
+		if m.form.index == deployDisk {
+			m.form.refreshHomeChoices()
+		}
 		return m, nil
 	}
 	return m, nil
@@ -1213,6 +1297,7 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 	defer cancel()
 	values := m.form.values
 	kind := m.form.kind
+	homeLUKS := m.form.homeLUKS
 	m.form = nil
 	var failures []string
 	var lastJob string
@@ -1241,7 +1326,9 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 				}
 			case "existing":
 				request.HomePartition = values[deployHomePartition]
-				request.HomePassphrase = values[deployHomePassphrase]
+				if homeLUKS[values[deployHomePartition]] {
+					request.HomePassphrase = values[deployHomePassphrase]
+				}
 			}
 			job, err = m.client.Deploy(ctx, device.ID, request)
 		case "update":

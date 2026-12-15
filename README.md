@@ -196,10 +196,22 @@ unsupported filesystems. The same fields are available in the GTK wizard and
 the TUI deploy form.
 
 LUKS is optional for both modes. For `reformat`, enable `--home-encrypt` and
-provide `--home-passphrase`. For `existing`, a plain supported partition mounts
-directly, while a `crypto_LUKS` partition requires the passphrase and is opened
-as `crypthome`; encryption is not mandatory for existing partitions. The boot
-passphrase is prompted by initrd at boot. No keyfile is written or configured.
+provide `--home-passphrase`, unless root encryption is enabled with `--encrypt`
+and `--disk-passphrase`: then the root passphrase is reused and no separate home
+passphrase is required. For `existing`, a plain supported partition mounts
+directly, while a `crypto_LUKS` partition is opened as `crypthome`. An existing
+LUKS partition uses `--home-passphrase` when provided, or the root passphrase
+when `--home-passphrase` is omitted and root encryption is enabled. If both
+passphrases are set and differ, the home passphrase opens the partition and the
+root passphrase is added as an additional key using a temporary mode-0600 key
+file that is deleted immediately. The boot passphrase is prompted by initrd at
+boot; no persistent keyfile is written.
+
+The GTK wizard shows the home controls on a separate Home drive page after Disk
+format and hides controls that do not apply to the selected home mode. The TUI
+deploy form skips the same irrelevant rows. Both exclude the currently selected
+root disk, including a manually entered root device path, from the home disk
+choices. The summary shows the encryption mode without exposing passphrases.
 
 The home device is mounted before `regenerate-hardware`, so the generated
 hardware module contains `fileSystems."/home"`. The primary user's directory is
