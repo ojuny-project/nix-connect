@@ -245,6 +245,10 @@ $ nixconnect publish --remote URL --branch <device-branch>
 `--branch` keeps the registered branch, falling back to `main`. The branch list
 is advisory and does not change the existing flag behavior or the install flow.
 
+Device self-registration with `services.nix-connect.registration.branch = ""`
+resolves the checked-out branch of the local repository at runtime. Set an
+explicit branch to pin it instead.
+
 ## Documentation
 
 - [Design](docs/design.md)

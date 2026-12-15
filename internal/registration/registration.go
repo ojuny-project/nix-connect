@@ -17,6 +17,7 @@ var ErrNotRegistered = errors.New("device is not registered")
 type Record struct {
 	Repository     string    `json:"repository"`
 	Branch         string    `json:"branch"`
+	BranchAuto     bool      `json:"branchAuto,omitempty"`
 	Host           string    `json:"host"`
 	InstallMode    Mode      `json:"installMode"`
 	UpdatesAllowed bool      `json:"updatesAllowed"`
@@ -29,7 +30,7 @@ type Record struct {
 }
 
 func (r Record) Registered() bool {
-	return r.Repository != "" && r.Branch != "" && r.Host != ""
+	return r.Repository != "" && r.Host != "" && (r.Branch != "" || r.BranchAuto)
 }
 
 func (r Record) Validate() error {
@@ -45,6 +46,7 @@ func (r Record) Validate() error {
 func (r *Record) Apply(repository, branch, host string, pushed bool, reason, revision string) {
 	r.Repository = repository
 	r.Branch = branch
+	r.BranchAuto = false
 	r.Host = host
 	r.LastRevision = revision
 	r.UpdatesAllowed = pushed

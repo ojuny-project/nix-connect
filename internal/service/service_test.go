@@ -295,6 +295,38 @@ func TestStatusAndRegistrationRedaction(t *testing.T) {
 	}
 }
 
+func TestStatusResolvesAutomaticRegistrationBranch(t *testing.T) {
+	service, store := newTestService(t)
+	service.EngineRunner = &engineFakeRunner{currentBranch: "device-b"}
+	store.Registration = registration.Record{Repository: "path:/repo", Host: "host", BranchAuto: true}
+
+	status := service.Status(localContext())
+	if status.Registration.Branch != "device-b" {
+		t.Fatalf("unexpected automatic branch %q", status.Registration.Branch)
+	}
+	if !status.Registration.BranchAuto || !status.Registration.Registered() {
+		t.Fatalf("automatic registration flags changed: %+v", status.Registration)
+	}
+
+	store.Registration.Apply("path:/repo", "explicit", "host", true, "", "")
+	service.EngineRunner = &engineFakeRunner{currentBranch: "device-b"}
+	status = service.Status(localContext())
+	if status.Registration.Branch != "explicit" {
+		t.Fatalf("explicit branch was replaced: %q", status.Registration.Branch)
+	}
+}
+
+func TestStatusAutomaticRegistrationBranchFallsBackToMain(t *testing.T) {
+	service, store := newTestService(t)
+	service.EngineRunner = &engineFakeRunner{}
+	store.Registration = registration.Record{Repository: "path:/repo", Host: "host", BranchAuto: true}
+
+	status := service.Status(localContext())
+	if status.Registration.Branch != "main" {
+		t.Fatalf("unexpected fallback branch %q", status.Registration.Branch)
+	}
+}
+
 // INVENTORY: service.3.4
 // INVENTORY: service.4.2
 // INVENTORY: service.4.3

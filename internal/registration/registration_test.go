@@ -47,6 +47,23 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestAutomaticBranchRegistration(t *testing.T) {
+	var record Record
+	record.Repository = "path:/repo"
+	record.Host = "host"
+	record.BranchAuto = true
+	if !record.Registered() {
+		t.Fatal("automatic registration is not registered")
+	}
+	if err := record.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	record.Apply("path:/repo", "device", "host", true, "", "")
+	if record.BranchAuto {
+		t.Fatal("explicit apply kept the automatic branch flag")
+	}
+}
+
 // INVENTORY: registration.5.1
 func TestNoCommitReason(t *testing.T) {
 	var record Record

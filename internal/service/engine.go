@@ -21,7 +21,7 @@ import (
 
 func (s *Service) RunDeploy(ctx context.Context, jobID, targetID string, request httpapi.DeployRequest) error {
 	if s.Store.Config.Kind == "installed" {
-		return s.runInstalled(ctx, jobID, request.Repository, request.Branch, request.Host, request.AdminKey, request.Mode, request.Timeout, request.MagicRollback)
+		return s.runInstalled(ctx, jobID, request.Repository, request.Branch, request.Host, request.AdminKey, request.Mode, request.Timeout, request.MagicRollback, false)
 	}
 	return s.runLiveDeploy(ctx, jobID, request)
 }
@@ -31,7 +31,8 @@ func (s *Service) RunUpdate(ctx context.Context, jobID, targetID string, request
 	if !record.Registered() {
 		return errors.New("service: device is not registered")
 	}
-	return s.runInstalled(ctx, jobID, record.Repository, record.Branch, record.Host, request.AdminKey, request.Mode, request.Timeout, request.MagicRollback)
+	branch := s.registrationBranch(ctx, record)
+	return s.runInstalled(ctx, jobID, record.Repository, branch, record.Host, request.AdminKey, request.Mode, request.Timeout, request.MagicRollback, record.BranchAuto)
 }
 
 func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpapi.DeployRequest) error {
@@ -299,10 +300,7 @@ func (s *Service) RunPublish(ctx context.Context, jobID string, request httpapi.
 	}
 	branch := request.Branch
 	if branch == "" {
-		branch = record.Branch
-	}
-	if branch == "" {
-		branch = "main"
+		branch = s.registrationBranch(ctx, record)
 	}
 	preparer := &ojuny.Preparer{Runner: s.runner(), Git: "git"}
 	if err := preparer.Publish(ctx, directory, request.RemoteURL, branch); err != nil {
@@ -310,6 +308,7 @@ func (s *Service) RunPublish(ctx context.Context, jobID string, request httpapi.
 	}
 	record.Repository = request.RemoteURL
 	record.Branch = branch
+	record.BranchAuto = false
 	record.EnableUpdates()
 	s.Store.Registration = record
 	if err := s.Store.SaveRegistration(); err != nil {
@@ -319,7 +318,7 @@ func (s *Service) RunPublish(ctx context.Context, jobID string, request httpapi.
 	return nil
 }
 
-func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, host, adminKey, mode string, timeout int, magicOverride *bool) error {
+func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, host, adminKey, mode string, timeout int, magicOverride *bool, keepAuto bool) error {
 	if repository == "" || branch == "" || host == "" {
 		return errors.New("service: repository, branch and host are required")
 	}
@@ -396,6 +395,9 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 		return err
 	}
 	s.Store.Registration.Apply(repository, branch, host, true, "", closure)
+	if keepAuto {
+		s.Store.Registration.BranchAuto = true
+	}
 	if err := s.Store.SaveRegistration(); err != nil {
 		return err
 	}

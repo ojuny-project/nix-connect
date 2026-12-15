@@ -6,6 +6,7 @@ let
   registrationRecord = lib.optionalAttrs (cfg.registration.repository != "") {
     repository = cfg.registration.repository;
     branch = cfg.registration.branch;
+    branchAuto = cfg.registration.branch == "";
     host = cfg.registration.host;
     installMode = "pushed";
     updatesAllowed = true;
@@ -202,7 +203,8 @@ in
 
       branch = lib.mkOption {
         type = lib.types.str;
-        default = "main";
+        default = "";
+        description = "Branch for self-registration. Empty resolves the checked-out branch of a local repository at runtime.";
       };
 
       host = lib.mkOption {

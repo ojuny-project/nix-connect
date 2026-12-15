@@ -432,6 +432,12 @@ One fork can serve multiple devices with one branch per device. Register and
 deploy each device with its branch, and publish a no-commit device with the same
 branch.
 
+An empty `registration.branch` marks the self-registration as automatic. The
+registration carries `branchAuto: true`; status, target and update resolve the
+checked-out branch of a local `path:` repository with `git rev-parse
+--abbrev-ref HEAD`. An explicit branch is never replaced, a failed resolution
+falls back to `main`, and an update keeps the automatic flag.
+
 ## Pairing, key rotation and trust
 
 Pairing is one-way. The manager forwards the request to the target over the
@@ -499,9 +505,10 @@ and firmware. The administration key is filled from the daemon when omitted.
   automatically; the info payload no longer carries a pre-pairing claim, and the
   manager's local target list is the only authority.
 - `services.nix-connect.registration` seeds `registration.json` on first start when
-  `repository` and `host` are set. Ojuny sets it from `OJUNY_REPO_PATH`, branch
-  `main` and the hostname. The GUI and TUI allow registering the self device for
-  non-Ojuny installations.
+  `repository` and `host` are set. Ojuny sets it from `OJUNY_REPO_PATH`, an empty
+  automatic branch and the hostname; the daemon resolves the checked-out branch
+  from that path. The GUI and TUI allow registering the self device for non-Ojuny
+  installations.
 
 ## Test implementation results
 

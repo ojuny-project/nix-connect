@@ -1206,7 +1206,8 @@ NixOS module options:
 - `adminAuthorizedKeyFile`, default `${stateDir}/admin_authorized_keys`, the file
   the daemon rewrites and sshd reads
 - `registration.repository`, `registration.branch`, `registration.host`, which
-  seed `registration.json` on first start
+  seed `registration.json` on first start; an empty branch resolves the
+  checked-out branch of a local repository at runtime
 - `magicRollback.enable`, default `true`
 - `magicRollback.mode`, default `automatic`
 - `magicRollback.automaticTimeout`, default 60 seconds

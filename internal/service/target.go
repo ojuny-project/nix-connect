@@ -44,8 +44,12 @@ func (s *Service) Target(ctx context.Context, id string) (httpapi.TargetInfo, er
 	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
 		firmware = "efi"
 	}
+	record := s.Store.Registration
+	if record.Registered() && record.BranchAuto {
+		record.Branch = s.registrationBranch(ctx, record)
+	}
 	return httpapi.TargetInfo{
-		Registration: s.Store.Registration,
+		Registration: record,
 		Firmware:     firmware,
 		Disks:        disks,
 	}, nil

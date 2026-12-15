@@ -27,9 +27,10 @@ type engineFakeRunner struct {
 	disks        string
 	blkid        string
 	blkidOutputs map[string]string
-	branches     string
-	branchesErr  error
-	allowOjuny   bool
+	branches      string
+	branchesErr   error
+	allowOjuny    bool
+	currentBranch string
 }
 
 func (f *engineFakeRunner) RunInput(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) (string, error) {
@@ -44,6 +45,9 @@ func (f *engineFakeRunner) RunInput(ctx context.Context, dir string, env []strin
 func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name string, args ...string) (string, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 	if name == "git" {
+		if len(args) >= 2 && args[len(args)-2] == "--abbrev-ref" && args[len(args)-1] == "HEAD" {
+			return f.currentBranch + "\n", nil
+		}
 		if len(args) > 0 && args[0] == "ls-remote" {
 			if f.branchesErr != nil {
 				return "", f.branchesErr

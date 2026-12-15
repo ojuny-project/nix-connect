@@ -105,6 +105,9 @@ func (s *Service) Status(ctx context.Context) httpapi.Status {
 	if !managed {
 		record = registration.Record{}
 	}
+	if managed && record.Registered() && record.BranchAuto {
+		record.Branch = s.registrationBranch(ctx, record)
+	}
 	return httpapi.Status{
 		ID:            s.Store.Identity.Fingerprint(),
 		ShortID:       s.Store.Identity.ShortID(),
@@ -1381,6 +1384,39 @@ func (s *Service) runner() deploy.Runner {
 		return s.EngineRunner
 	}
 	return deploy.ExecRunner{}
+}
+
+func (s *Service) registrationBranch(ctx context.Context, record registration.Record) string {
+	if record.Branch != "" && !record.BranchAuto {
+		return record.Branch
+	}
+	if path, ok := localRepositoryPath(record.Repository); ok {
+		if output, err := s.runner().Run(ctx, "", nil, "git", "-C", path, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
+			branch := strings.TrimSpace(output)
+			if branch != "" && branch != "HEAD" {
+				return branch
+			}
+		}
+	}
+	if record.Branch != "" {
+		return record.Branch
+	}
+	return "main"
+}
+
+func localRepositoryPath(repository string) (string, bool) {
+	value := strings.TrimSpace(repository)
+	switch {
+	case strings.HasPrefix(value, "path:"):
+		value = strings.TrimPrefix(value, "path:")
+	case filepath.IsAbs(value), strings.HasPrefix(value, "./"), strings.HasPrefix(value, "../"):
+	default:
+		return "", false
+	}
+	if value == "" {
+		return "", false
+	}
+	return value, true
 }
 
 func (s *Service) syncAgent() error {
