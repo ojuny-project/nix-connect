@@ -11,6 +11,8 @@ import sys
 import time
 from urllib.parse import quote
 
+FULL_REDRAW_SECONDS = 2.0
+
 ACTIVE_STATES = frozenset({
     "queued",
     "preparing",
@@ -225,9 +227,12 @@ def _put(screen, row, column, text, attr=0):
         pass
 
 
-def draw(screen, job, last_fraction=0.0, colors=False):
+def draw(screen, job, last_fraction=0.0, colors=False, full=False):
     height, width = screen.getmaxyx()
-    screen.erase()
+    if full:
+        screen.clear()
+    else:
+        screen.erase()
     title, subtitle, accent = brand(job)
     accent_attr = curses.color_pair(accent) if colors and accent else 0
     error_attr = curses.color_pair(2) if colors else 0
@@ -282,17 +287,29 @@ def _setup(screen):
     return colors
 
 
+def redraw_due(last_full, now):
+    return last_full is None or now - last_full >= FULL_REDRAW_SECONDS
+
+
 def run_screen(screen, socket_path, job_id, job):
     colors = _setup(screen)
     last_fraction = 0.0
+    last_full = None
     while True:
         try:
             job = fetch_job(socket_path, job_id)
         except (OSError, ValueError, http.client.HTTPException):
             pass
-        last_fraction = draw(screen, job, last_fraction, colors)
-        if screen.getch() == 27:
+        now = time.monotonic()
+        full = redraw_due(last_full, now)
+        if full:
+            last_full = now
+        last_fraction = draw(screen, job, last_fraction, colors, full)
+        key = screen.getch()
+        if key == 27:
             return
+        if key == curses.KEY_RESIZE:
+            last_full = None
 
 
 def monitor(socket_path, requested_job=None):

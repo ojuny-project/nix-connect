@@ -18,12 +18,19 @@ class FakeScreen:
         self.lines = {}
         self.keys = list(keys)
         self.refreshed = 0
+        self.clears = 0
+        self.erases = 0
 
     def getmaxyx(self):
         return 24, 80
 
     def erase(self):
         self.lines = {}
+        self.erases += 1
+
+    def clear(self):
+        self.lines = {}
+        self.clears += 1
 
     def addnstr(self, row, column, text, length, attr=0):
         self.lines[(row, column)] = text
@@ -126,6 +133,29 @@ class ProgressTests(unittest.TestCase):
         self.assertNotIn("Ojuny", screen.text())
 
 
+class RedrawTests(unittest.TestCase):
+    def test_redraw_due_is_periodic(self):
+        self.assertTrue(monitor.redraw_due(None, 0.0))
+        self.assertFalse(monitor.redraw_due(10.0, 11.0))
+        self.assertTrue(monitor.redraw_due(10.0, 12.0))
+
+    def test_draw_uses_clear_for_a_full_redraw_and_erase_otherwise(self):
+        job = {
+            "state": "installing",
+            "phase": "installing",
+            "created": "2026-12-13T10:00:00Z",
+        }
+        full = FakeScreen()
+        monitor.draw(full, job, 0.0, colors=False, full=True)
+        self.assertEqual(full.clears, 1)
+        self.assertEqual(full.erases, 0)
+
+        incremental = FakeScreen()
+        monitor.draw(incremental, job, 0.0, colors=False, full=False)
+        self.assertEqual(incremental.erases, 1)
+        self.assertEqual(incremental.clears, 0)
+
+
 class ClientTests(unittest.TestCase):
     def _serve(self, response):
         directory = tempfile.mkdtemp()
@@ -191,6 +221,7 @@ class ScreenTests(unittest.TestCase):
         finally:
             monitor.fetch_job = original
         self.assertGreater(screen.refreshed, 0)
+        self.assertGreater(screen.clears, 0)
 
 
 if __name__ == "__main__":

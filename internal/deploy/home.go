@@ -28,14 +28,16 @@ var homeFileSystems = []string{"ext4", "btrfs", "xfs", "f2fs"}
 // Existing mounts a partition without formatting it. Encryption is optional;
 // an existing LUKS partition is detected and opened with the passphrase.
 type HomeLayout struct {
-	Root       string
-	Mode       string
-	Disk       string
-	Partition  string
-	FileSystem string
-	TargetDisk string
-	Encrypt    bool
-	Passphrase string
+	Root           string
+	Mode           string
+	Disk           string
+	Partition      string
+	FileSystem     string
+	TargetDisk     string
+	Encrypt        bool
+	Passphrase     string
+	RootEncrypt    bool
+	RootPassphrase string
 	// Devices is the block-device tree used to validate the selection. When it
 	// is nil, Prepare reads the local tree with lsblk.
 	Devices []HomeDevice
@@ -114,6 +116,39 @@ func (layout HomeLayout) fileSystem() (string, error) {
 	return fileSystem, nil
 }
 
+// sharedRootPassphrase reports whether root encryption supplies a passphrase
+// that the home layout can reuse. Root encryption is enabled only when both
+// Encrypt and DiskPassphrase are set.
+func (layout HomeLayout) sharedRootPassphrase() (string, bool) {
+	if layout.RootEncrypt && layout.RootPassphrase != "" {
+		return layout.RootPassphrase, true
+	}
+	return "", false
+}
+
+func (layout HomeLayout) reformatPassphrase() (string, error) {
+	if !layout.Encrypt {
+		return "", nil
+	}
+	if root, ok := layout.sharedRootPassphrase(); ok {
+		return root, nil
+	}
+	if layout.Passphrase == "" {
+		return "", errors.New("deploy: an encryption passphrase is required")
+	}
+	return layout.Passphrase, nil
+}
+
+func (layout HomeLayout) existingLUKSPassphrase() (string, error) {
+	if layout.Passphrase != "" {
+		return layout.Passphrase, nil
+	}
+	if root, ok := layout.sharedRootPassphrase(); ok {
+		return root, nil
+	}
+	return "", errors.New("deploy: an encryption passphrase is required")
+}
+
 // Validate reports whether the current layout can be prepared with the block
 // devices it sees. It does not change the disks.
 func (layout HomeLayout) Validate(ctx context.Context, runner Runner) error {
@@ -142,8 +177,18 @@ func (layout HomeLayout) Prepare(ctx context.Context, runner Runner) (HomeMount,
 		}
 	case HomeModeExisting:
 		if mount.Encrypted {
-			if err := layout.openMapper(ctx, runner, mount.Source, mount.Mapper); err != nil {
+			passphrase, err := layout.existingLUKSPassphrase()
+			if err != nil {
 				return HomeMount{}, err
+			}
+			if err := layout.openMapper(ctx, runner, mount.Source, mount.Mapper, passphrase); err != nil {
+				return HomeMount{}, err
+			}
+			if root, shared := layout.sharedRootPassphrase(); shared && layout.Passphrase != "" && layout.Passphrase != root {
+				if err := addRootHomeKey(ctx, runner, mount.Source, passphrase, root); err != nil {
+					_ = layout.closeMapper(ctx, runner, mount.Mapper)
+					return HomeMount{}, err
+				}
 			}
 			fileSystem, err := innerHomeFileSystem(ctx, runner, mount.Device)
 			if err != nil {
@@ -253,8 +298,10 @@ func (layout HomeLayout) resolve(ctx context.Context, runner Runner) (HomeMount,
 		if err != nil {
 			return HomeMount{}, err
 		}
-		if layout.Encrypt && layout.Passphrase == "" {
-			return HomeMount{}, errors.New("deploy: an encryption passphrase is required")
+		if layout.Encrypt {
+			if _, err := layout.reformatPassphrase(); err != nil {
+				return HomeMount{}, err
+			}
 		}
 		devices, err := layout.blockDevices(ctx, runner)
 		if err != nil {
@@ -367,8 +414,8 @@ func (layout HomeLayout) existingMount(ctx context.Context, runner Runner, parti
 	fileSystem = strings.ToLower(fileSystem)
 	switch {
 	case strings.EqualFold(fileSystem, "crypto_luks"):
-		if layout.Passphrase == "" {
-			return HomeMount{}, errors.New("deploy: an encryption passphrase is required")
+		if _, err := layout.existingLUKSPassphrase(); err != nil {
+			return HomeMount{}, err
 		}
 		parentUUID, err := blkidHomeValue(ctx, runner, "UUID", partition.Path)
 		if err != nil {
@@ -409,15 +456,46 @@ func blkidHomeValue(ctx context.Context, runner Runner, selector, device string)
 	return strings.TrimSpace(output), nil
 }
 
-func (layout HomeLayout) openMapper(ctx context.Context, runner Runner, device, mapper string) error {
-	if layout.Passphrase == "" {
+func (layout HomeLayout) openMapper(ctx context.Context, runner Runner, device, mapper, passphrase string) error {
+	if passphrase == "" {
 		return errors.New("deploy: an encryption passphrase is required")
 	}
 	if mapper == "" {
 		mapper = homeMapper
 	}
-	if output, err := RunInput(ctx, runner, strings.NewReader(layout.Passphrase), "cryptsetup", "open", "--key-file", "-", device, mapper); err != nil {
+	if output, err := RunInput(ctx, runner, strings.NewReader(passphrase), "cryptsetup", "open", "--key-file", "-", device, mapper); err != nil {
 		return fmt.Errorf("deploy: cryptsetup open: %w: %s", err, output)
+	}
+	return nil
+}
+
+// addRootHomeKey adds the root passphrase as a second keyslot to an existing
+// LUKS home container. The root passphrase is written to a temporary mode-0600
+// file and removed immediately; the existing home passphrase stays on stdin.
+func addRootHomeKey(ctx context.Context, runner Runner, device, existingPassphrase, rootPassphrase string) error {
+	file, err := os.CreateTemp("", "nix-connect-home-key-*")
+	if err != nil {
+		return fmt.Errorf("deploy: create temporary home key file: %w", err)
+	}
+	name := file.Name()
+	defer os.Remove(name)
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("deploy: chmod temporary home key file: %w", err)
+	}
+	if _, err := file.WriteString(rootPassphrase); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("deploy: write temporary home key file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("deploy: close temporary home key file: %w", err)
+	}
+	output, err := RunInput(ctx, runner, strings.NewReader(existingPassphrase), "cryptsetup", "luksAddKey", "--key-file", "-", device, name)
+	if err != nil {
+		return fmt.Errorf("deploy: cryptsetup luksAddKey: %w: %s", err, output)
+	}
+	if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("deploy: remove temporary home key file: %w", err)
 	}
 	return nil
 }
@@ -454,10 +532,11 @@ func (layout HomeLayout) reformat(ctx context.Context, runner Runner, mount *Hom
 		return err
 	}
 	if mount.Encrypted {
-		if layout.Passphrase == "" {
-			return errors.New("deploy: an encryption passphrase is required")
+		passphrase, err := layout.reformatPassphrase()
+		if err != nil {
+			return err
 		}
-		if output, err := RunInput(ctx, runner, strings.NewReader(layout.Passphrase), "cryptsetup", "luksFormat", "--type", "luks2", "--batch-mode", "--key-file", "-", partition); err != nil {
+		if output, err := RunInput(ctx, runner, strings.NewReader(passphrase), "cryptsetup", "luksFormat", "--type", "luks2", "--batch-mode", "--key-file", "-", partition); err != nil {
 			return fmt.Errorf("deploy: cryptsetup luksFormat: %w: %s", err, output)
 		}
 		parentUUID, err := blkidHomeValue(ctx, runner, "UUID", partition)
@@ -468,7 +547,7 @@ func (layout HomeLayout) reformat(ctx context.Context, runner Runner, mount *Hom
 			return fmt.Errorf("deploy: could not read the UUID of %s", partition)
 		}
 		mount.ParentUUID = parentUUID
-		if err := layout.openMapper(ctx, runner, partition, mount.Mapper); err != nil {
+		if err := layout.openMapper(ctx, runner, partition, mount.Mapper, passphrase); err != nil {
 			return err
 		}
 	}

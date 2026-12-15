@@ -11,9 +11,16 @@ import (
 	"time"
 )
 
+type homeStagedKey struct {
+	path    string
+	content string
+	mode    os.FileMode
+}
+
 type homeRunner struct {
 	calls    []string
 	inputs   []string
+	keys     []homeStagedKey
 	outputs  map[string]string
 	failures map[string]error
 }
@@ -21,6 +28,14 @@ type homeRunner struct {
 func (r *homeRunner) Run(_ context.Context, _ string, _ []string, name string, args ...string) (string, error) {
 	call := name + " " + strings.Join(args, " ")
 	r.calls = append(r.calls, call)
+	if name == "cryptsetup" && len(args) > 0 && args[0] == "luksAddKey" {
+		keyPath := args[len(args)-1]
+		info, statErr := os.Stat(keyPath)
+		data, readErr := os.ReadFile(keyPath)
+		if statErr == nil && readErr == nil {
+			r.keys = append(r.keys, homeStagedKey{path: keyPath, content: string(data), mode: info.Mode().Perm()})
+		}
+	}
 	if r.failures != nil {
 		if err := r.failures[call]; err != nil {
 			return "", err
@@ -298,6 +313,130 @@ func TestHomeExistingLUKSRejectsUnsupportedInnerFileSystem(t *testing.T) {
 	}
 }
 
+func TestHomeReformatLUKSUsesRootPassphraseWhenShared(t *testing.T) {
+	for _, homePassphrase := range []string{"", "home-secret"} {
+		t.Run(homePassphrase, func(t *testing.T) {
+			root := t.TempDir()
+			disk := filepath.Join(t.TempDir(), "homedisk")
+			partition := partitionDevice(disk, 1)
+			if err := os.WriteFile(partition, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runner := &homeRunner{outputs: map[string]string{
+				"blkid -s UUID -o value " + partition: "shared-home-uuid\n",
+			}}
+			layout := HomeLayout{
+				Root:           root,
+				Mode:           HomeModeReformat,
+				Disk:           disk,
+				FileSystem:     "ext4",
+				Encrypt:        true,
+				Passphrase:     homePassphrase,
+				RootEncrypt:    true,
+				RootPassphrase: "root-secret",
+				Devices:        []HomeDevice{homeBlockDevice(disk)},
+			}
+			mount, err := layout.Prepare(context.Background(), runner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !mount.Encrypted || mount.Device != "/dev/mapper/crypthome" {
+				t.Fatalf("unexpected encrypted mount %+v", mount)
+			}
+			if len(runner.inputs) != 2 {
+				t.Fatalf("unexpected stdin writes %v", runner.inputs)
+			}
+			for _, input := range runner.inputs {
+				if input != "root-secret" {
+					t.Fatalf("cryptsetup used %q, want the root passphrase", input)
+				}
+			}
+			if strings.Contains(runner.joined(), "luksAddKey") {
+				t.Fatalf("a fresh reformat added an extra key:\n%s", runner.joined())
+			}
+		})
+	}
+}
+
+func TestHomeExistingLUKSUsesRootPassphraseWhenShared(t *testing.T) {
+	cases := []struct {
+		name            string
+		homePassphrase  string
+		expectAddKey    bool
+		expectInputs    int
+		expectKeyInput  string
+		expectOpensWith string
+	}{
+		{name: "empty uses root", homePassphrase: "", expectInputs: 1, expectOpensWith: "root-secret"},
+		{name: "equal uses root", homePassphrase: "root-secret", expectInputs: 1, expectOpensWith: "root-secret"},
+		{name: "different adds root key", homePassphrase: "home-secret", expectAddKey: true, expectInputs: 2, expectKeyInput: "root-secret", expectOpensWith: "home-secret"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			partition := "/dev/other1"
+			mapper := "/dev/mapper/crypthome"
+			runner := &homeRunner{outputs: map[string]string{
+				"blkid -s TYPE -o value " + partition: "crypto_LUKS\n",
+				"blkid -s UUID -o value " + partition: "existing-luks-uuid\n",
+				"blkid -s TYPE -o value " + mapper:    "ext4\n",
+			}}
+			layout := HomeLayout{
+				Root:           root,
+				Mode:           HomeModeExisting,
+				Partition:      partition,
+				Passphrase:     test.homePassphrase,
+				RootEncrypt:    true,
+				RootPassphrase: "root-secret",
+				Devices: []HomeDevice{
+					homeBlockDevice("/dev/other", HomeDevice{Path: partition, Type: "part", FileSystem: "crypto_LUKS"}),
+				},
+			}
+			mount, err := layout.Prepare(context.Background(), runner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !mount.Encrypted || mount.Device != mapper {
+				t.Fatalf("unexpected mount %+v", mount)
+			}
+			if len(runner.inputs) != test.expectInputs {
+				t.Fatalf("got %d stdin writes, want %d: %v", len(runner.inputs), test.expectInputs, runner.inputs)
+			}
+			for _, input := range runner.inputs {
+				if input != test.expectOpensWith {
+					t.Fatalf("stdin carried %q, want %q", input, test.expectOpensWith)
+				}
+			}
+			joined := runner.joined()
+			if test.expectAddKey {
+				if !strings.Contains(joined, "cryptsetup luksAddKey --key-file - "+partition+" ") {
+					t.Fatalf("missing luksAddKey:\n%s", joined)
+				}
+				if len(runner.keys) != 1 {
+					t.Fatalf("unexpected staged key files %+v", runner.keys)
+				}
+				staged := runner.keys[0]
+				if staged.content != test.expectKeyInput || staged.mode != 0o600 {
+					t.Fatalf("unexpected staged key %+v", staged)
+				}
+				if _, err := os.Stat(staged.path); !os.IsNotExist(err) {
+					t.Fatalf("temporary home key file was not removed: %v", err)
+				}
+			} else {
+				if strings.Contains(joined, "luksAddKey") {
+					t.Fatalf("an equal or shared passphrase added a key:\n%s", joined)
+				}
+				if len(runner.keys) != 0 {
+					t.Fatalf("unexpected key files %+v", runner.keys)
+				}
+			}
+			if strings.Contains(joined, "root-secret") || strings.Contains(joined, "home-secret") {
+				t.Fatalf("a passphrase appears in argv:\n%s", joined)
+			}
+		})
+	}
+}
+
 func TestHomeReformatValidation(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -342,6 +481,11 @@ func TestHomeReformatValidation(t *testing.T) {
 		{
 			name:    "missing encryption passphrase",
 			layout:  HomeLayout{Mode: HomeModeReformat, Disk: "/dev/sdb", FileSystem: "ext4", Encrypt: true, Devices: []HomeDevice{homeBlockDevice("/dev/sdb")}},
+			message: "an encryption passphrase is required",
+		},
+		{
+			name:    "root encryption without root passphrase",
+			layout:  HomeLayout{Mode: HomeModeReformat, Disk: "/dev/sdb", FileSystem: "ext4", Encrypt: true, RootEncrypt: true, Devices: []HomeDevice{homeBlockDevice("/dev/sdb")}},
 			message: "an encryption passphrase is required",
 		},
 		{
@@ -408,6 +552,13 @@ func TestHomeExistingValidation(t *testing.T) {
 		{
 			name:      "LUKS without passphrase",
 			layout:    HomeLayout{Mode: HomeModeExisting, Partition: "/dev/sdb1"},
+			partition: HomeDevice{Path: "/dev/sdb1", Type: "part", FileSystem: "crypto_LUKS"},
+			outputs:   map[string]string{"blkid -s TYPE -o value /dev/sdb1": "crypto_LUKS\n"},
+			message:   "an encryption passphrase is required",
+		},
+		{
+			name:      "LUKS with root encryption missing root passphrase",
+			layout:    HomeLayout{Mode: HomeModeExisting, Partition: "/dev/sdb1", RootEncrypt: true},
 			partition: HomeDevice{Path: "/dev/sdb1", Type: "part", FileSystem: "crypto_LUKS"},
 			outputs:   map[string]string{"blkid -s TYPE -o value /dev/sdb1": "crypto_LUKS\n"},
 			message:   "an encryption passphrase is required",

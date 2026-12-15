@@ -154,14 +154,16 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		return err
 	}
 	homeLayout := deploy.HomeLayout{
-		Root:       root,
-		Mode:       request.HomeMode,
-		Disk:       request.HomeDisk,
-		Partition:  request.HomePartition,
-		FileSystem: request.HomeFileSystem,
-		TargetDisk: request.Disk,
-		Encrypt:    request.HomeEncrypt,
-		Passphrase: request.HomePassphrase,
+		Root:           root,
+		Mode:           request.HomeMode,
+		Disk:           request.HomeDisk,
+		Partition:      request.HomePartition,
+		FileSystem:     request.HomeFileSystem,
+		TargetDisk:     request.Disk,
+		Encrypt:        request.HomeEncrypt,
+		Passphrase:     request.HomePassphrase,
+		RootEncrypt:    request.Encrypt,
+		RootPassphrase: request.DiskPassphrase,
 	}
 	if homeLayout.Mode != "" && homeLayout.Mode != deploy.HomeModeNone {
 		if _, err := s.JobManager.SetPhase(jobID, "preparing /home"); err != nil {
