@@ -634,6 +634,13 @@ func (f *form) refreshHomeChoices() {
 			f.values[deployHomePartition] = ""
 		}
 	}
+	if f.index >= 0 && f.index < len(f.values) && !f.visible(f.index) {
+		if previous := f.previousVisible(f.index); previous != f.index {
+			f.index = previous
+		} else {
+			f.index = f.nextVisible(f.index)
+		}
+	}
 }
 
 func containsFormChoice(choices []formChoice, value string) bool {

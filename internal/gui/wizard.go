@@ -87,18 +87,18 @@ type deployWizard struct {
 	encrypt    *gtk.Switch
 	passphrase *gtk.Entry
 
-	homeMode           *gtk.DropDown
-	homeDisk           *gtk.DropDown
-	homeDiskPaths      []string
-	homeDiskField      *gtk.Box
-	homePartition      *gtk.DropDown
-	homePartitionPaths []string
-	homePartitionField *gtk.Box
-	homeFileSystem     *gtk.DropDown
+	homeMode            *gtk.DropDown
+	homeDisk            *gtk.DropDown
+	homeDiskPaths       []string
+	homeDiskField       *gtk.Box
+	homePartition       *gtk.DropDown
+	homePartitionPaths  []string
+	homePartitionField  *gtk.Box
+	homeFileSystem      *gtk.DropDown
 	homeFileSystemField *gtk.Box
-	homeEncrypt        *gtk.Switch
-	homeEncryptField   *gtk.Box
-	homePassphrase     *gtk.Entry
+	homeEncrypt         *gtk.Switch
+	homeEncryptField    *gtk.Box
+	homePassphrase      *gtk.Entry
 	homePassphraseField *gtk.Box
 
 	summary *gtk.Box
@@ -487,9 +487,9 @@ func (w *deployWizard) buildOjunySteps() {
 		},
 	})
 	w.addStep(wizardStep{
-		name:   "home",
-		title:  "Home drive",
-		build:  w.buildOjunyHome,
+		name:    "home",
+		title:   "Home drive",
+		build:   w.buildOjunyHome,
 		collect: w.validateHome,
 		enter: func() {
 			w.refreshHomeChoices()
@@ -628,7 +628,7 @@ func (w *deployWizard) buildOjunyHome() gtk.Widgetter {
 		w.encrypt.NotifyProperty("active", func() { w.updateHomeVisibility() })
 	}
 	if w.passphrase != nil {
-		w.passphrase.NotifyProperty("text", func() { w.updateHomeVisibility() })
+		w.passphrase.Buffer().NotifyProperty("text", func() { w.updateHomeVisibility() })
 	}
 	w.updateHomeVisibility()
 	return box
@@ -877,7 +877,7 @@ func (w *deployWizard) buildDiskPicker(box *gtk.Box) {
 		}
 		w.refreshHomeChoices()
 	})
-	w.diskEntry.NotifyProperty("text", func() {
+	w.diskEntry.Buffer().NotifyProperty("text", func() {
 		w.refreshHomeChoices()
 	})
 	switch {
