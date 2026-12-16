@@ -175,6 +175,31 @@ func TestRegistrationDefaults(t *testing.T) {
 	}
 }
 
+func TestWebGUIURL(t *testing.T) {
+	url, ok := webGUIURL(httpapi.Device{Address: "10.0.0.5", WebGUI: true, WebGUIPort: 9123})
+	if !ok || url != "http://10.0.0.5:9123" {
+		t.Fatalf("unexpected web GUI URL %q %t", url, ok)
+	}
+	ipv6, ok := webGUIURL(httpapi.Device{Address: "fd00::5", WebGUI: true, WebGUIPort: 8787})
+	if !ok || ipv6 != "http://[fd00::5]:8787" {
+		t.Fatalf("unexpected IPv6 web GUI URL %q %t", ipv6, ok)
+	}
+	for _, device := range []httpapi.Device{
+		{Address: "10.0.0.5"},
+		{Address: "10.0.0.5", WebGUI: true},
+		{WebGUI: true, WebGUIPort: 8787},
+	} {
+		if url, ok := webGUIURL(device); ok {
+			t.Fatalf("disabled web GUI produced URL %q for %+v", url, device)
+		}
+	}
+	first := (&Model{Devices: []httpapi.Device{{ID: "device", Address: "10.0.0.5"}}}).Signature()
+	second := (&Model{Devices: []httpapi.Device{{ID: "device", Address: "10.0.0.5", WebGUI: true, WebGUIPort: 8787}}}).Signature()
+	if first == second {
+		t.Fatal("dashboard signature does not track web GUI detection")
+	}
+}
+
 func TestISOOutputPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

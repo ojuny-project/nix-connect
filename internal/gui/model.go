@@ -3,7 +3,9 @@ package gui
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,7 +163,7 @@ func (m *Model) ActiveJobs() (int, *jobs.Job) {
 func (m *Model) Signature() string {
 	var builder strings.Builder
 	for _, device := range m.Devices {
-		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%s:%t:%t:%t:%s;", device.ID, device.Hostname, device.Model, device.Address, device.Kind, device.Managed, device.Online, device.Registered, device.Job)
+		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%s:%t:%t:%t:%s:%t:%d;", device.ID, device.Hostname, device.Model, device.Address, device.Kind, device.Managed, device.Online, device.Registered, device.Job, device.WebGUI, device.WebGUIPort)
 	}
 	for _, job := range m.Jobs {
 		fmt.Fprintf(&builder, "j:%s:%s:%s:%s:%d;", job.ID, job.Kind, job.State, job.Phase, job.Updated.UnixNano())
@@ -202,6 +204,13 @@ func (m *Model) actionAvailable(action string) bool {
 	default:
 		return true
 	}
+}
+
+func webGUIURL(device httpapi.Device) (string, bool) {
+	if !device.WebGUI || device.Address == "" || device.WebGUIPort <= 0 {
+		return "", false
+	}
+	return "http://" + net.JoinHostPort(device.Address, strconv.Itoa(device.WebGUIPort)), true
 }
 
 func isoOutputPath(value string) (string, error) {

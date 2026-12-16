@@ -25,6 +25,8 @@ type Payload struct {
 	Addresses    []string
 	SSHPort      int
 	ControlPort  int
+	WebGUI       bool
+	WebGUIPort   int
 	Registered   bool
 	Capabilities []string
 	Job          string
@@ -56,6 +58,8 @@ func (p Payload) Encode(private ed25519.PrivateKey) ([]byte, error) {
 		"addresses=" + strings.Join(p.Addresses, ","),
 		"ssh-port=" + strconv.Itoa(p.SSHPort),
 		"control-port=" + strconv.Itoa(p.ControlPort),
+		"web-gui=" + boolText(p.WebGUI),
+		"web-gui-port=" + strconv.Itoa(p.WebGUIPort),
 		"registered=" + boolText(p.Registered),
 		"capabilities=" + strings.Join(p.Capabilities, ","),
 		"job=" + p.Job,
@@ -100,6 +104,7 @@ func Decode(data []byte) (Payload, error) {
 
 	port, _ := strconv.Atoi(fields["ssh-port"])
 	controlPort, _ := strconv.Atoi(fields["control-port"])
+	webGUIPort, _ := strconv.Atoi(fields["web-gui-port"])
 	timestamp, _ := strconv.ParseInt(fields["timestamp"], 10, 64)
 	payload := Payload{
 		ID:           fields["id"],
@@ -111,6 +116,8 @@ func Decode(data []byte) (Payload, error) {
 		Addresses:    splitList(fields["addresses"]),
 		SSHPort:      port,
 		ControlPort:  controlPort,
+		WebGUI:       fields["web-gui"] == "1",
+		WebGUIPort:   webGUIPort,
 		Registered:   fields["registered"] == "1",
 		Capabilities: splitList(fields["capabilities"]),
 		Job:          fields["job"],

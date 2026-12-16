@@ -68,6 +68,8 @@ type Config struct {
 	Account            string              `json:"account"`
 	SSHUser            string              `json:"sshUser"`
 	SSHPort            int                 `json:"sshPort"`
+	WebGUI             bool                `json:"webGui"`
+	WebGUIPort         int                 `json:"webGuiPort"`
 	AuthorizedKeysFile string              `json:"authorizedKeysFile,omitempty"`
 	ISOSource          string              `json:"isoSource,omitempty"`
 	MagicRollback      MagicRollbackConfig `json:"magicRollback"`
@@ -88,6 +90,7 @@ func DefaultConfig() Config {
 		Account:    "nixos",
 		SSHUser:    "nixos",
 		SSHPort:    22,
+		WebGUIPort: 8787,
 		ISOSource:  DefaultISOSource,
 		MagicRollback: MagicRollbackConfig{
 			Enable:           true,
@@ -129,6 +132,9 @@ func (c *Config) Normalize() {
 	}
 	if c.SSHPort == 0 {
 		c.SSHPort = defaults.SSHPort
+	}
+	if c.WebGUIPort <= 0 {
+		c.WebGUIPort = defaults.WebGUIPort
 	}
 	if c.ISOSource == "" {
 		c.ISOSource = DefaultISOSource

@@ -262,11 +262,19 @@ keys and managed devices, preserves the selected row, and delays a refresh for
 allows select, rotate, share and receive. The ISO dialog accepts an output link
 and explains that the link points to `iso/<image>.iso`.
 
+The target's NixOS module reads `services.nix-web-gui.enable` and
+`services.nix-web-gui.port`, falling back to disabled and `8787`, and passes
+them to the daemon. The daemon signs `web-gui` and `web-gui-port` into the
+public info payload. When a selected device advertises nix-web-gui, the status
+panel shows an `Open nix-web-gui` button that opens
+`http://<targetip>:<targetport>` in the user's browser through `xdg-open`, with
+`gio open` as a fallback.
+
 ## 7. Planes and ports
 
 | Plane | Default | Transport | Authentication | Contents |
 | --- | --- | --- | --- | --- |
-| Public info | TCP 5060 | Plain HTTP | None, signed payload | Hostname, addresses, SSH port, device kind, pairing boolean, capabilities, daemon version, job summary |
+| Public info | TCP 5060 | Plain HTTP | None, signed payload | Hostname, addresses, SSH port, device kind, pairing boolean, capabilities, nix-web-gui enabled flag and port, daemon version, job summary |
 | Control | TCP 5061 | HTTPS | Pinned device certificate for transport, management key signature for authority | Device details, account, registration, actions, jobs, events, pairing, key sharing |
 | Local control | Unix socket | HTTP over Unix socket | Peer UID and PID via `SO_PEERCRED`, socket group | Same API, plus local-only actions |
 
@@ -1106,6 +1114,7 @@ The recipient then runs publish to link their own remote.
 
 - identity generation, fingerprint stability, key permissions
 - info payload signing and verification, including tampering
+- nix-web-gui enablement propagation, signed public fields and GUI URL generation
 - discovery scanning, self-exclusion and the public-IP gate
 - trust records, one-way pairing, the self-key rejection and request expiry
 - management request signatures, including tampering, stale timestamps and

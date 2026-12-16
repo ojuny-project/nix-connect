@@ -249,6 +249,19 @@ Device self-registration with `services.nix-connect.registration.branch = ""`
 resolves the checked-out branch of the local repository at runtime. Set an
 explicit branch to pin it instead.
 
+## nix-web-gui
+
+When the nix-connect NixOS module is evaluated with `services.nix-web-gui`
+present, it reads `services.nix-web-gui.enable` and
+`services.nix-web-gui.port`, falling back to disabled and `8787`, and passes
+them to the daemon. The daemon signs `web-gui` and `web-gui-port` into the
+public info payload, so discovery carries them to the administration device.
+
+The GTK client shows an `Open nix-web-gui` button in the selected-device status
+panel when the device advertises nix-web-gui. The button opens
+`http://<targetip>:<targetport>` in the user's browser through `xdg-open`, with
+`gio open` as a fallback.
+
 ## Documentation
 
 - [Design](docs/design.md)

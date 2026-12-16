@@ -32,6 +32,8 @@ func fullPayload(public ed25519.PublicKey) Payload {
 		Addresses:    []string{"10.0.0.1", "10.0.0.2"},
 		SSHPort:      22,
 		ControlPort:  5061,
+		WebGUI:       true,
+		WebGUIPort:   8787,
 		Registered:   true,
 		Capabilities: []string{"ssh", "deploy"},
 		Job:          "installing",
@@ -84,8 +86,8 @@ func TestEncodedFieldOrder(t *testing.T) {
 	lines := strings.Split(string(data), "\n")
 	expected := []string{
 		"id=", "version=", "hostname=", "model=", "account=", "kind=", "addresses=",
-		"ssh-port=", "control-port=", "registered=", "capabilities=", "job=", "daemon=",
-		"timestamp=", "key=", "sig=",
+		"ssh-port=", "control-port=", "web-gui=", "web-gui-port=", "registered=",
+		"capabilities=", "job=", "daemon=", "timestamp=", "key=", "sig=",
 	}
 	if len(lines) != len(expected) {
 		t.Fatalf("unexpected line count %d: %q", len(lines), lines)
@@ -123,6 +125,23 @@ func TestPayloadFieldsRoundTrip(t *testing.T) {
 	}
 	if decoded.SSHPort != original.SSHPort || len(decoded.Addresses) != len(original.Addresses) {
 		t.Fatalf("connection fields changed: %+v", decoded)
+	}
+	if !decoded.WebGUI || decoded.WebGUIPort != 8787 {
+		t.Fatalf("web GUI fields changed: %+v", decoded)
+	}
+}
+
+func TestMissingWebGUIFieldsDefaultToDisabled(t *testing.T) {
+	public, private := keyPair(t)
+	data := encode(t, fullPayload(public), private)
+	data = replaceSigned(t, data, "web-gui=1\n", "", private)
+	data = replaceSigned(t, data, "web-gui-port=8787\n", "", private)
+	decoded, err := Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.WebGUI || decoded.WebGUIPort != 0 {
+		t.Fatalf("missing web GUI fields were decoded as enabled: %+v", decoded)
 	}
 }
 

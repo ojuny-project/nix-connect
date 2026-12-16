@@ -16,6 +16,15 @@ let
     updatedAt = "1970-01-01T00:00:00Z";
   };
 
+  webGui =
+    let
+      settings = config.services.nix-web-gui or { };
+    in
+    {
+      enable = settings.enable or false;
+      port = settings.port or 8787;
+    };
+
   daemonArguments = [
     "--state-dir" cfg.stateDir
     "--info-port" (toString cfg.infoPort)
@@ -26,6 +35,8 @@ let
     "--account" cfg.initialAccount
     "--ssh-user" cfg.sshUser
     "--ssh-port" (toString cfg.sshPort)
+    "--web-gui=${lib.boolToString webGui.enable}"
+    "--web-gui-port" (toString webGui.port)
     "--authorized-keys-file" cfg.adminAuthorizedKeyFile
     "--pam-service" cfg.pamService
     "--discovery-auto=${lib.boolToString cfg.discovery.auto}"

@@ -42,6 +42,8 @@ type Device struct {
 	Kind       string    `json:"kind,omitempty"`
 	Job        string    `json:"job,omitempty"`
 	SSHPort    int       `json:"sshPort,omitempty"`
+	WebGUI     bool      `json:"webGui,omitempty"`
+	WebGUIPort int       `json:"webGuiPort,omitempty"`
 	Registered bool      `json:"registered"`
 	Managed    bool      `json:"managed"`
 	Self       bool      `json:"self"`

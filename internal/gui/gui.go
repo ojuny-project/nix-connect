@@ -581,6 +581,20 @@ func (a *App) refreshStatus() {
 		field(a.statusBox, "Online", fmt.Sprintf("%t", device.Online), "")
 		field(a.statusBox, "Last seen", formatTimestamp(device.LastSeen), "")
 		field(a.statusBox, "Job", fallback(device.Job, "-"), "")
+		if url, ok := webGUIURL(device); ok {
+			field(a.statusBox, "nix-web-gui", url, "nc-mono")
+			open := gtk.NewButtonWithLabel("Open nix-web-gui")
+			open.SetTooltipText("Open " + url + " in your web browser")
+			open.SetHAlign(gtk.AlignStart)
+			open.ConnectClicked(func() {
+				if err := openBrowser(url); err != nil {
+					a.setError(err)
+					return
+				}
+				a.setMessage("opened " + url)
+			})
+			a.statusBox.Append(open)
+		}
 		section(a.statusBox, "Device jobs")
 		count, active, latest := a.deviceJobs(device)
 		field(a.statusBox, "Jobs", fmt.Sprintf("%d (%d active)", count, active), "")
@@ -1138,6 +1152,25 @@ func muted(box *gtk.Box, text string) {
 	label.AddCSSClass("nc-muted")
 	label.SetXAlign(0)
 	box.Append(label)
+}
+
+func openBrowser(target string) error {
+	for _, candidate := range []struct {
+		name string
+		args []string
+	}{
+		{"xdg-open", []string{target}},
+		{"gio", []string{"open", target}},
+	} {
+		path, err := exec.LookPath(candidate.name)
+		if err != nil {
+			continue
+		}
+		command := exec.Command(path, candidate.args...)
+		command.Env = os.Environ()
+		return command.Start()
+	}
+	return fmt.Errorf("no browser launcher found")
 }
 
 func openTerminal(arguments ...string) error {

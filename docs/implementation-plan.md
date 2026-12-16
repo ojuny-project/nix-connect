@@ -510,6 +510,25 @@ and firmware. The administration key is filled from the daemon when omitted.
   from that path. The GUI and TUI allow registering the self device for non-Ojuny
   installations.
 
+## nix-web-gui integration
+
+The NixOS module reads `services.nix-web-gui.enable` and
+`services.nix-web-gui.port` with fallbacks to false and `8787` and passes
+`--web-gui` and `--web-gui-port` to the daemon. The daemon stores the fields in
+`config.json` and signs `web-gui` and `web-gui-port` into the public info
+payload, so discovery carries them to every manager.
+
+`httpapi.Device` exposes `webGui` and `webGuiPort`. The GTK client includes both
+in its render signature and shows an `Open nix-web-gui` button in the
+selected-device status panel when the target advertises nix-web-gui. The button
+opens `http://<targetip>:<targetport>` through `xdg-open`, with `gio open` as a
+fallback; the URL uses IPv6 brackets through `net.JoinHostPort`.
+
+Tests cover info round trips and missing-field defaults, config normalization
+and persistence, daemon flags and public info, module arguments with and
+without the nix-web-gui options, device projection, URL generation and
+signature changes.
+
 ## Test implementation results
 
 Automated Go tests now cover identity, info, discovery, registry, state,

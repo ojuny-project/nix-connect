@@ -106,6 +106,9 @@ func TestConfigNormalize(t *testing.T) {
 	if config.MagicRollback.Mode != defaults.MagicRollback.Mode || config.MagicRollback.AutomaticTimeout != defaults.MagicRollback.AutomaticTimeout {
 		t.Fatalf("magic rollback was not defaulted: %+v", config.MagicRollback)
 	}
+	if config.WebGUIPort != defaults.WebGUIPort {
+		t.Fatalf("web GUI port was not defaulted: %+v", config)
+	}
 	config = Config{Account: "alice", Discovery: DiscoveryConfig{Workers: -1}}
 	config.Normalize()
 	if config.SSHUser != "alice" {
@@ -125,6 +128,8 @@ func TestConfigPersists(t *testing.T) {
 	store.Config.InfoPort = 16060
 	store.Config.ControlPort = 16061
 	store.Config.Kind = "live"
+	store.Config.WebGUI = true
+	store.Config.WebGUIPort = 9123
 	store.Config.Discovery.Ranges = []string{"10.0.0.0/24"}
 	if err := store.SaveConfig(); err != nil {
 		t.Fatal(err)
@@ -135,6 +140,9 @@ func TestConfigPersists(t *testing.T) {
 	}
 	if reopened.Config.InfoPort != 16060 || reopened.Config.ControlPort != 16061 || reopened.Config.Kind != "live" {
 		t.Fatalf("config was not persisted: %+v", reopened.Config)
+	}
+	if !reopened.Config.WebGUI || reopened.Config.WebGUIPort != 9123 {
+		t.Fatalf("web GUI config was not persisted: %+v", reopened.Config)
 	}
 	if len(reopened.Config.Discovery.Ranges) != 1 || reopened.Config.Discovery.Ranges[0] != "10.0.0.0/24" {
 		t.Fatalf("ranges were not persisted: %+v", reopened.Config.Discovery.Ranges)

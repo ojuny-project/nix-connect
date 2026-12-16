@@ -83,6 +83,8 @@ func run() error {
 		account          = flag.String("account", "", "default account")
 		sshUser          = flag.String("ssh-user", "", "default SSH user")
 		sshPort          = flag.Int("ssh-port", 0, "default SSH port")
+		webGUI           = flag.Bool("web-gui", false, "advertise an enabled nix-web-gui")
+		webGUIPort       = flag.Int("web-gui-port", 0, "nix-web-gui port")
 		magicEnabled     = flag.Bool("magic-rollback", true, "enable magic rollback")
 		magicMode        = flag.String("magic-mode", "", "magic rollback mode: automatic or manual")
 		magicAuto        = flag.Int("magic-auto-timeout", 0, "automatic confirmation timeout")
@@ -123,6 +125,10 @@ func run() error {
 	}
 	if *sshPort > 0 {
 		config.SSHPort = *sshPort
+	}
+	config.WebGUI = *webGUI
+	if *webGUIPort > 0 {
+		config.WebGUIPort = *webGUIPort
 	}
 	config.MagicRollback.Enable = *magicEnabled
 	if *magicMode != "" {
@@ -318,6 +324,8 @@ func buildInfo(store *state.Store, manager *jobs.Manager, hostname, model, versi
 		Addresses:    localAddresses(),
 		SSHPort:      store.Config.SSHPort,
 		ControlPort:  store.Config.ControlPort,
+		WebGUI:       store.Config.WebGUI,
+		WebGUIPort:   store.Config.WebGUIPort,
 		Registered:   store.Registration.Registered(),
 		Capabilities: capabilities,
 		Job:          jobState,

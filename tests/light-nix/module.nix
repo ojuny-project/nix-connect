@@ -910,4 +910,37 @@ in
   light-nix-module-35-4 = check "module.35.4" (
     defaultCfg.systemd.services.nix-connect.preStart == ""
   );
+
+  light-nix-module-webgui-1 = check "module.webgui.1" (
+    let
+      system = h.mkSystem [
+        { services.nix-connect.enable = true; }
+        ({ lib, ... }: {
+          options.services.nix-web-gui = {
+            enable = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+            };
+            port = lib.mkOption {
+              type = lib.types.port;
+              default = 8787;
+            };
+          };
+        })
+        {
+          services.nix-web-gui = {
+            enable = true;
+            port = 9123;
+          };
+        }
+      ];
+    in
+    h.has "--web-gui=true" (exec system.config)
+    && h.has "--web-gui-port 9123" (exec system.config)
+  );
+
+  light-nix-module-webgui-2 = check "module.webgui.2" (
+    h.has "--web-gui=false" (exec defaultCfg)
+    && h.has "--web-gui-port 8787" (exec defaultCfg)
+  );
 }

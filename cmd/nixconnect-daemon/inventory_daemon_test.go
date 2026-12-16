@@ -399,6 +399,18 @@ func TestConnectionAndRollbackFlags(t *testing.T) {
 	}
 }
 
+func TestWebGUIFlags(t *testing.T) {
+	process := startDaemon(t, "--web-gui=true", "--web-gui-port", "9123")
+	config := process.config(t)
+	if config["webGui"] != true || config["webGuiPort"].(float64) != 9123 {
+		t.Fatalf("unexpected web GUI config %v", config)
+	}
+	text := process.info(t)
+	if !strings.Contains(text, "web-gui=1") || !strings.Contains(text, "web-gui-port=9123") {
+		t.Fatalf("info does not advertise nix-web-gui: %s", text)
+	}
+}
+
 // INVENTORY: daemon.18.1
 // INVENTORY: daemon.18.2
 // INVENTORY: daemon.18.3
@@ -730,6 +742,8 @@ func TestBuildInfo(t *testing.T) {
 	}
 	store.Config.Kind = "live"
 	store.Config.SSHPort = 2222
+	store.Config.WebGUI = true
+	store.Config.WebGUIPort = 9123
 	manager := jobs.NewMemory()
 	job, err := manager.Create(jobs.KindDeploy, "owner", "target")
 	if err != nil {
@@ -741,6 +755,9 @@ func TestBuildInfo(t *testing.T) {
 	payload := buildInfo(store, manager, "host", "model", "0.1.0")
 	if payload.ID != store.Identity.Fingerprint() || payload.Kind != "live" || payload.SSHPort != 2222 {
 		t.Fatalf("unexpected payload %+v", payload)
+	}
+	if !payload.WebGUI || payload.WebGUIPort != 9123 {
+		t.Fatalf("unexpected web GUI payload %+v", payload)
 	}
 	if payload.Job == "" || payload.Daemon != "0.1.0" {
 		t.Fatalf("unexpected payload %+v", payload)

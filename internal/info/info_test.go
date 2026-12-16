@@ -26,6 +26,8 @@ func TestPayloadRoundTrip(t *testing.T) {
 		Kind:         "installed",
 		Addresses:    []string{"10.0.0.10", "10.0.0.11"},
 		SSHPort:      22,
+		WebGUI:       true,
+		WebGUIPort:   9123,
 		Registered:   true,
 		Capabilities: []string{"ssh", "update"},
 		Job:          "activating",
@@ -46,6 +48,9 @@ func TestPayloadRoundTrip(t *testing.T) {
 	}
 	if !decoded.Registered || decoded.SSHPort != 22 || len(decoded.Addresses) != 2 {
 		t.Fatalf("unexpected fields: %+v", decoded)
+	}
+	if !decoded.WebGUI || decoded.WebGUIPort != 9123 {
+		t.Fatalf("unexpected web GUI fields: %+v", decoded)
 	}
 }
 

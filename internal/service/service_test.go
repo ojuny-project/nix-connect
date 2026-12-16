@@ -378,6 +378,29 @@ func TestDevices(t *testing.T) {
 	}
 }
 
+func TestDevicesWebGUIFields(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.WebGUI = true
+	store.Config.WebGUIPort = 9123
+	service.Registry.Upsert(info.Payload{
+		ID:         "peer-web",
+		Hostname:   "target",
+		WebGUI:     true,
+		WebGUIPort: 8787,
+	}, "10.0.0.9")
+
+	devices := service.Devices(localContext())
+	if len(devices) != 2 {
+		t.Fatalf("unexpected device count %d", len(devices))
+	}
+	if !devices[0].Self || !devices[0].WebGUI || devices[0].WebGUIPort != 9123 {
+		t.Fatalf("unexpected self web GUI fields: %+v", devices[0])
+	}
+	if devices[1].ID != "peer-web" || !devices[1].WebGUI || devices[1].WebGUIPort != 8787 {
+		t.Fatalf("unexpected peer web GUI fields: %+v", devices[1])
+	}
+}
+
 // INVENTORY: service.40.1
 // INVENTORY: service.40.2
 // INVENTORY: service.40.3
