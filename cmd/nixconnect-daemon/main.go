@@ -200,7 +200,6 @@ func run() error {
 		Gate:         gate,
 		AgentSocket:  *agentSocket,
 		Version:      version,
-		Hostname:     hostname,
 		Model:        model,
 		DiscoveryTTL: discoveryTTL,
 	}
@@ -222,7 +221,11 @@ func run() error {
 	defer stop()
 
 	infoHandler := func(w http.ResponseWriter, r *http.Request) {
-		payload := buildInfo(store, jobManager, hostname, model, version)
+		current := hostname
+		if value, err := os.Hostname(); err == nil && value != "" {
+			current = value
+		}
+		payload := buildInfo(store, jobManager, current, model, version)
 		data, err := payload.Encode(store.Identity.Private)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)

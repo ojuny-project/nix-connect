@@ -217,10 +217,40 @@ class ScreenTests(unittest.TestCase):
         monitor.fetch_job = lambda socket_path, job_id: job
         try:
             screen = FakeScreen(keys=[27])
-            monitor.run_screen(screen, "/tmp/unused", "abc", job)
+            final = monitor.run_screen(screen, "/tmp/unused", "abc", job)
         finally:
             monitor.fetch_job = original
+        self.assertEqual(final, "abc")
         self.assertGreater(screen.refreshed, 0)
+        self.assertGreater(screen.clears, 0)
+
+    def test_run_screen_switches_to_a_new_job_after_failure(self):
+        failed = {
+            "id": "failed",
+            "kind": "deploy",
+            "state": "failed",
+            "phase": "installing",
+            "created": "2026-12-13T10:00:00Z",
+        }
+        next_job = {
+            "id": "next",
+            "kind": "deploy",
+            "state": "building",
+            "phase": "building system",
+            "created": "2026-12-13T10:01:00Z",
+        }
+        original_fetch = monitor.fetch_job
+        original_list = monitor.list_jobs
+        monitor.fetch_job = lambda socket_path, job_id: next_job if job_id == "next" else failed
+        monitor.list_jobs = lambda socket_path: [failed, next_job]
+        try:
+            screen = FakeScreen(keys=[27])
+            final = monitor.run_screen(screen, "/tmp/unused", "failed", failed)
+        finally:
+            monitor.fetch_job = original_fetch
+            monitor.list_jobs = original_list
+        self.assertEqual(final, "next")
+        self.assertIn("Building the system", screen.text())
         self.assertGreater(screen.clears, 0)
 
 

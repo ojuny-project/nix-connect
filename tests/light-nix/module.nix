@@ -674,6 +674,7 @@ in
     defaultCfg.services.nix-connect.openFirewall == true
     &&
       defaultCfg.networking.firewall.allowedTCPPorts == [
+        22
         5060
         5061
       ]
@@ -687,12 +688,16 @@ in
         networking.firewall.allowedTCPPorts = [ 9999 ];
       };
     in
-    c.networking.firewall.allowedTCPPorts == [ 9999 ]
+    c.networking.firewall.allowedTCPPorts == [
+      22
+      9999
+    ]
   );
 
   # INVENTORY: module.29.3
   light-nix-module-29-3 = check "module.29.3" (
     defaultCfg.networking.firewall.allowedTCPPorts == [
+      22
       5060
       5061
     ]

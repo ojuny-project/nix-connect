@@ -56,6 +56,7 @@ type Service struct {
 	AgentSocket  string
 	Version      string
 	Hostname     string
+	HostnameFunc func() string
 	Model        string
 	Logger       *slog.Logger
 	EngineRunner deploy.Runner
@@ -1676,6 +1677,9 @@ func authorizedKeyLine(private ed25519.PrivateKey) (string, error) {
 func (s *Service) hostname() string {
 	if s.Hostname != "" {
 		return s.Hostname
+	}
+	if s.HostnameFunc != nil {
+		return s.HostnameFunc()
 	}
 	hostname, err := os.Hostname()
 	if err != nil {

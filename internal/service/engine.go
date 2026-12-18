@@ -132,10 +132,8 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 		if err := deploy.StageTree(filepath.Join(jobDirectory, "source"), home); err != nil {
 			return err
 		}
-		if request.TargetRepository != "" && request.TargetRepository != request.Repository {
-			if output, err := s.runner().Run(ctx, home, nil, "git", "remote", "set-url", "origin", request.TargetRepository); err != nil {
-				return fmt.Errorf("service: set the target origin: %w: %s", err, output)
-			}
+		if err := s.applyTargetGit(ctx, home, request.Repository, request.Branch, request.TargetRepository, request.TargetBranch); err != nil {
+			return err
 		}
 	}
 	if _, err := s.JobManager.SetPhase(jobID, "staging"); err != nil {
@@ -152,6 +150,28 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	}
 	if output, err := s.runner().Run(ctx, "", nil, "systemctl", "reboot"); err != nil {
 		return fmt.Errorf("service: reboot: %w: %s", err, output)
+	}
+	return nil
+}
+
+// applyTargetGit points the staged checkout at its target origin and moves it
+// to the target branch. An empty target branch keeps the flake branch.
+func (s *Service) applyTargetGit(ctx context.Context, directory, repository, branch, targetRepository, targetBranch string) error {
+	if targetRepository != "" && targetRepository != repository {
+		if output, err := s.runner().Run(ctx, directory, nil, "git", "remote", "set-url", "origin", targetRepository); err != nil {
+			return fmt.Errorf("service: set the target origin: %w: %s", err, output)
+		}
+	}
+	source := strings.TrimSpace(branch)
+	target := strings.TrimSpace(targetBranch)
+	if target == "" {
+		target = source
+	}
+	if target == "" || target == source {
+		return nil
+	}
+	if output, err := s.runner().Run(ctx, directory, nil, "git", "branch", "-m", target); err != nil {
+		return fmt.Errorf("service: set the target branch: %w: %s", err, output)
 	}
 	return nil
 }

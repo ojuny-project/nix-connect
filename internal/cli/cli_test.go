@@ -287,11 +287,14 @@ func TestRunMutationCommands(t *testing.T) {
 	if output, err := runCLI(t, socket, "unregister", "peer"); err != nil {
 		t.Fatalf("unregister: %q %v", output, err)
 	}
-	if output, err := runCLI(t, socket, "deploy", "peer", "--flake", "repo", "--branch", "deploy-branch", "--host", "host"); err != nil || !strings.Contains(output, "deploy-job") {
+	if output, err := runCLI(t, socket, "deploy", "peer", "--flake", "repo", "--branch", "deploy-branch", "--target-repository", "https://example.invalid/target", "--target-branch", "release", "--host", "host"); err != nil || !strings.Contains(output, "deploy-job") {
 		t.Fatalf("deploy: %q %v", output, err)
 	}
 	if service.deploy.Branch != "deploy-branch" {
 		t.Fatalf("deploy did not forward --branch: %+v", service.deploy)
+	}
+	if service.deploy.TargetRepository != "https://example.invalid/target" || service.deploy.TargetBranch != "release" {
+		t.Fatalf("deploy did not forward the target origin: %+v", service.deploy)
 	}
 	if output, err := runCLI(t, socket, "update", "peer"); err != nil || !strings.Contains(output, "update-job") {
 		t.Fatalf("update: %q %v", output, err)

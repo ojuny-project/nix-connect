@@ -312,6 +312,24 @@ func TestBranchListText(t *testing.T) {
 	}
 }
 
+func TestEffectiveTargetBranchFallsBackToTheSourceBranch(t *testing.T) {
+	if got := effectiveTargetBranch("main", ""); got != "main" {
+		t.Fatalf("empty target branch did not copy the source branch: %q", got)
+	}
+	if got := effectiveTargetBranch("main", "release"); got != "release" {
+		t.Fatalf("explicit target branch was replaced: %q", got)
+	}
+}
+
+func TestHostDefaultValueUsesTheFirstDetectedHost(t *testing.T) {
+	if got := hostDefaultValue(nil); got != "" {
+		t.Fatalf("no detected hosts returned %q", got)
+	}
+	if got := hostDefaultValue([]string{"first", "second"}); got != "first" {
+		t.Fatalf("unexpected default host %q", got)
+	}
+}
+
 func TestHomeCandidatesExcludeTheTargetDisk(t *testing.T) {
 	devices := []httpapi.Disk{
 		{

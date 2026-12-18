@@ -52,6 +52,7 @@ type deployWizard struct {
 	branchList       *gtk.Label
 	branchRevision   int
 	targetRepository *gtk.Entry
+	targetBranch     *gtk.Entry
 	clonePath        *gtk.Entry
 	info             httpapi.FlakeInfo
 	targetDisks      []httpapi.Disk
@@ -60,8 +61,8 @@ type deployWizard struct {
 	targetModel      string
 	targetError      string
 
-	host      *gtk.DropDown
 	hostEntry *gtk.Entry
+	hostValue string
 
 	user     *gtk.Entry
 	fullname *gtk.Entry
@@ -187,6 +188,9 @@ func (w *deployWizard) open() {
 			if valueEmpty(w.repository.Buffer().Text()) {
 				return fmt.Errorf("a flake URL is required")
 			}
+			if valueEmpty(w.branch.Buffer().Text()) {
+				return fmt.Errorf("a branch is required")
+			}
 			return nil
 		},
 	})
@@ -194,12 +198,6 @@ func (w *deployWizard) open() {
 		name:  "target",
 		title: "Target git setup",
 		build: w.buildTargetGit,
-		collect: func() error {
-			if valueEmpty(w.branch.Buffer().Text()) {
-				return fmt.Errorf("a branch is required")
-			}
-			return nil
-		},
 	})
 	w.index = 0
 	w.show()
@@ -339,15 +337,16 @@ func (w *deployWizard) detect() {
 func (w *deployWizard) buildSource() gtk.Widgetter {
 	box := wizardPage("Git source", "nix-connect clones this flake on the daemon, checks whether it is an Ojuny template and then shows only the tabs that flow supports.")
 	w.repository = wizardEntry(box, "Flake URL", "", false, "Git URL of the flake.")
+	w.branch = wizardEntry(box, "Branch", "main", false, "Git branch to evaluate.")
+	w.branchList = wizardBranchList(box)
 	w.repository.ConnectChanged(func() { w.repositoryChanged() })
 	return box
 }
 
 func (w *deployWizard) buildTargetGit() gtk.Widgetter {
-	box := wizardPage("Target git setup", "The prepared repository is staged into the target user's home. The origin URL is what the installed system uses for future rebuilds.")
-	w.branch = wizardEntry(box, "Branch", "main", false, "Git branch to evaluate.")
-	w.branchList = wizardBranchList(box)
+	box := wizardPage("Target git setup", "The prepared repository is staged into the target user's home. The origin is what the installed clone uses for future rebuilds. The target branch defaults to the flake branch when empty.")
 	w.targetRepository = wizardEntry(box, "Target origin repository", "", false, "Optional. Empty keeps the source URL as origin.")
+	w.targetBranch = wizardEntry(box, "Target origin branch", "", false, "Optional. Empty copies the branch from the flake.")
 	w.clonePath = wizardEntry(box, "Clone path", "repos/nix-flake", false, "Path inside the target home, relative to /home/<user>.")
 	return box
 }
@@ -414,21 +413,32 @@ func branchListText(branches []string) string {
 }
 
 func (w *deployWizard) selectedHost() string {
-	if w.host != nil {
-		return dropdownValue(w.host)
-	}
 	if w.hostEntry != nil {
 		return strings.TrimSpace(w.hostEntry.Buffer().Text())
 	}
 	return ""
 }
 
-func (w *deployWizard) buildHost(box *gtk.Box) {
-	if len(w.info.Hosts) > 0 {
-		w.host = wizardDropDown(box, "Hostname", w.info.Hosts, "nixosConfigurations.<hostname> scanned from the flake.")
-		return
+func hostDefaultValue(hosts []string) string {
+	if len(hosts) == 0 {
+		return ""
 	}
-	w.hostEntry = wizardEntry(box, "Hostname", "", false, "The flake exposes no nixosConfigurations; enter the attribute to build.")
+	return hosts[0]
+}
+
+func (w *deployWizard) buildHost(box *gtk.Box) {
+	value := w.hostValue
+	if value == "" {
+		value = hostDefaultValue(w.info.Hosts)
+	}
+	hint := "The flake exposes no nixosConfigurations; enter the attribute to build."
+	if len(w.info.Hosts) > 0 {
+		hint = "Detected in the flake: " + strings.Join(w.info.Hosts, ", ") + ". Edit to set another hostname."
+	}
+	w.hostEntry = wizardEntry(box, "Hostname", value, false, hint)
+	w.hostEntry.Buffer().NotifyProperty("text", func() {
+		w.hostValue = strings.TrimSpace(w.hostEntry.Buffer().Text())
+	})
 }
 
 func (w *deployWizard) buildOjunySteps() {
@@ -436,7 +446,7 @@ func (w *deployWizard) buildOjunySteps() {
 		name:  "hostname",
 		title: "Hostname",
 		build: func() gtk.Widgetter {
-			box := wizardPage("Hostname", "The host attribute from the flake, also used as the machine hostname.")
+			box := wizardPage("Hostname", "The nixosConfigurations attribute to build, also used as the machine hostname. Edit it if the flake does not list it.")
 			w.buildHost(box)
 			return box
 		},
@@ -505,7 +515,7 @@ func (w *deployWizard) buildGenericSteps() {
 		name:  "hostname",
 		title: "Hostname",
 		build: func() gtk.Widgetter {
-			box := wizardPage("Hostname", "The host attribute from the flake.")
+			box := wizardPage("Hostname", "The nixosConfigurations attribute to build. Edit it if the flake does not list it.")
 			w.buildHost(box)
 			return box
 		},
@@ -541,7 +551,7 @@ func (w *deployWizard) buildInstalledSteps() {
 		name:  "hostname",
 		title: "Hostname",
 		build: func() gtk.Widgetter {
-			box := wizardPage("Hostname", "The host attribute from the flake.")
+			box := wizardPage("Hostname", "The nixosConfigurations attribute to build. Edit it if the flake does not list it.")
 			w.buildHost(box)
 			return box
 		},
@@ -943,6 +953,21 @@ func (w *deployWizard) buildInstall() gtk.Widgetter {
 	return box
 }
 
+func (w *deployWizard) targetBranchEntry() string {
+	if w.targetBranch == nil {
+		return ""
+	}
+	return strings.TrimSpace(w.targetBranch.Buffer().Text())
+}
+
+func effectiveTargetBranch(source, target string) string {
+	target = strings.TrimSpace(target)
+	if target != "" {
+		return target
+	}
+	return strings.TrimSpace(source)
+}
+
 func (w *deployWizard) fillSummary() {
 	clearBox(w.summary)
 	flow := "Generic flake (its own disko)"
@@ -952,10 +977,12 @@ func (w *deployWizard) fillSummary() {
 	case w.info.Ojuny:
 		flow = "Ojuny template"
 	}
+	sourceBranch := strings.TrimSpace(w.branch.Buffer().Text())
 	rows := [][2]string{
 		{"Flake", strings.TrimSpace(w.repository.Buffer().Text())},
-		{"Branch", strings.TrimSpace(w.branch.Buffer().Text())},
+		{"Branch", sourceBranch},
 		{"Target origin", strings.TrimSpace(w.targetRepository.Buffer().Text())},
+		{"Target branch", effectiveTargetBranch(sourceBranch, w.targetBranchEntry())},
 		{"Clone path", strings.TrimSpace(w.clonePath.Buffer().Text())},
 		{"Flow", flow},
 		{"Hostname", w.selectedHost()},
@@ -1015,6 +1042,7 @@ func (w *deployWizard) request() httpapi.DeployRequest {
 		Repository:       strings.TrimSpace(w.repository.Buffer().Text()),
 		Branch:           strings.TrimSpace(w.branch.Buffer().Text()),
 		TargetRepository: strings.TrimSpace(w.targetRepository.Buffer().Text()),
+		TargetBranch:     w.targetBranchEntry(),
 		ClonePath:        strings.TrimSpace(w.clonePath.Buffer().Text()),
 		Host:             w.selectedHost(),
 		Ojuny:            w.live && w.info.Ojuny,

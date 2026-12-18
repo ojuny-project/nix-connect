@@ -347,6 +347,7 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 	repository := set.String("flake", "", "flake git URL")
 	branch := set.String("branch", "main", "flake branch")
 	targetRepository := set.String("target-repository", "", "origin URL for the installed clone")
+	targetBranch := set.String("target-branch", "", "origin branch for the installed clone; empty copies the flake branch")
 	clonePath := set.String("clone-path", "", "clone path inside the target home")
 	host := set.String("host", "", "nixosConfigurations host")
 	disk := set.String("disk", "", "target disk device for a live install")
@@ -411,6 +412,7 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 		Repository:       *repository,
 		Branch:           *branch,
 		TargetRepository: *targetRepository,
+		TargetBranch:     *targetBranch,
 		ClonePath:        *clonePath,
 		Host:             *host,
 		Disk:             *disk,

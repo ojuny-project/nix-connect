@@ -168,7 +168,10 @@ in
         networking.firewall.allowedTCPPorts = [ 9999 ];
       };
     in
-    c.networking.firewall.allowedTCPPorts == [ 9999 ]
+    c.networking.firewall.allowedTCPPorts == [
+      22
+      9999
+    ]
   );
 
   # INVENTORY: nixos.8.3

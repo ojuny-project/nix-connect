@@ -282,10 +282,11 @@ func TestDeployFormHomeNavigationSkipsHiddenRows(t *testing.T) {
 	}
 	updated, _ = model{form: form}.Update(tea.KeyMsg{Type: tea.KeyTab})
 	form = updated.(model).form
-	if form.index != deployHomeMode {
-		t.Fatalf("none mode tapped into a hidden home row: %d", form.index)
+	if form.index != deployTargetRepository {
+		t.Fatalf("none mode did not reach the target origin fields: %d", form.index)
 	}
 	form.values[deployHomeMode] = "reformat"
+	form.index = deployHomeMode
 	updated, _ = model{form: form}.Update(tea.KeyMsg{Type: tea.KeyTab})
 	form = updated.(model).form
 	if form.index != deployHomeDisk {
@@ -537,6 +538,32 @@ func TestDeployFormAutoFills(t *testing.T) {
 	}
 	if value.values[deployFirmware] != "efi" || len(value.choices[deployFirmware]) != 2 {
 		t.Fatalf("firmware choices are missing: %q %+v", value.values[deployFirmware], value.choices[deployFirmware])
+	}
+	if value.values[deployClonePath] != "repos/nix-flake" {
+		t.Fatalf("clone path default is missing: %q", value.values[deployClonePath])
+	}
+}
+
+func TestDeployRequestFromValuesCarriesTargetOriginAndBranch(t *testing.T) {
+	values := make([]string, 16)
+	values[deployRepository] = "https://example.invalid/flake"
+	values[deployBranch] = "main"
+	values[deployTargetRepository] = "https://example.invalid/target"
+	values[deployTargetBranch] = "release"
+	values[deployClonePath] = "repos/nix-flake"
+	values[deployHost] = "custom-host"
+	values[deployDisk] = "/dev/sda"
+	values[deployAccount] = "alice"
+	values[deployFirmware] = "efi"
+	values[deployHomeMode] = "none"
+	request := deployRequestFromValues(values, nil)
+	if request.TargetRepository != "https://example.invalid/target" ||
+		request.TargetBranch != "release" ||
+		request.ClonePath != "repos/nix-flake" {
+		t.Fatalf("target origin fields were not mapped: %+v", request)
+	}
+	if request.Host != "custom-host" {
+		t.Fatalf("hostname was not mapped: %+v", request)
 	}
 }
 

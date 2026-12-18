@@ -300,6 +300,16 @@ def run_screen(screen, socket_path, job_id, job):
             job = fetch_job(socket_path, job_id)
         except (OSError, ValueError, http.client.HTTPException):
             pass
+        if job.get("state") in TERMINAL_STATES:
+            try:
+                next_job = select_job(list_jobs(socket_path), {job_id})
+            except (OSError, ValueError, http.client.HTTPException):
+                next_job = None
+            if next_job is not None:
+                job_id = next_job["id"]
+                job = next_job
+                last_fraction = 0.0
+                last_full = None
         now = time.monotonic()
         full = redraw_due(last_full, now)
         if full:
@@ -307,7 +317,7 @@ def run_screen(screen, socket_path, job_id, job):
         last_fraction = draw(screen, job, last_fraction, colors, full)
         key = screen.getch()
         if key == 27:
-            return
+            return job_id
         if key == curses.KEY_RESIZE:
             last_full = None
 
@@ -331,11 +341,14 @@ def monitor(socket_path, requested_job=None):
             continue
         job_id = job["id"]
         switch_tty(2)
+        finished_job = job_id
         try:
-            curses.wrapper(lambda screen: run_screen(screen, socket_path, job_id, job))
+            finished_job = curses.wrapper(
+                lambda screen: run_screen(screen, socket_path, job_id, job)
+            )
         finally:
             switch_tty(1)
-        dismissed.add(job_id)
+        dismissed.add(finished_job)
         if requested_job:
             requested_job = None
 

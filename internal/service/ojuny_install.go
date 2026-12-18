@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -339,13 +340,14 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	if err := deploy.StageTree(source, filepath.Join(home, clonePath)); err != nil {
 		return err
 	}
-	if request.TargetRepository != "" && request.TargetRepository != request.Repository {
-		if output, err := s.runner().Run(ctx, filepath.Join(home, clonePath), nil,
-			"git", "remote", "set-url", "origin", request.TargetRepository); err != nil {
-			return fmt.Errorf("service: set the target origin: %w: %s", err, output)
-		}
+	if err := s.applyTargetGit(ctx, filepath.Join(home, clonePath), request.Repository, request.Branch, request.TargetRepository, request.TargetBranch); err != nil {
+		return err
 	}
-	if err := writeGUIState(home, username, clonePath, request.Host, request.Shell); err != nil {
+	guiShell := request.Shell
+	if guiShell == "" {
+		guiShell = detectShell(source)
+	}
+	if err := writeGUIState(home, username, clonePath, request.Host, guiShell); err != nil {
 		return err
 	}
 	// nixos-install runs home-manager as root, so the home tree can contain
@@ -573,6 +575,48 @@ func outputTail(text string, limit int) string {
 	return text[len(text)-limit:]
 }
 
+var (
+	ojunyShellPattern       = regexp.MustCompile(`shell\s*=\s*pkgs\.([A-Za-z0-9_-]+)\s*;`)
+	ojunyUsersModulePattern = regexp.MustCompile(`(?:flake\s*\.\s*)?modules\s*\.\s*nixos\s*\.\s*"?users"?\s*=`)
+)
+
+func detectShell(root string) string {
+	shell := "bash"
+	stop := errors.New("stop")
+	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		if info.IsDir() {
+			if path != root {
+				name := info.Name()
+				if name == ".git" || name == "result" || name == "target" || name == "node_modules" || strings.HasPrefix(name, ".") {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".nix") {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil || !strings.Contains(string(data), "flake") {
+			return nil
+		}
+		if !ojunyUsersModulePattern.Match(data) {
+			return nil
+		}
+		if match := ojunyShellPattern.FindSubmatch(data); match != nil {
+			found := string(match[1])
+			if found != "bash" && found != "bash-interactive" {
+				shell = found
+			}
+		}
+		return stop
+	})
+	return shell
+}
+
 // writeGUIState writes the same nix-settings-gui configuration the Calamares
 // module writes, so a remotely installed target behaves like an ISO install.
 func writeGUIState(home, username, clonePath, host, shell string) error {
@@ -585,11 +629,9 @@ func writeGUIState(home, username, clonePath, host, shell string) error {
 	}
 	runtimeClone := filepath.Join("/home", username, clonePath)
 	payload := map[string]any{
-		"flake_path":       runtimeClone,
-		"terminal_command": "ghostty -e " + shell + " -c",
-		"rebuild_command": "sudo echo \"starting rebuild\"; sudo nixos-rebuild switch --flake " +
-			runtimeClone + "#" + host +
-			" |& nom; echo \"finished build, press any button to close the window\"; read -n 1",
+		"flake_path":            runtimeClone,
+		"terminal_command":      "ghostty -e " + shell + " -c",
+		"rebuild_command":       "sudo ojuny rebuild",
 		"reload_dms_on_rebuild": true,
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")

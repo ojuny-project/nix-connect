@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -49,6 +52,48 @@ func TestBuildOutputGoesToJobLog(t *testing.T) {
 		if !strings.Contains(contents, expected) {
 			t.Fatalf("job log is missing %q:\n%s", expected, contents)
 		}
+	}
+}
+
+func TestWriteGUIStateUsesTheInstalledShellAndOjunyRebuild(t *testing.T) {
+	home := t.TempDir()
+	if err := writeGUIState(home, "alice", "repos/nix-flake", "host", "zsh"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".config", "nix-settings-gui", "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["terminal_command"] != "ghostty -e zsh -c" {
+		t.Fatalf("terminal_command is %q, want zsh", payload["terminal_command"])
+	}
+	if payload["rebuild_command"] != "sudo ojuny rebuild" {
+		t.Fatalf("rebuild_command is %q", payload["rebuild_command"])
+	}
+}
+
+func TestDetectShellReadsTheUsersModule(t *testing.T) {
+	root := t.TempDir()
+	module := filepath.Join(root, "modules", "00-user.nix")
+	if err := os.MkdirAll(filepath.Dir(module), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "{ self, ... }: { flake.modules.nixos.users = { pkgs, ... }: { users.users.alice.shell = pkgs.zsh; }; }\n"
+	if err := os.WriteFile(module, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := detectShell(root); got != "zsh" {
+		t.Fatalf("detectShell = %q, want zsh", got)
+	}
+	if err := os.WriteFile(module, []byte("{ self, ... }: { flake.modules.nixos.users = { pkgs, ... }: { }; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := detectShell(root); got != "bash" {
+		t.Fatalf("detectShell without a shell line = %q, want bash", got)
 	}
 }
 

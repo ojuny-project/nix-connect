@@ -378,24 +378,27 @@ func redeployKeys(client *httpapi.Client, ids []string) tea.Cmd {
 }
 
 const (
-	deployRepository     = 0
-	deployBranch         = 1
-	deployHost           = 2
-	deployDisk           = 3
-	deployAccount        = 4
-	deployPassword       = 5
-	deployFirmware       = 6
-	deployHomeMode       = 7
-	deployHomeDisk       = 8
-	deployHomePartition  = 9
-	deployHomeFileSystem = 10
-	deployHomeEncrypt    = 11
-	deployHomePassphrase = 12
+	deployRepository       = 0
+	deployBranch           = 1
+	deployHost             = 2
+	deployDisk             = 3
+	deployAccount          = 4
+	deployPassword         = 5
+	deployFirmware         = 6
+	deployHomeMode         = 7
+	deployHomeDisk         = 8
+	deployHomePartition    = 9
+	deployHomeFileSystem   = 10
+	deployHomeEncrypt      = 11
+	deployHomePassphrase   = 12
+	deployTargetRepository = 13
+	deployTargetBranch     = 14
+	deployClonePath        = 15
 )
 
 func newForm(kind string) *form {
 	labels := map[string][]string{
-		"deploy":     {"flake URL", "branch", "hostname", "disk", "account", "sudo password", "firmware", "home mode", "home disk", "home partition", "home filesystem", "home encrypt", "home passphrase"},
+		"deploy":     {"flake URL", "branch", "hostname", "disk", "account", "sudo password", "firmware", "home mode", "home disk", "home partition", "home filesystem", "home encrypt", "home passphrase", "target origin repository", "target origin branch", "clone path"},
 		"update":     {"sudo password"},
 		"register":   {"flake URL", "branch", "hostname", "account", "sudo password"},
 		"unregister": {"sudo password"},
@@ -470,7 +473,7 @@ func newDeployForm(device httpapi.Device, status httpapi.Status) *form {
 	value.homeLUKS = make(map[string]bool)
 	value.hints[deployRepository] = "git URL of the flake to deploy"
 	value.hints[deployBranch] = "branch to build"
-	value.hints[deployHost] = "nixosConfigurations.<hostname> in the flake"
+	value.hints[deployHost] = "nixosConfigurations.<hostname> in the flake; also the machine hostname"
 	value.hints[deployDisk] = "left/right select; type a device path to override the filters"
 	value.hints[deployAccount] = "account to create on the target"
 	value.hints[deployPassword] = "sudo password for the target account"
@@ -481,6 +484,10 @@ func newDeployForm(device httpapi.Device, status httpapi.Status) *form {
 	value.hints[deployHomeFileSystem] = "filesystem for a reformatted /home"
 	value.hints[deployHomeEncrypt] = "left/right select; LUKS2 applies to reformat, existing LUKS partitions are detected automatically"
 	value.hints[deployHomePassphrase] = "required for an encrypted reformat or an existing LUKS partition; initrd prompts at boot"
+	value.values[deployClonePath] = "repos/nix-flake"
+	value.hints[deployTargetRepository] = "optional origin URL for the installed clone; empty keeps the flake URL"
+	value.hints[deployTargetBranch] = "optional branch for the origin; empty copies the flake branch"
+	value.hints[deployClonePath] = "path inside the target home, relative to /home/<user>"
 	return value
 }
 
@@ -1241,6 +1248,37 @@ func (m model) updateForm(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func deployRequestFromValues(values []string, homeLUKS map[string]bool) httpapi.DeployRequest {
+	request := httpapi.DeployRequest{
+		Repository:       values[deployRepository],
+		Branch:           values[deployBranch],
+		TargetRepository: values[deployTargetRepository],
+		TargetBranch:     values[deployTargetBranch],
+		ClonePath:        values[deployClonePath],
+		Host:             values[deployHost],
+		Disk:             values[deployDisk],
+		Account:          values[deployAccount],
+		Password:         values[deployPassword],
+		Firmware:         values[deployFirmware],
+		HomeMode:         values[deployHomeMode],
+	}
+	switch request.HomeMode {
+	case "reformat":
+		request.HomeDisk = values[deployHomeDisk]
+		request.HomeFileSystem = values[deployHomeFileSystem]
+		request.HomeEncrypt = values[deployHomeEncrypt] == "yes"
+		if request.HomeEncrypt {
+			request.HomePassphrase = values[deployHomePassphrase]
+		}
+	case "existing":
+		request.HomePartition = values[deployHomePartition]
+		if homeLUKS[values[deployHomePartition]] {
+			request.HomePassphrase = values[deployHomePassphrase]
+		}
+	}
+	return request
+}
+
 func (m model) submitForm() (tea.Model, tea.Cmd) {
 	if m.form.kind == "iso" {
 		source := strings.TrimSpace(m.form.values[0])
@@ -1313,31 +1351,7 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 		var job string
 		switch kind {
 		case "deploy":
-			request := httpapi.DeployRequest{
-				Repository: values[deployRepository],
-				Branch:     values[deployBranch],
-				Host:       values[deployHost],
-				Disk:       values[deployDisk],
-				Account:    values[deployAccount],
-				Password:   values[deployPassword],
-				Firmware:   values[deployFirmware],
-				HomeMode:   values[deployHomeMode],
-			}
-			switch request.HomeMode {
-			case "reformat":
-				request.HomeDisk = values[deployHomeDisk]
-				request.HomeFileSystem = values[deployHomeFileSystem]
-				request.HomeEncrypt = values[deployHomeEncrypt] == "yes"
-				if request.HomeEncrypt {
-					request.HomePassphrase = values[deployHomePassphrase]
-				}
-			case "existing":
-				request.HomePartition = values[deployHomePartition]
-				if homeLUKS[values[deployHomePartition]] {
-					request.HomePassphrase = values[deployHomePassphrase]
-				}
-			}
-			job, err = m.client.Deploy(ctx, device.ID, request)
+			job, err = m.client.Deploy(ctx, device.ID, deployRequestFromValues(values, homeLUKS))
 		case "update":
 			job, err = m.client.Update(ctx, device.ID, httpapi.UpdateRequest{Password: values[0]})
 		case "register":
