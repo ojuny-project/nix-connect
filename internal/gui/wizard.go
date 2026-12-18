@@ -61,8 +61,10 @@ type deployWizard struct {
 	targetModel      string
 	targetError      string
 
-	hostEntry *gtk.Entry
-	hostValue string
+	host          *gtk.DropDown
+	hostEntry     *gtk.Entry
+	hostname      *gtk.Entry
+	hostnameValue string
 
 	user     *gtk.Entry
 	fullname *gtk.Entry
@@ -413,8 +415,18 @@ func branchListText(branches []string) string {
 }
 
 func (w *deployWizard) selectedHost() string {
+	if w.host != nil {
+		return dropdownValue(w.host)
+	}
 	if w.hostEntry != nil {
 		return strings.TrimSpace(w.hostEntry.Buffer().Text())
+	}
+	return ""
+}
+
+func (w *deployWizard) selectedHostname() string {
+	if w.hostname != nil {
+		return strings.TrimSpace(w.hostname.Buffer().Text())
 	}
 	return ""
 }
@@ -426,18 +438,21 @@ func hostDefaultValue(hosts []string) string {
 	return hosts[0]
 }
 
-func (w *deployWizard) buildHost(box *gtk.Box) {
-	value := w.hostValue
-	if value == "" {
-		value = hostDefaultValue(w.info.Hosts)
-	}
-	hint := "The flake exposes no nixosConfigurations; enter the attribute to build."
+func (w *deployWizard) buildConfiguration(box *gtk.Box) {
 	if len(w.info.Hosts) > 0 {
-		hint = "Detected in the flake: " + strings.Join(w.info.Hosts, ", ") + ". Edit to set another hostname."
+		w.host = wizardDropDown(box, "Configuration", w.info.Hosts, "nixosConfigurations.<name> in the flake.")
+		return
 	}
-	w.hostEntry = wizardEntry(box, "Hostname", value, false, hint)
-	w.hostEntry.Buffer().NotifyProperty("text", func() {
-		w.hostValue = strings.TrimSpace(w.hostEntry.Buffer().Text())
+	w.hostEntry = wizardEntry(box, "Configuration", "", false, "The flake exposes no nixosConfigurations; enter the attribute to build.")
+}
+
+func (w *deployWizard) buildHostname(box *gtk.Box, value, hint string) {
+	if w.hostnameValue != "" {
+		value = w.hostnameValue
+	}
+	w.hostname = wizardEntry(box, "Hostname", value, false, hint)
+	w.hostname.Buffer().NotifyProperty("text", func() {
+		w.hostnameValue = strings.TrimSpace(w.hostname.Buffer().Text())
 	})
 }
 
@@ -446,12 +461,16 @@ func (w *deployWizard) buildOjunySteps() {
 		name:  "hostname",
 		title: "Hostname",
 		build: func() gtk.Widgetter {
-			box := wizardPage("Hostname", "The nixosConfigurations attribute to build, also used as the machine hostname. Edit it if the flake does not list it.")
-			w.buildHost(box)
+			box := wizardPage("Hostname", "The hostname of the installed system. The Ojuny template prepares a configuration for this hostname.")
+			value := hostDefaultValue(w.info.Hosts)
+			if value == "" {
+				value = "ojuny"
+			}
+			w.buildHostname(box, value, "Sets the hostname of the installed system and the configuration the template prepares.")
 			return box
 		},
 		collect: func() error {
-			if w.selectedHost() == "" {
+			if w.selectedHostname() == "" {
 				return fmt.Errorf("a hostname is required")
 			}
 			return nil
@@ -512,16 +531,17 @@ func (w *deployWizard) buildOjunySteps() {
 
 func (w *deployWizard) buildGenericSteps() {
 	w.addStep(wizardStep{
-		name:  "hostname",
-		title: "Hostname",
+		name:  "system",
+		title: "Configuration",
 		build: func() gtk.Widgetter {
-			box := wizardPage("Hostname", "The nixosConfigurations attribute to build. Edit it if the flake does not list it.")
-			w.buildHost(box)
+			box := wizardPage("Configuration", "Select the flake configuration and optionally set the installed system's hostname.")
+			w.buildConfiguration(box)
+			w.buildHostname(box, "", "Optional. Sets networking.hostName on the installed system; empty keeps the flake value.")
 			return box
 		},
 		collect: func() error {
 			if w.selectedHost() == "" {
-				return fmt.Errorf("a hostname is required")
+				return fmt.Errorf("a configuration is required")
 			}
 			return nil
 		},
@@ -548,16 +568,17 @@ func (w *deployWizard) buildGenericSteps() {
 
 func (w *deployWizard) buildInstalledSteps() {
 	w.addStep(wizardStep{
-		name:  "hostname",
-		title: "Hostname",
+		name:  "system",
+		title: "Configuration",
 		build: func() gtk.Widgetter {
-			box := wizardPage("Hostname", "The nixosConfigurations attribute to build. Edit it if the flake does not list it.")
-			w.buildHost(box)
+			box := wizardPage("Configuration", "Select the flake configuration and optionally set the installed system's hostname.")
+			w.buildConfiguration(box)
+			w.buildHostname(box, "", "Optional. Sets networking.hostName on the installed system; empty keeps the flake value.")
 			return box
 		},
 		collect: func() error {
 			if w.selectedHost() == "" {
-				return fmt.Errorf("a hostname is required")
+				return fmt.Errorf("a configuration is required")
 			}
 			return nil
 		},
@@ -985,9 +1006,20 @@ func (w *deployWizard) fillSummary() {
 		{"Target branch", effectiveTargetBranch(sourceBranch, w.targetBranchEntry())},
 		{"Clone path", strings.TrimSpace(w.clonePath.Buffer().Text())},
 		{"Flow", flow},
-		{"Hostname", w.selectedHost()},
-		{"Devices", fmt.Sprintf("%d selected", len(w.devices))},
 	}
+	if w.live && w.info.Ojuny {
+		rows = append(rows, [2]string{"Hostname", w.selectedHostname()})
+	} else {
+		hostname := w.selectedHostname()
+		if hostname == "" {
+			hostname = "(flake default)"
+		}
+		rows = append(rows,
+			[2]string{"Configuration", w.selectedHost()},
+			[2]string{"Hostname", hostname},
+		)
+	}
+	rows = append(rows, [2]string{"Devices", fmt.Sprintf("%d selected", len(w.devices))})
 	if w.live && w.info.Ojuny {
 		rows = append(rows,
 			[2]string{"User", w.user.Buffer().Text()},
@@ -1038,13 +1070,19 @@ func deviceSummary(device httpapi.Device) (string, string) {
 }
 
 func (w *deployWizard) request() httpapi.DeployRequest {
+	hostname := w.selectedHostname()
+	host := w.selectedHost()
+	if w.live && w.info.Ojuny {
+		host = hostname
+	}
 	request := httpapi.DeployRequest{
 		Repository:       strings.TrimSpace(w.repository.Buffer().Text()),
 		Branch:           strings.TrimSpace(w.branch.Buffer().Text()),
 		TargetRepository: strings.TrimSpace(w.targetRepository.Buffer().Text()),
 		TargetBranch:     w.targetBranchEntry(),
 		ClonePath:        strings.TrimSpace(w.clonePath.Buffer().Text()),
-		Host:             w.selectedHost(),
+		Host:             host,
+		Hostname:         hostname,
 		Ojuny:            w.live && w.info.Ojuny,
 	}
 	if w.live && w.info.Ojuny {

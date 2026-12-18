@@ -112,6 +112,10 @@ func stateVersion() string {
 // records the real disks, then nixos-install writes the system.
 func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request httpapi.DeployRequest, source string) error {
 	root := s.installRoot()
+	hostname := request.Hostname
+	if hostname == "" {
+		hostname = request.Host
+	}
 	username := request.User
 	if username == "" {
 		username = request.Account
@@ -207,7 +211,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		"--username", username,
 		"--fullname", fullname,
 		"--hashed-password", hashed,
-		"--hostname", request.Host,
+		"--hostname", hostname,
 		"--clone-relative", clonePath,
 		"--force",
 		"--non-interactive",
@@ -295,7 +299,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 		"XDG_STATE_HOME=" + filepath.Join(scratch, "state"),
 	}
 	systemPath, buildErr := s.buildTargetSystem(ctx, jobID, root, staging, outLink, evalStore,
-		"nixosConfigurations."+request.Host+".config.system.build.toplevel",
+		"nixosConfigurations."+hostname+".config.system.build.toplevel",
 		buildDirectory, environment)
 	if output, err := s.runner().Run(ctx, "", nil, "umount", buildDirectory); err != nil {
 		s.JobManager.AppendLog(jobID, "umount build directory: "+err.Error()+": "+strings.TrimSpace(output))
@@ -329,7 +333,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	// The out-link target is the logical store path, which is what the target
 	// system sees under /nix/store and what the registration must record.
 	installedSystemPath := systemPath
-	s.Store.Registration.Apply(request.Repository, request.Branch, request.Host, true, "", installedSystemPath)
+	s.Store.Registration.Apply(request.Repository, request.Branch, hostname, true, "", installedSystemPath)
 	if err := s.Store.SaveRegistration(); err != nil {
 		return err
 	}
@@ -347,7 +351,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	if guiShell == "" {
 		guiShell = detectShell(source)
 	}
-	if err := writeGUIState(home, username, clonePath, request.Host, guiShell); err != nil {
+	if err := writeGUIState(home, username, clonePath, hostname, guiShell); err != nil {
 		return err
 	}
 	// nixos-install runs home-manager as root, so the home tree can contain

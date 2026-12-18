@@ -287,11 +287,14 @@ func TestRunMutationCommands(t *testing.T) {
 	if output, err := runCLI(t, socket, "unregister", "peer"); err != nil {
 		t.Fatalf("unregister: %q %v", output, err)
 	}
-	if output, err := runCLI(t, socket, "deploy", "peer", "--flake", "repo", "--branch", "deploy-branch", "--target-repository", "https://example.invalid/target", "--target-branch", "release", "--host", "host"); err != nil || !strings.Contains(output, "deploy-job") {
+	if output, err := runCLI(t, socket, "deploy", "peer", "--flake", "repo", "--branch", "deploy-branch", "--target-repository", "https://example.invalid/target", "--target-branch", "release", "--host", "host", "--hostname", "installed-host"); err != nil || !strings.Contains(output, "deploy-job") {
 		t.Fatalf("deploy: %q %v", output, err)
 	}
 	if service.deploy.Branch != "deploy-branch" {
 		t.Fatalf("deploy did not forward --branch: %+v", service.deploy)
+	}
+	if service.deploy.Hostname != "installed-host" {
+		t.Fatalf("deploy did not forward --hostname: %+v", service.deploy)
 	}
 	if service.deploy.TargetRepository != "https://example.invalid/target" || service.deploy.TargetBranch != "release" {
 		t.Fatalf("deploy did not forward the target origin: %+v", service.deploy)

@@ -545,13 +545,14 @@ func TestDeployFormAutoFills(t *testing.T) {
 }
 
 func TestDeployRequestFromValuesCarriesTargetOriginAndBranch(t *testing.T) {
-	values := make([]string, 16)
+	values := make([]string, 17)
 	values[deployRepository] = "https://example.invalid/flake"
 	values[deployBranch] = "main"
 	values[deployTargetRepository] = "https://example.invalid/target"
 	values[deployTargetBranch] = "release"
 	values[deployClonePath] = "repos/nix-flake"
-	values[deployHost] = "custom-host"
+	values[deployHost] = "flake-config"
+	values[deployHostname] = "custom-host"
 	values[deployDisk] = "/dev/sda"
 	values[deployAccount] = "alice"
 	values[deployFirmware] = "efi"
@@ -562,8 +563,8 @@ func TestDeployRequestFromValuesCarriesTargetOriginAndBranch(t *testing.T) {
 		request.ClonePath != "repos/nix-flake" {
 		t.Fatalf("target origin fields were not mapped: %+v", request)
 	}
-	if request.Host != "custom-host" {
-		t.Fatalf("hostname was not mapped: %+v", request)
+	if request.Host != "flake-config" || request.Hostname != "custom-host" {
+		t.Fatalf("configuration and hostname were not mapped: %+v", request)
 	}
 }
 

@@ -9,8 +9,16 @@ import (
 type WrapperSpec struct {
 	TargetURL string
 	Host      string
+	Hostname  string
 	System    string
 	Account   string
+}
+
+func hostnameModule(hostname string) string {
+	if hostname == "" {
+		return ""
+	}
+	return fmt.Sprintf("          ({ lib, ... }: { networking.hostName = lib.mkForce %q; })\n", hostname)
 }
 
 func InstallWrapper(spec WrapperSpec) string {
@@ -24,7 +32,7 @@ func InstallWrapper(spec WrapperSpec) string {
     let
       configuration = target.nixosConfigurations.%q.extendModules {
         modules = [
-        ];
+%s        ];
       };
     in {
       nixosConfigurations.%q = configuration;
@@ -39,10 +47,39 @@ func InstallWrapper(spec WrapperSpec) string {
       };
     };
 }
-`, spec.TargetURL, spec.Host, spec.Host, spec.Host, spec.Account, spec.System)
+`, spec.TargetURL, spec.Host, hostnameModule(spec.Hostname), spec.Host, spec.Host, spec.Account, spec.System)
 }
 
 func UpdateWrapper(spec WrapperSpec) string {
+	if spec.Hostname != "" {
+		return fmt.Sprintf(`{
+  inputs = {
+    target.url = %q;
+    deploy-rs.url = "github:serokell/deploy-rs";
+  };
+
+  outputs = { self, target, deploy-rs }:
+    let
+      base = target.nixosConfigurations.%q;
+      configuration = base.extendModules {
+        modules = [
+%s        ];
+      };
+    in {
+      nixosConfigurations.%q = configuration;
+      deploy.nodes.%q = {
+        hostname = "127.0.0.1";
+        sshUser = %q;
+        user = "root";
+        profiles.system = {
+          user = "root";
+          path = deploy-rs.lib.%q.activate.nixos configuration;
+        };
+      };
+    };
+}
+`, spec.TargetURL, spec.Host, hostnameModule(spec.Hostname), spec.Host, spec.Host, spec.Account, spec.System)
+	}
 	return fmt.Sprintf(`{
   inputs = {
     target.url = %q;

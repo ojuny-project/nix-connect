@@ -349,7 +349,8 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 	targetRepository := set.String("target-repository", "", "origin URL for the installed clone")
 	targetBranch := set.String("target-branch", "", "origin branch for the installed clone; empty copies the flake branch")
 	clonePath := set.String("clone-path", "", "clone path inside the target home")
-	host := set.String("host", "", "nixosConfigurations host")
+	host := set.String("host", "", "nixosConfigurations configuration")
+	hostname := set.String("hostname", "", "hostname of the installed system; empty uses the configuration hostname for Ojuny or keeps the flake hostname")
 	disk := set.String("disk", "", "target disk device for a live install")
 	account := set.String("account", "", "target account for a live install")
 	adminKey := set.String("admin-key", "", "management public key")
@@ -415,6 +416,7 @@ func deploy(ctx context.Context, client *httpapi.Client, args []string, update b
 		TargetBranch:     *targetBranch,
 		ClonePath:        *clonePath,
 		Host:             *host,
+		Hostname:         *hostname,
 		Disk:             *disk,
 		Account:          *account,
 		AdminKey:         *adminKey,

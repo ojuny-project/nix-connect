@@ -72,6 +72,7 @@ type DeployRequest struct {
 	TargetBranch     string `json:"targetBranch,omitempty"`
 	ClonePath        string `json:"clonePath,omitempty"`
 	Host             string `json:"host"`
+	Hostname         string `json:"hostname,omitempty"`
 	Disk             string `json:"disk,omitempty"`
 	Account          string `json:"account,omitempty"`
 	AdminKey         string `json:"adminKey,omitempty"`

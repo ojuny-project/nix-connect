@@ -74,6 +74,31 @@ func TestUpdateWrapperImport(t *testing.T) {
 	}
 }
 
+func TestInstallWrapperHostnameOverride(t *testing.T) {
+	spec := wrapperFixture()
+	spec.Hostname = "installed-host"
+	wrapper := InstallWrapper(spec)
+	if !strings.Contains(wrapper, `networking.hostName = lib.mkForce "installed-host"`) {
+		t.Fatalf("install wrapper is missing the hostname override:\n%s", wrapper)
+	}
+}
+
+func TestInstallWrapperWithoutHostnameHasNoOverride(t *testing.T) {
+	wrapper := InstallWrapper(wrapperFixture())
+	if strings.Contains(wrapper, "networking.hostName") {
+		t.Fatalf("install wrapper has an unexpected hostname override:\n%s", wrapper)
+	}
+}
+
+func TestUpdateWrapperHostnameOverride(t *testing.T) {
+	spec := wrapperFixture()
+	spec.Hostname = "installed-host"
+	wrapper := UpdateWrapper(spec)
+	if !strings.Contains(wrapper, "extendModules") || !strings.Contains(wrapper, `networking.hostName = lib.mkForce "installed-host"`) {
+		t.Fatalf("update wrapper is missing the hostname override:\n%s", wrapper)
+	}
+}
+
 // INVENTORY: deploy.22.1
 // INVENTORY: deploy.22.2
 // INVENTORY: deploy.22.3

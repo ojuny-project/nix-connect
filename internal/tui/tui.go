@@ -381,24 +381,25 @@ const (
 	deployRepository       = 0
 	deployBranch           = 1
 	deployHost             = 2
-	deployDisk             = 3
-	deployAccount          = 4
-	deployPassword         = 5
-	deployFirmware         = 6
-	deployHomeMode         = 7
-	deployHomeDisk         = 8
-	deployHomePartition    = 9
-	deployHomeFileSystem   = 10
-	deployHomeEncrypt      = 11
-	deployHomePassphrase   = 12
-	deployTargetRepository = 13
-	deployTargetBranch     = 14
-	deployClonePath        = 15
+	deployHostname         = 3
+	deployDisk             = 4
+	deployAccount          = 5
+	deployPassword         = 6
+	deployFirmware         = 7
+	deployHomeMode         = 8
+	deployHomeDisk         = 9
+	deployHomePartition    = 10
+	deployHomeFileSystem   = 11
+	deployHomeEncrypt      = 12
+	deployHomePassphrase   = 13
+	deployTargetRepository = 14
+	deployTargetBranch     = 15
+	deployClonePath        = 16
 )
 
 func newForm(kind string) *form {
 	labels := map[string][]string{
-		"deploy":     {"flake URL", "branch", "hostname", "disk", "account", "sudo password", "firmware", "home mode", "home disk", "home partition", "home filesystem", "home encrypt", "home passphrase", "target origin repository", "target origin branch", "clone path"},
+		"deploy":     {"flake URL", "branch", "configuration", "hostname", "disk", "account", "sudo password", "firmware", "home mode", "home disk", "home partition", "home filesystem", "home encrypt", "home passphrase", "target origin repository", "target origin branch", "clone path"},
 		"update":     {"sudo password"},
 		"register":   {"flake URL", "branch", "hostname", "account", "sudo password"},
 		"unregister": {"sudo password"},
@@ -473,7 +474,8 @@ func newDeployForm(device httpapi.Device, status httpapi.Status) *form {
 	value.homeLUKS = make(map[string]bool)
 	value.hints[deployRepository] = "git URL of the flake to deploy"
 	value.hints[deployBranch] = "branch to build"
-	value.hints[deployHost] = "nixosConfigurations.<hostname> in the flake; also the machine hostname"
+	value.hints[deployHost] = "nixosConfigurations.<configuration> in the flake"
+	value.hints[deployHostname] = "sets the hostname of the installed system; empty uses the configuration hostname for Ojuny or keeps the flake hostname"
 	value.hints[deployDisk] = "left/right select; type a device path to override the filters"
 	value.hints[deployAccount] = "account to create on the target"
 	value.hints[deployPassword] = "sudo password for the target account"
@@ -1256,6 +1258,7 @@ func deployRequestFromValues(values []string, homeLUKS map[string]bool) httpapi.
 		TargetBranch:     values[deployTargetBranch],
 		ClonePath:        values[deployClonePath],
 		Host:             values[deployHost],
+		Hostname:         values[deployHostname],
 		Disk:             values[deployDisk],
 		Account:          values[deployAccount],
 		Password:         values[deployPassword],

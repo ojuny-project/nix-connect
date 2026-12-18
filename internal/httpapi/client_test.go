@@ -245,11 +245,11 @@ func TestClientRequestsAndResponses(t *testing.T) {
 	if service.unregister != "pw" {
 		t.Fatalf("unregister not forwarded: %q", service.unregister)
 	}
-	deploy, err := client.Deploy(ctx, "peer", DeployRequest{Repository: "repo", Host: "host"})
+	deploy, err := client.Deploy(ctx, "peer", DeployRequest{Repository: "repo", Host: "host", Hostname: "installed-host"})
 	if err != nil || deploy != "deploy-job" {
 		t.Fatalf("deploy: %q %v", deploy, err)
 	}
-	if service.deploy.Host != "host" {
+	if service.deploy.Host != "host" || service.deploy.Hostname != "installed-host" {
 		t.Fatalf("deploy not forwarded: %+v", service.deploy)
 	}
 	update, err := client.Update(ctx, "peer", UpdateRequest{Mode: "manual", Timeout: 30})

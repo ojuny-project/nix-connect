@@ -21,7 +21,7 @@ import (
 
 func (s *Service) RunDeploy(ctx context.Context, jobID, targetID string, request httpapi.DeployRequest) error {
 	if s.Store.Config.Kind == "installed" {
-		return s.runInstalled(ctx, jobID, request.Repository, request.Branch, request.Host, request.AdminKey, request.Mode, request.Timeout, request.MagicRollback, false)
+		return s.runInstalled(ctx, jobID, request.Repository, request.Branch, request.Host, request.Hostname, request.AdminKey, request.Mode, request.Timeout, request.MagicRollback, false)
 	}
 	return s.runLiveDeploy(ctx, jobID, request)
 }
@@ -32,12 +32,16 @@ func (s *Service) RunUpdate(ctx context.Context, jobID, targetID string, request
 		return errors.New("service: device is not registered")
 	}
 	branch := s.registrationBranch(ctx, record)
-	return s.runInstalled(ctx, jobID, record.Repository, branch, record.Host, request.AdminKey, request.Mode, request.Timeout, request.MagicRollback, record.BranchAuto)
+	return s.runInstalled(ctx, jobID, record.Repository, branch, record.Host, "", request.AdminKey, request.Mode, request.Timeout, request.MagicRollback, record.BranchAuto)
 }
 
 func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpapi.DeployRequest) error {
-	if request.Repository == "" || request.Branch == "" || request.Host == "" {
-		return errors.New("service: repository, branch and host are required")
+	hostname := request.Hostname
+	if hostname == "" {
+		hostname = request.Host
+	}
+	if request.Repository == "" || request.Branch == "" || hostname == "" {
+		return errors.New("service: repository, branch and hostname are required")
 	}
 	if request.Disk == "" {
 		return errors.New("service: the target disk is required")
@@ -58,6 +62,9 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	}
 	if ojuny {
 		return s.runOjunyInstall(ctx, jobID, request, source)
+	}
+	if request.Host == "" {
+		return errors.New("service: a nixosConfigurations host is required")
 	}
 	account := request.Account
 	if account == "" {
@@ -83,6 +90,7 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 	spec := deploy.WrapperSpec{
 		TargetURL: targetURL,
 		Host:      request.Host,
+		Hostname:  request.Hostname,
 		System:    "x86_64-linux",
 		Account:   account,
 	}
@@ -338,7 +346,7 @@ func (s *Service) RunPublish(ctx context.Context, jobID string, request httpapi.
 	return nil
 }
 
-func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, host, adminKey, mode string, timeout int, magicOverride *bool, keepAuto bool) error {
+func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, host, hostname, adminKey, mode string, timeout int, magicOverride *bool, keepAuto bool) error {
 	if repository == "" || branch == "" || host == "" {
 		return errors.New("service: repository, branch and host are required")
 	}
@@ -357,6 +365,7 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 	spec := deploy.WrapperSpec{
 		TargetURL: deploy.FlakeReference(repository),
 		Host:      host,
+		Hostname:  hostname,
 		System:    "x86_64-linux",
 		Account:   account,
 	}
