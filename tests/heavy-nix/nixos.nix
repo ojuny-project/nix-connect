@@ -56,10 +56,10 @@ in
       }
       ''
         ${waitForDaemon "machine"}
-        before = machine.succeed("grep -c '^ssh-' /var/lib/nix-connect/admin_authorized_keys").strip()
+        before = machine.succeed("grep -Fc '${adminPublicKey}' /var/lib/nix-connect/admin_authorized_keys").strip()
         machine.succeed("systemctl restart nix-connect.service")
         ${waitForDaemon "machine"}
-        after = machine.succeed("grep -c '^ssh-' /var/lib/nix-connect/admin_authorized_keys").strip()
+        after = machine.succeed("grep -Fc '${adminPublicKey}' /var/lib/nix-connect/admin_authorized_keys").strip()
         assert before == after == "1"
       '';
 
