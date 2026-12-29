@@ -19,17 +19,18 @@ import (
 )
 
 type engineFakeRunner struct {
-	calls        []string
-	inputs       []string
-	closure      string
-	activation   string
-	warning      string
-	disks        string
-	blkid        string
-	blkidOutputs map[string]string
+	calls         []string
+	inputs        []string
+	closure       string
+	activation    string
+	warning       string
+	disks         string
+	blkid         string
+	blkidOutputs  map[string]string
 	branches      string
 	branchesErr   error
 	allowOjuny    bool
+	seedHome      bool
 	currentBranch string
 }
 
@@ -87,6 +88,12 @@ func (f *engineFakeRunner) Run(_ context.Context, _ string, _ []string, name str
 		if len(args) > 0 && args[0] == "eval" {
 			if strings.Contains(joined, "nixosConfigurations") {
 				return "[\"host\"]\n", nil
+			}
+			if strings.Contains(joined, "seed-home.program") {
+				if f.seedHome {
+					return "app", nil
+				}
+				return "", errors.New("no flake app")
 			}
 			if f.allowOjuny {
 				return "app", nil
@@ -304,6 +311,62 @@ func TestRunLiveDeployUsesTheTemplateInstallerWithoutDisko(t *testing.T) {
 	}
 	if strings.Contains(joined, "prepare-remote-repository") || strings.Contains(joined, "disko") {
 		t.Fatalf("the template install still used the generic disko path:\n%s", joined)
+	}
+	if strings.Contains(joined, "#seed-home") {
+		t.Fatalf("seed-home ran although the template does not expose it:\n%s", joined)
+	}
+	configPath := filepath.Join(service.InstallRoot, "home", "alice", ".config", "nix-settings-gui", "config.json")
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("nix-connect wrote a hardcoded GUI config: %v", err)
+	}
+}
+
+func TestRunOjunyInstallRunsTemplateSeedHomeBeforeHomeOwnership(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Kind = "live"
+	service.InstallRoot = t.TempDir()
+	runner := &engineFakeRunner{closure: "/nix/store/abc-system", allowOjuny: true, seedHome: true}
+	service.EngineRunner = runner
+	job, err := service.JobManager.Create(jobs.KindDeploy, store.Identity.Fingerprint(), store.Identity.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RunDeploy(context.Background(), job.ID, store.Identity.Fingerprint(), httpapi.DeployRequest{
+		Repository:       "https://example.invalid/flake",
+		Branch:           "main",
+		TargetRepository: "https://example.invalid/target",
+		TargetBranch:     "release",
+		Host:             "host",
+		Disk:             "/dev/sda",
+		Account:          "alice",
+		User:             "alice",
+		UserPassword:     "secret",
+		Shell:            "zsh",
+		Firmware:         "efi",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished, _ := service.JobManager.Get(job.ID)
+	if finished.State != jobs.StateSucceeded {
+		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
+	}
+	joined := strings.Join(runner.calls, "\n")
+	source := filepath.Join(store.JobDir(job.ID), "source")
+	home := filepath.Join(service.InstallRoot, "home", "alice")
+	expected := "nix run path:" + source + "#seed-home -- --home " + home +
+		" --flake-path /home/alice/repos/nix-flake --username alice --hostname host --shell zsh"
+	if !strings.Contains(joined, expected) {
+		t.Fatalf("missing %q in the template install:\n%s", expected, joined)
+	}
+	branchIndex := strings.Index(joined, "git branch -m release")
+	seedIndex := strings.Index(joined, expected)
+	chownIndex := strings.Index(joined, "chown -R 1000:100 "+home)
+	if branchIndex < 0 || seedIndex < 0 || chownIndex < 0 || branchIndex > seedIndex || seedIndex > chownIndex {
+		t.Fatalf("seed-home did not run after target git setup and before home ownership:\n%s", joined)
+	}
+	configPath := filepath.Join(home, ".config", "nix-settings-gui", "config.json")
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("nix-connect wrote a hardcoded GUI config: %v", err)
 	}
 }
 

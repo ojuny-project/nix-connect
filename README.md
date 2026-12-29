@@ -219,6 +219,24 @@ normalized to mode `0700` and ownership `1000:100`, the home mount is unmounted
 and the LUKS mapper is closed after the install. The generic non-Ojuny flake
 install path is unchanged.
 
+## Template pre-seed
+
+A template may expose an optional `seed-home` flake application to pre-seed
+state in the installed home. After the prepared flake is staged into the target
+home and its git state is set up, nix-connect runs:
+
+```console
+$ nix run path:<source>#seed-home -- \
+    --home <installer target home> \
+    --flake-path /home/<user>/<clone-path> \
+    --username <user> --hostname <host> --shell <shell>
+```
+
+Templates that omit `seed-home` are left untouched. Templates own their
+pre-seed payloads, including the `nix-settings-gui` configuration; nix-connect
+does not write any fallback GUI configuration. The target home ownership is
+normalized to `1000:100` after seeding.
+
 ## Branch selection
 
 One fork can serve several devices: keep one branch per device in the same

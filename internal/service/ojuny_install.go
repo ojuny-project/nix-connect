@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -347,11 +346,11 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	if err := s.applyTargetGit(ctx, filepath.Join(home, clonePath), request.Repository, request.Branch, request.TargetRepository, request.TargetBranch); err != nil {
 		return err
 	}
-	guiShell := request.Shell
-	if guiShell == "" {
-		guiShell = detectShell(source)
+	shell := request.Shell
+	if shell == "" {
+		shell = detectShell(source)
 	}
-	if err := writeGUIState(home, username, clonePath, hostname, guiShell); err != nil {
+	if err := s.seedHome(ctx, source, home, username, clonePath, hostname, shell); err != nil {
 		return err
 	}
 	// nixos-install runs home-manager as root, so the home tree can contain
@@ -621,28 +620,27 @@ func detectShell(root string) string {
 	return shell
 }
 
-// writeGUIState writes the same nix-settings-gui configuration the Calamares
-// module writes, so a remotely installed target behaves like an ISO install.
-func writeGUIState(home, username, clonePath, host, shell string) error {
+// seedHome runs the template's optional seed-home app against the staged
+// target home. The template owns any pre-seeded configuration payloads.
+func (s *Service) seedHome(ctx context.Context, source, home, username, clonePath, hostname, shell string) error {
+	if !s.hasFlakeApp(ctx, source, "seed-home") {
+		return nil
+	}
 	if shell == "" {
 		shell = "bash"
 	}
-	directory := filepath.Join(home, ".config", "nix-settings-gui")
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return err
+	arguments := []string{
+		"run", "path:" + source + "#seed-home", "--",
+		"--home", home,
+		"--flake-path", filepath.Join("/home", username, clonePath),
+		"--username", username,
+		"--hostname", hostname,
+		"--shell", shell,
 	}
-	runtimeClone := filepath.Join("/home", username, clonePath)
-	payload := map[string]any{
-		"flake_path":            runtimeClone,
-		"terminal_command":      "ghostty -e " + shell + " -c",
-		"rebuild_command":       "sudo ojuny rebuild",
-		"reload_dms_on_rebuild": true,
+	if output, err := s.runner().Run(ctx, source, nil, "nix", arguments...); err != nil {
+		return fmt.Errorf("service: seed-home: %w: %s", err, output)
 	}
-	data, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(directory, "config.json"), append(data, '\n'), 0o644)
+	return nil
 }
 
 // runBootorder snapshots the firmware boot order before the install and

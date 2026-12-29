@@ -2,7 +2,7 @@ package service
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,24 +55,52 @@ func TestBuildOutputGoesToJobLog(t *testing.T) {
 	}
 }
 
-func TestWriteGUIStateUsesTheInstalledShellAndOjunyRebuild(t *testing.T) {
+type seedHomeRunner struct {
+	calls       []string
+	hasSeedHome bool
+}
+
+func (r *seedHomeRunner) Run(_ context.Context, _ string, _ []string, name string, args ...string) (string, error) {
+	call := name + " " + strings.Join(args, " ")
+	r.calls = append(r.calls, call)
+	if name == "nix" && len(args) > 0 && args[0] == "eval" {
+		if r.hasSeedHome && strings.Contains(call, "#apps.x86_64-linux.seed-home.program") {
+			return "app", nil
+		}
+		return "", errors.New("no flake app")
+	}
+	return "", nil
+}
+
+func TestSeedHomeRunsOnlyWhenTemplateExposesIt(t *testing.T) {
 	home := t.TempDir()
-	if err := writeGUIState(home, "alice", "repos/nix-flake", "host", "zsh"); err != nil {
+	ctx := context.Background()
+	configPath := filepath.Join(home, ".config", "nix-settings-gui", "config.json")
+
+	without := &seedHomeRunner{}
+	service := &Service{EngineRunner: without}
+	if err := service.seedHome(ctx, "/source", home, "alice", "repos/nix-flake", "host", "zsh"); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(home, ".config", "nix-settings-gui", "config.json"))
-	if err != nil {
+	if len(without.calls) != 1 || !strings.Contains(without.calls[0], "seed-home.program") {
+		t.Fatalf("unexpected calls without seed-home: %v", without.calls)
+	}
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("nix-connect wrote a GUI config without seed-home: %v", err)
+	}
+
+	with := &seedHomeRunner{hasSeedHome: true}
+	service.EngineRunner = with
+	if err := service.seedHome(ctx, "/source", home, "alice", "repos/nix-flake", "host", "zsh"); err != nil {
 		t.Fatal(err)
 	}
-	var payload map[string]any
-	if err := json.Unmarshal(data, &payload); err != nil {
-		t.Fatal(err)
+	expected := "nix run path:/source#seed-home -- --home " + home +
+		" --flake-path /home/alice/repos/nix-flake --username alice --hostname host --shell zsh"
+	if len(with.calls) != 2 || with.calls[1] != expected {
+		t.Fatalf("seed-home calls are %v, want %q", with.calls, expected)
 	}
-	if payload["terminal_command"] != "ghostty -e zsh -c" {
-		t.Fatalf("terminal_command is %q, want zsh", payload["terminal_command"])
-	}
-	if payload["rebuild_command"] != "sudo ojuny rebuild" {
-		t.Fatalf("rebuild_command is %q", payload["rebuild_command"])
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("nix-connect wrote a hardcoded GUI config: %v", err)
 	}
 }
 

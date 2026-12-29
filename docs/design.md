@@ -120,6 +120,13 @@ produces.
   root disk, including a manually entered root device path. The TUI deploy form
   applies the same conditional visibility and choice filtering, skipping hidden
   rows during navigation.
+- Templates own home pre-seed state through an optional flake application
+  `seed-home`, called as `nix run path:<source>#seed-home -- --home <target
+  home> --flake-path /home/<user>/<clone-path> --username <user> --hostname
+  <host> --shell <shell>` after the prepared tree is staged into the target home
+  and before final home ownership normalization. A template without `seed-home`
+  is a no-op. nix-connect writes no fallback `nix-settings-gui` configuration;
+  templates that need one seed it from their own `seed-home`.
 
 ### 4.4 Secure Boot
 
@@ -873,8 +880,14 @@ The flow:
 7. Deploy from the pushed revision in commit mode, or from the local prepared
    tree in no-commit mode.
 8. The target receives the prepared tree, including its git history, in the home
-   directory at the Ojuny repository path. The home device is unmounted after the
-   install.
+   directory at the Ojuny repository path. If the template exposes the optional
+   `seed-home` application, nix-connect runs it with `--home <target home>
+   --flake-path /home/<user>/<clone-path> --username <user> --hostname <host>
+   --shell <shell>` so the template seeds its own home state, such as the
+   `nix-settings-gui` configuration; a template without `seed-home` is left
+   untouched and nix-connect writes no hardcoded GUI configuration. The target
+   home ownership is then normalized to `1000:100`, and the home device is
+   unmounted after the install.
 
 The target's local checkout matches what was installed, so local rebuilds and the
 settings GUI work.

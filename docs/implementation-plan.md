@@ -337,6 +337,13 @@ Deploy:
   system always takes the install path
 - the installed system returns as the same device with the same registration and
   the same management keys; sshd reads `<stateDir>/admin_authorized_keys`
+- on the Ojuny install path, after the prepared tree is staged into the target
+  home and its git state is set up, nix-connect invokes the template's optional
+  `seed-home` app with `--home <target home> --flake-path
+  /home/<user>/<clone-path> --username <user> --hostname <host> --shell <shell>`;
+  templates without `seed-home` are a no-op, templates own their pre-seed
+  payloads such as `nix-settings-gui/config.json`, and nix-connect writes no
+  hardcoded GUI config. The target home is normalized to `1000:100` afterward
 
 Update:
 
