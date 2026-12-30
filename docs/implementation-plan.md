@@ -536,6 +536,31 @@ and persistence, daemon flags and public info, module arguments with and
 without the nix-web-gui options, device projection, URL generation and
 signature changes.
 
+## nix-settings-gui remote integration
+
+The GTK client reads the selected device's registration through the existing
+`GET /v1/devices/{id}/target` endpoint for the self device and managed peers and
+caches the result in the GUI model. The status panel shows an `Open remote
+settings` button. It is disabled with a tooltip listing every missing item when
+`nix-settings-gui` is not installed locally, the registration is unavailable,
+or the repository or branch is missing.
+
+The button prepares `~/repos/remote/<hostname>-<shortID>`: it clones a missing
+checkout, fast-forward pulls an existing checkout whose origin URL and branch
+match the registration, and replaces a checkout whose URL or branch differs.
+`path:` repositories are cloned from their local path. It then starts
+`nix-settings-gui --remote <checkout-path>`.
+
+nix-settings-gui adds `--remote <path>`. Remote windows keep one window per
+canonical remote path, do not change the normal `flake_path` or recents, and
+replace `Save & rebuild` with `Save & pre-build`, which saves and runs
+`nixos-rebuild build --flake <path>#<host>` without activation, reload commands
+or splash. The normal single-window flow still opens the configured flake path.
+
+Tests cover remote checkout path naming, availability and tooltip text, clone,
+fast-forward pull, URL and branch replacement, `path:` repositories, CLI parsing,
+remote window keying, no config-path writes, and the pre-build command.
+
 ## Test implementation results
 
 Automated Go tests now cover identity, info, discovery, registry, state,

@@ -19,37 +19,39 @@ import (
 )
 
 type App struct {
-	application   *gtk.Application
-	client        *httpapi.Client
-	model         *Model
-	window        *gtk.ApplicationWindow
-	headerHost    *gtk.Label
-	headerState   *gtk.Label
-	banner        *gtk.Box
-	bannerLabel   *gtk.Label
-	deviceList    *gtk.ListBox
-	statusBox     *gtk.Box
-	actions       map[string]*gtk.Button
-	pairResponse  *httpapi.PairResponse
-	pairTarget    string
-	selected      map[string]bool
-	anchorID      string
-	gestureHit    bool
-	refreshing    bool
-	refreshSince  time.Time
-	lastRefresh   time.Time
-	lastSignature string
-	bannerError   bool
+	application         *gtk.Application
+	client              *httpapi.Client
+	model               *Model
+	window              *gtk.ApplicationWindow
+	headerHost          *gtk.Label
+	headerState         *gtk.Label
+	banner              *gtk.Box
+	bannerLabel         *gtk.Label
+	deviceList          *gtk.ListBox
+	statusBox           *gtk.Box
+	actions             map[string]*gtk.Button
+	pairResponse        *httpapi.PairResponse
+	pairTarget          string
+	selected            map[string]bool
+	anchorID            string
+	gestureHit          bool
+	refreshing          bool
+	registrationPending map[string]bool
+	refreshSince        time.Time
+	lastRefresh         time.Time
+	lastSignature       string
+	bannerError         bool
 }
 
 func Run(client *httpapi.Client) error {
 	application := gtk.NewApplication("org.ojuny.NixConnect", gio.ApplicationFlagsNone)
 	value := &App{
-		application: application,
-		client:      client,
-		model:       NewModel(client),
-		actions:     make(map[string]*gtk.Button),
-		selected:    make(map[string]bool),
+		application:         application,
+		client:              client,
+		model:               NewModel(client),
+		actions:             make(map[string]*gtk.Button),
+		selected:            make(map[string]bool),
+		registrationPending: make(map[string]bool),
 	}
 	application.ConnectActivate(value.build)
 	application.Run(os.Args)
@@ -581,6 +583,8 @@ func (a *App) refreshStatus() {
 		field(a.statusBox, "Online", fmt.Sprintf("%t", device.Online), "")
 		field(a.statusBox, "Last seen", formatTimestamp(device.LastSeen), "")
 		field(a.statusBox, "Job", fallback(device.Job, "-"), "")
+		a.loadRegistration(device)
+		a.appendRemoteSettingsButton(device)
 		if url, ok := webGUIURL(device); ok {
 			field(a.statusBox, "nix-web-gui", url, "nc-mono")
 			open := gtk.NewButtonWithLabel("Open nix-web-gui")
@@ -744,6 +748,74 @@ func (a *App) deviceJobs(device httpapi.Device) (int, int, *jobs.Job) {
 	return count, active, latest
 }
 
+func (a *App) loadRegistration(device httpapi.Device) {
+	if !device.Self && !device.Managed {
+		return
+	}
+	if a.registrationPending[device.ID] {
+		return
+	}
+	state := a.model.Registration(device.ID)
+	if state.Loaded && (state.Err != "" || state.Record.Registered() == device.Registered) {
+		return
+	}
+	a.registrationPending[device.ID] = true
+	go func() {
+		ctx, cancel := a.withTimeout(10)
+		defer cancel()
+		info, err := a.client.Target(ctx, device.ID)
+		glib.IdleAdd(func() bool {
+			delete(a.registrationPending, device.ID)
+			a.model.SetRegistration(device.ID, info.Registration, err)
+			if selected, ok := a.model.SelectedDevice(); ok && selected.ID == device.ID {
+				a.refreshStatus()
+				a.updateActions()
+			}
+			return false
+		})
+	}()
+}
+
+func (a *App) appendRemoteSettingsButton(device httpapi.Device) {
+	executable, installed := nixSettingsGUI()
+	state := a.model.Registration(device.ID)
+	enabled, missing := remoteSettingsAvailability(device, state, executable, installed)
+	path, pathErr := remoteCheckoutPath(device)
+	if pathErr != nil {
+		enabled = false
+		missing = append(missing, pathErr.Error())
+	}
+	button := gtk.NewButtonWithLabel("Open remote settings")
+	button.SetHAlign(gtk.AlignStart)
+	button.SetSensitive(enabled)
+	button.SetTooltipText(remoteSettingsTooltip(enabled, missing, path))
+	if enabled {
+		button.ConnectClicked(func() {
+			record := state.Record
+			button.SetSensitive(false)
+			a.setMessage("Preparing " + path + "...")
+			go func() {
+				ctx, cancel := a.withTimeout(300)
+				defer cancel()
+				prepared, err := prepareRemoteCheckout(ctx, device, record)
+				glib.IdleAdd(func() {
+					button.SetSensitive(true)
+					if err != nil {
+						a.setError(err)
+						return
+					}
+					if err := openRemoteSettings(executable, prepared); err != nil {
+						a.setError(err)
+						return
+					}
+					a.setMessage("Opened remote settings for " + fallback(device.Hostname, device.ID))
+				})
+			}()
+		})
+	}
+	a.statusBox.Append(button)
+}
+
 func (a *App) showBanner(text string, isError bool) {
 	a.bannerError = isError
 	a.bannerLabel.SetText(text)
@@ -844,6 +916,17 @@ func (a *App) forEachSelected(run func(httpapi.Device) error, done string) {
 			}
 		}
 		glib.IdleAdd(func() {
+			for _, device := range devices {
+				a.model.InvalidateRegistration(device.ID)
+			}
+			if selected, ok := a.model.SelectedDevice(); ok {
+				for _, device := range devices {
+					if selected.ID == device.ID {
+						a.refreshStatus()
+						break
+					}
+				}
+			}
 			a.refresh()
 			if len(failures) > 0 {
 				a.showBanner(strings.Join(failures, "\n"), true)

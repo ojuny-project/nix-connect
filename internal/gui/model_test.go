@@ -200,6 +200,23 @@ func TestWebGUIURL(t *testing.T) {
 	}
 }
 
+func TestRegistrationCacheState(t *testing.T) {
+	value := NewModel(nil)
+	value.SetRegistration("peer", registration.Record{Repository: "repo", Branch: "main"}, nil)
+	state := value.Registration("peer")
+	if !state.Loaded || state.Err != "" || state.Record.Repository != "repo" || state.Record.Branch != "main" {
+		t.Fatalf("unexpected cached registration %+v", state)
+	}
+	value.SetRegistration("peer", registration.Record{}, os.ErrPermission)
+	if state = value.Registration("peer"); !state.Loaded || state.Err == "" {
+		t.Fatalf("registration error was not cached %+v", state)
+	}
+	value.InvalidateRegistration("peer")
+	if state = value.Registration("peer"); state.Loaded {
+		t.Fatalf("invalidated registration stayed loaded %+v", state)
+	}
+}
+
 func TestISOOutputPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

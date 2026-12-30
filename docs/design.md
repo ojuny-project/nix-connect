@@ -277,6 +277,20 @@ panel shows an `Open nix-web-gui` button that opens
 `http://<targetip>:<targetport>` in the user's browser through `xdg-open`, with
 `gio open` as a fallback.
 
+The status panel also shows an `Open remote settings` button for the selected
+device. It is enabled only when `nix-settings-gui` is installed locally and the
+device's registration has a repository and branch; otherwise it is disabled and
+its tooltip names every missing requirement. The registration is read through
+the existing target endpoint for the self device and managed peers and is not
+added to the public discovery payload. The action prepares
+`~/repos/remote/<hostname>-<shortID>` by cloning when absent, fast-forward
+pulling when the origin URL and branch match, or replacing the checkout when
+the URL or branch differs. It then launches
+`nix-settings-gui --remote <checkout-path>`. The remote window mode is a
+nix-settings-gui feature: it exposes `Save & pre-build` for
+`nixos-rebuild build --flake`, keeps one window per canonical remote path, and
+does not overwrite the normal nix-settings-gui flake path or recents.
+
 ## 7. Planes and ports
 
 | Plane | Default | Transport | Authentication | Contents |
@@ -1128,6 +1142,8 @@ The recipient then runs publish to link their own remote.
 - identity generation, fingerprint stability, key permissions
 - info payload signing and verification, including tampering
 - nix-web-gui enablement propagation, signed public fields and GUI URL generation
+- remote settings availability, missing-requirement tooltips and checkout clone,
+  pull and replacement behavior
 - discovery scanning, self-exclusion and the public-IP gate
 - trust records, one-way pairing, the self-key rejection and request expiry
 - management request signatures, including tampering, stale timestamps and

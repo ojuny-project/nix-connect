@@ -13,24 +13,60 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/pairing"
 	"github.com/ojuny-project/nix-connect/internal/pathutil"
+	"github.com/ojuny-project/nix-connect/internal/registration"
 	"github.com/ojuny-project/nix-connect/internal/trust"
 )
 
+type RegistrationState struct {
+	Record registration.Record
+	Err    string
+	Loaded bool
+}
+
 type Model struct {
-	Client   *httpapi.Client
-	Status   httpapi.Status
-	Devices  []httpapi.Device
-	Jobs     []jobs.Job
-	Managers []trust.Manager
-	Targets  []trust.Target
-	Keys     []httpapi.KeyInfo
-	Pending  []pairing.Request
-	Selected int
-	Detail   bool
+	Client        *httpapi.Client
+	Status        httpapi.Status
+	Devices       []httpapi.Device
+	Jobs          []jobs.Job
+	Managers      []trust.Manager
+	Targets       []trust.Target
+	Keys          []httpapi.KeyInfo
+	Pending       []pairing.Request
+	Registrations map[string]RegistrationState
+	Selected      int
+	Detail        bool
 }
 
 func NewModel(client *httpapi.Client) *Model {
-	return &Model{Client: client, Selected: -1}
+	return &Model{
+		Client:        client,
+		Registrations: make(map[string]RegistrationState),
+		Selected:      -1,
+	}
+}
+
+func (m *Model) Registration(id string) RegistrationState {
+	if m.Registrations == nil {
+		return RegistrationState{}
+	}
+	return m.Registrations[id]
+}
+
+func (m *Model) SetRegistration(id string, record registration.Record, err error) {
+	if m.Registrations == nil {
+		m.Registrations = make(map[string]RegistrationState)
+	}
+	state := RegistrationState{Record: record, Loaded: true}
+	if err != nil {
+		state.Err = err.Error()
+	}
+	m.Registrations[id] = state
+}
+
+func (m *Model) InvalidateRegistration(id string) {
+	if m.Registrations != nil {
+		delete(m.Registrations, id)
+	}
 }
 
 type Snapshot struct {

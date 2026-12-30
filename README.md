@@ -280,6 +280,22 @@ panel when the device advertises nix-web-gui. The button opens
 `http://<targetip>:<targetport>` in the user's browser through `xdg-open`, with
 `gio open` as a fallback.
 
+## nix-settings-gui remote settings
+
+The GTK client shows an `Open remote settings` button in the selected-device
+status panel. The button is available only when `nix-settings-gui` is installed
+locally and the selected device has a readable registration with a repository
+and branch. When unavailable it is disabled and its tooltip lists every missing
+requirement.
+
+Activating it prepares `~/repos/remote/<hostname>-<shortID>` from the selected
+device's registration: it clones when absent, fast-forward pulls when the origin
+URL and branch match, and replaces the checkout when the URL or branch differs.
+It then starts `nix-settings-gui --remote <path>`. Remote settings windows open
+that checkout in remote mode, use `nix-settings-gui`'s `Save & pre-build` action
+for `nixos-rebuild build --flake`, and leave the normal nix-settings-gui flake
+path unchanged.
+
 ## Documentation
 
 - [Design](docs/design.md)
