@@ -417,7 +417,11 @@ func (a *App) rescan() {
 		defer cancel()
 		count, err := a.client.ScanDiscovery(ctx)
 		glib.IdleAdd(func() {
+			for _, device := range a.model.Devices {
+				a.model.InvalidateRegistration(device.ID)
+			}
 			a.refresh()
+			a.refreshStatus()
 			if err != nil {
 				a.setError(err)
 				return
@@ -584,6 +588,7 @@ func (a *App) refreshStatus() {
 		field(a.statusBox, "Last seen", formatTimestamp(device.LastSeen), "")
 		field(a.statusBox, "Job", fallback(device.Job, "-"), "")
 		a.loadRegistration(device)
+		a.appendFlakeStatus(device)
 		a.appendRemoteSettingsButton(device)
 		if url, ok := webGUIURL(device); ok {
 			field(a.statusBox, "nix-web-gui", url, "nc-mono")
@@ -766,7 +771,7 @@ func (a *App) loadRegistration(device httpapi.Device) {
 		info, err := a.client.Target(ctx, device.ID)
 		glib.IdleAdd(func() bool {
 			delete(a.registrationPending, device.ID)
-			a.model.SetRegistration(device.ID, info.Registration, err)
+			a.model.SetTarget(device.ID, info, err)
 			if selected, ok := a.model.SelectedDevice(); ok && selected.ID == device.ID {
 				a.refreshStatus()
 				a.updateActions()
@@ -774,6 +779,25 @@ func (a *App) loadRegistration(device httpapi.Device) {
 			return false
 		})
 	}()
+}
+
+func (a *App) appendFlakeStatus(device httpapi.Device) {
+	if !device.Self && !device.Managed {
+		return
+	}
+	section(a.statusBox, "Flake")
+	state := a.model.Registration(device.ID)
+	if !state.Loaded && state.Err == "" {
+		muted(a.statusBox, "Loading...")
+		return
+	}
+	if state.Err != "" {
+		muted(a.statusBox, "Unavailable: "+httpapi.CleanError(state.Err))
+		return
+	}
+	for _, row := range flakeStatusRows(state) {
+		field(a.statusBox, row[0], row[1], "")
+	}
 }
 
 func (a *App) appendRemoteSettingsButton(device httpapi.Device) {
@@ -1018,7 +1042,9 @@ func (a *App) publish() {
 		if err != nil {
 			return err
 		}
+		a.model.InvalidateRegistration(a.model.Status.ID)
 		a.refresh()
+		a.refreshStatus()
 		a.setMessage("job " + job)
 		return nil
 	})
@@ -1166,7 +1192,9 @@ func (a *App) reset() {
 			a.setError(err)
 			return
 		}
+		a.model.InvalidateRegistration(a.model.Status.ID)
 		a.refresh()
+		a.refreshStatus()
 		a.setMessage("registration reset to no-commit")
 	})
 }

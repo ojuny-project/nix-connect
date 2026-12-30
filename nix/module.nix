@@ -7,6 +7,7 @@ let
     repository = cfg.registration.repository;
     branch = cfg.registration.branch;
     branchAuto = cfg.registration.branch == "";
+    localPath = cfg.registration.localPath;
     host = cfg.registration.host;
     installMode = "pushed";
     updatesAllowed = true;
@@ -216,6 +217,12 @@ in
         type = lib.types.str;
         default = "";
         description = "Branch for self-registration. Empty resolves the checked-out branch of a local repository at runtime.";
+      };
+
+      localPath = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        description = "Path of the local flake checkout on this device. Empty derives it from the repository or the account home.";
       };
 
       host = lib.mkOption {

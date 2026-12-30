@@ -19,6 +19,7 @@ import (
 
 type RegistrationState struct {
 	Record registration.Record
+	Flake  httpapi.FlakeStatus
 	Err    string
 	Loaded bool
 }
@@ -57,6 +58,17 @@ func (m *Model) SetRegistration(id string, record registration.Record, err error
 		m.Registrations = make(map[string]RegistrationState)
 	}
 	state := RegistrationState{Record: record, Loaded: true}
+	if err != nil {
+		state.Err = err.Error()
+	}
+	m.Registrations[id] = state
+}
+
+func (m *Model) SetTarget(id string, info httpapi.TargetInfo, err error) {
+	if m.Registrations == nil {
+		m.Registrations = make(map[string]RegistrationState)
+	}
+	state := RegistrationState{Record: info.Registration, Flake: info.Flake, Loaded: true}
 	if err != nil {
 		state.Err = err.Error()
 	}
@@ -370,4 +382,31 @@ func registrationSummary(text string, value string) string {
 		return fmt.Sprintf("%s: -", text)
 	}
 	return fmt.Sprintf("%s: %s", text, value)
+}
+
+func flakeStatusRows(state RegistrationState) [][2]string {
+	status := state.Flake
+	record := state.Record
+	repository := status.RegisteredURL
+	if repository == "" {
+		repository = record.Repository
+	}
+	branch := status.RegisteredBranch
+	if branch == "" {
+		branch = record.Branch
+	}
+	registered := fallback(repository, "-")
+	if repository != "" && branch != "" {
+		registered = repository + " " + branch
+	}
+	upstream := fallback(status.UpstreamURL, "-")
+	if status.UpstreamURL != "" && status.UpstreamBranch != "" {
+		upstream = status.UpstreamURL + " " + status.UpstreamBranch
+	}
+	return [][2]string{
+		{"Registered", registered},
+		{"Local", fallback(status.LocalPath, "-")},
+		{"Upstream", upstream},
+		{"Compare", status.ComparisonText()},
+	}
 }

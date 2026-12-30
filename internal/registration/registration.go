@@ -18,6 +18,7 @@ type Record struct {
 	Repository     string    `json:"repository"`
 	Branch         string    `json:"branch"`
 	BranchAuto     bool      `json:"branchAuto,omitempty"`
+	LocalPath      string    `json:"localPath,omitempty"`
 	Host           string    `json:"host"`
 	InstallMode    Mode      `json:"installMode"`
 	UpdatesAllowed bool      `json:"updatesAllowed"`

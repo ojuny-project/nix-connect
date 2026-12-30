@@ -267,6 +267,24 @@ Device self-registration with `services.nix-connect.registration.branch = ""`
 resolves the checked-out branch of the local repository at runtime. Set an
 explicit branch to pin it instead.
 
+## Managed flake status
+
+Managed devices report the registered flake URL and branch, the local flake
+checkout path, the local checkout's upstream URL and branch, and the
+ahead/behind comparison between the local checkout and the registered branch.
+When the two histories share no commit, the comparison reports `non-related`.
+
+`nixconnect flake <device>` prints the fields as text; `--json` prints the
+status object. The TUI device detail view and the GUI selected-device panel show
+the same information. The comparison reads the local checkout and fetches the
+two revisions into a temporary git repository, so it does not modify the
+checkout.
+
+The target local path is recorded by Ojuny and generic installs and by publish.
+Existing registrations fall back to the path in a local-path repository or
+`/home/<account>/repos/nix-flake`. `services.nix-connect.registration.localPath`
+seeds an explicit path on first start.
+
 ## nix-web-gui
 
 When the nix-connect NixOS module is evaluated with `services.nix-web-gui`

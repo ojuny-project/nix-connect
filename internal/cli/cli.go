@@ -62,6 +62,8 @@ func Run(args []string) error {
 		return cancel(ctx, client, arguments)
 	case "branches":
 		return branches(ctx, client, arguments)
+	case "flake":
+		return flake(ctx, client, arguments)
 	case "register":
 		return register(ctx, client, arguments)
 	case "unregister":
@@ -107,6 +109,7 @@ Commands:
   confirm <job>                   confirm a pending deployment
   cancel <job>                    cancel a job
   branches --flake URL            list the remote branches of a flake
+  flake <device> [--json]         show the registered flake, local flake and comparison
   register <device> --flake URL   register a flake on a device
   unregister <device>             remove a device registration
   deploy <device> --flake URL     install or deploy a different flake
@@ -295,6 +298,36 @@ func branches(ctx context.Context, client *httpapi.Client, args []string) error 
 	for _, branch := range info.Branches {
 		fmt.Println(branch)
 	}
+	return nil
+}
+
+func flake(ctx context.Context, client *httpapi.Client, args []string) error {
+	set := flag.NewFlagSet("flake", flag.ContinueOnError)
+	asJSON := set.Bool("json", false, "print raw flake status JSON")
+	id, err := parseDeviceCommand(set, args, "flake")
+	if err != nil {
+		return err
+	}
+	info, err := client.Target(ctx, id)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(info.Flake)
+	}
+	status := info.Flake
+	registered := fallbackText(status.RegisteredURL, "-")
+	if status.RegisteredBranch != "" {
+		registered += " " + status.RegisteredBranch
+	}
+	upstream := fallbackText(status.UpstreamURL, "-")
+	if status.UpstreamBranch != "" {
+		upstream += " " + status.UpstreamBranch
+	}
+	fmt.Println("registered:", registered)
+	fmt.Println("local:", fallbackText(status.LocalPath, "-"))
+	fmt.Println("upstream:", upstream)
+	fmt.Println("compare:", status.ComparisonText())
 	return nil
 }
 

@@ -333,6 +333,7 @@ func (s *Service) runOjunyInstall(ctx context.Context, jobID string, request htt
 	// system sees under /nix/store and what the registration must record.
 	installedSystemPath := systemPath
 	s.Store.Registration.Apply(request.Repository, request.Branch, hostname, true, "", installedSystemPath)
+	s.Store.Registration.LocalPath = filepath.Join("/home", username, clonePath)
 	if err := s.Store.SaveRegistration(); err != nil {
 		return err
 	}

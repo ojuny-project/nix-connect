@@ -33,6 +33,8 @@ type model struct {
 	err         error
 	cursor      int
 	detail      bool
+	detailInfo  *httpapi.TargetInfo
+	detailID    string
 	form        *form
 	message     string
 	trustView   bool
@@ -752,6 +754,20 @@ func (m model) selected() (httpapi.Device, bool) {
 	return m.devices[m.cursor], true
 }
 
+func (m model) reloadDetail() (model, tea.Cmd) {
+	m.detailInfo = nil
+	m.detailID = ""
+	if !m.detail || m.client == nil {
+		return m, nil
+	}
+	device, ok := m.selected()
+	if !ok || (!device.Managed && !device.Self) {
+		return m, nil
+	}
+	m.detailID = device.ID
+	return m, loadTarget(m.client, device.ID)
+}
+
 // selectedTargets returns the marked devices in list order, or the cursor device.
 func (m model) selectedTargets() []httpapi.Device {
 	if len(m.marked) > 0 {
@@ -833,8 +849,14 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case targetMsg:
 		m.err = message.err
 		m.message = ""
-		if message.err == nil && m.form != nil && m.form.deviceID == message.deviceID {
-			m.form.applyTarget(message.info)
+		if message.err == nil {
+			if m.form != nil && m.form.deviceID == message.deviceID {
+				m.form.applyTarget(message.info)
+			}
+			if m.detail && m.detailID == message.deviceID {
+				info := message.info
+				m.detailInfo = &info
+			}
 		}
 	case actionMsg:
 		if message.err != nil {
@@ -850,6 +872,15 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if message.message != "" {
 			m.message = message.message
+		}
+		if m.detail {
+			device, ok := m.selected()
+			m.detailInfo = nil
+			m.detailID = ""
+			if ok && (device.Managed || device.Self) && m.client != nil {
+				m.detailID = device.ID
+				return m, tea.Batch(load(m.client), loadTarget(m.client, device.ID))
+			}
 		}
 		return m, load(m.client)
 	}
@@ -941,14 +972,17 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.cursor > 0 {
 			m.cursor--
 		}
+		return m.reloadDetail()
 	case "down", "j":
 		m.confirm = ""
 		if m.cursor < len(m.devices)-1 {
 			m.cursor++
 		}
+		return m.reloadDetail()
 	case "enter", "i":
 		m.confirm = ""
 		m.detail = !m.detail
+		return m.reloadDetail()
 	case "d":
 		m.confirm = ""
 		device, ok := m.selected()

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/ojuny-project/nix-connect/internal/errtext"
@@ -131,10 +132,51 @@ type Disk struct {
 	Children    []Disk   `json:"children,omitempty"`
 }
 
+const (
+	FlakeRelated       = "related"
+	FlakeNonRelated    = "non-related"
+	FlakeUnavailable   = "unavailable"
+	FlakeNotRegistered = "not-registered"
+)
+
+type FlakeStatus struct {
+	RegisteredURL      string `json:"registeredUrl,omitempty"`
+	RegisteredBranch   string `json:"registeredBranch,omitempty"`
+	RegisteredRevision string `json:"registeredRevision,omitempty"`
+	LocalPath          string `json:"localPath,omitempty"`
+	LocalBranch        string `json:"localBranch,omitempty"`
+	UpstreamURL        string `json:"upstreamUrl,omitempty"`
+	UpstreamBranch     string `json:"upstreamBranch,omitempty"`
+	LocalRevision      string `json:"localRevision,omitempty"`
+	Ahead              int    `json:"ahead"`
+	Behind             int    `json:"behind"`
+	Comparison         string `json:"comparison,omitempty"`
+	Error              string `json:"error,omitempty"`
+}
+
+func (f FlakeStatus) ComparisonText() string {
+	switch f.Comparison {
+	case FlakeRelated:
+		return fmt.Sprintf("ahead %d, behind %d", f.Ahead, f.Behind)
+	case FlakeNonRelated:
+		return "non-related"
+	case FlakeNotRegistered:
+		return "not registered"
+	case FlakeUnavailable:
+		if f.Error != "" {
+			return "unavailable: " + f.Error
+		}
+		return "unavailable"
+	default:
+		return "-"
+	}
+}
+
 type TargetInfo struct {
 	Registration registration.Record `json:"registration"`
 	Firmware     string              `json:"firmware"`
 	Disks        []Disk              `json:"disks"`
+	Flake        FlakeStatus         `json:"flake"`
 }
 
 type PairRequest struct {

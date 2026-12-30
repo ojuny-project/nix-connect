@@ -79,6 +79,8 @@ produces.
 - Public repositories only.
 - git runs as the invoking user with that user's normal environment. nix-connect
   does not manage, store or inspect credentials.
+- Local flake status reads the checkout and compares revisions in a temporary git
+  repository. It does not modify the user's checkout.
 
 ### 4.3 Target provisioning
 
@@ -215,6 +217,7 @@ GUI launches a terminal emulator with the same parameters.
 - `ncon status`
 - `ncon devices`
 - `ncon info <device>`
+- `ncon flake <device> [--json]`
 - `ncon ssh [-c CMD] <device>`
 - `ncon jobs [--json]`, `ncon job [--error] <job>`
 - `ncon confirm <job>`, `ncon cancel <job>`
@@ -276,6 +279,13 @@ public info payload. When a selected device advertises nix-web-gui, the status
 panel shows an `Open nix-web-gui` button that opens
 `http://<targetip>:<targetport>` in the user's browser through `xdg-open`, with
 `gio open` as a fallback.
+
+The status panel shows a `Flake` section for the selected managed or self
+device. It shows the registered flake URL and branch, the local flake path, the
+local checkout's upstream URL and branch, and the ahead/behind comparison with
+the registered branch. When the registered and local histories share no commit,
+the comparison reads `non-related`. The section refreshes on rescan and after
+mutating actions.
 
 The status panel also shows an `Open remote settings` button for the selected
 device. It is enabled only when `nix-settings-gui` is installed locally and the
@@ -467,6 +477,7 @@ what the device is managed as. Fields:
 
 - repository URL
 - branch
+- local flake checkout path
 - `nixosConfigurations` host attribute
 - `installMode`: `pushed` or `no-commit`
 - `updatesAllowed`: boolean
@@ -652,6 +663,15 @@ requires one.
 - `GET /v1/iso/source`
 - `POST /v1/iso/deploytarget`
 - `POST /v1/publish`
+
+`GET /v1/devices/{id}/target` includes `flake`: the registered repository and
+branch, local flake path, local branch, upstream URL and branch, local and
+registered revisions, ahead/behind counts, and the comparison state
+(`related`, `non-related`, `unavailable` or `not-registered`). The local path
+comes from the registration when present, then a local-path repository, then
+`/home/<account>/repos/nix-flake`. The comparison fetches the local HEAD and the
+registered branch into a temporary git repository and checks for a merge base;
+no shared commit produces `non-related`.
 
 `POST /v1/devices/{id}/ssh` returns connection parameters and a short-lived agent
 socket path. It does not proxy the session.
@@ -1151,6 +1171,8 @@ The recipient then runs publish to link their own remote.
 - one-time-secret key sharing, seal and open, and the single-use rule
 - key selection, non-destructive rotation, re-deploy and panic
 - registration transitions, including no-commit and publish
+- local flake status, including ahead/behind, non-related history, missing local
+  flake, unregistered devices and local path fallback
 - consent gate: NOPASSWD detection, wheel check, PAM failure and rate limiting
 - job state machine, interruption on restart and log redaction
 - confirmation endpoint validation: paired admin, canary, deadline and replay
@@ -1243,9 +1265,10 @@ NixOS module options:
   file on first start
 - `adminAuthorizedKeyFile`, default `${stateDir}/admin_authorized_keys`, the file
   the daemon rewrites and sshd reads
-- `registration.repository`, `registration.branch`, `registration.host`, which
-  seed `registration.json` on first start; an empty branch resolves the
-  checked-out branch of a local repository at runtime
+- `registration.repository`, `registration.branch`, `registration.localPath`,
+  `registration.host`, which seed `registration.json` on first start; an empty
+  branch resolves the checked-out branch of a local repository at runtime, and
+  an empty local path derives the checkout path
 - `magicRollback.enable`, default `true`
 - `magicRollback.mode`, default `automatic`
 - `magicRollback.automaticTimeout`, default 60 seconds

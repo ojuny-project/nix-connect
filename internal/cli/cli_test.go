@@ -65,8 +65,24 @@ func (f *fakeService) SSH(context.Context, string) (httpapi.SSHInfo, error) {
 	return httpapi.SSHInfo{Host: "10.0.0.2", User: "harness", Port: 22}, nil
 }
 
-func (f *fakeService) Target(context.Context, string) (httpapi.TargetInfo, error) {
-	return httpapi.TargetInfo{Firmware: "efi"}, nil
+func (f *fakeService) Target(_ context.Context, id string) (httpapi.TargetInfo, error) {
+	if id == "missing" {
+		return httpapi.TargetInfo{}, errors.New("unknown device")
+	}
+	return httpapi.TargetInfo{
+		Firmware: "efi",
+		Flake: httpapi.FlakeStatus{
+			RegisteredURL:    "https://example.invalid/flake",
+			RegisteredBranch: "main",
+			LocalPath:        "/home/alice/repos/nix-flake",
+			LocalBranch:      "main",
+			UpstreamURL:      "https://example.invalid/flake",
+			UpstreamBranch:   "main",
+			Ahead:            2,
+			Behind:           1,
+			Comparison:       httpapi.FlakeRelated,
+		},
+	}, nil
 }
 
 func (f *fakeService) Jobs(context.Context) []jobs.Job {
@@ -380,6 +396,34 @@ func TestRunPairAndKey(t *testing.T) {
 	}
 	if output, err := runCLI(t, socket, "key", "bogus"); err == nil {
 		t.Fatalf("invalid key command was accepted: %q", output)
+	}
+}
+
+func TestRunFlakeCommand(t *testing.T) {
+	socket, _, _ := startServer(t)
+	output, err := runCLI(t, socket, "flake", "peer")
+	if err != nil {
+		t.Fatalf("flake: %q %v", output, err)
+	}
+	for _, expected := range []string{
+		"registered: https://example.invalid/flake main",
+		"local: /home/alice/repos/nix-flake",
+		"upstream: https://example.invalid/flake main",
+		"compare: ahead 2, behind 1",
+	} {
+		if !strings.Contains(output, expected) {
+			t.Fatalf("flake output is missing %q:\n%s", expected, output)
+		}
+	}
+	output, err = runCLI(t, socket, "flake", "peer", "--json")
+	if err != nil || !strings.Contains(output, `"ahead": 2`) || !strings.Contains(output, `"comparison": "related"`) {
+		t.Fatalf("flake json: %q %v", output, err)
+	}
+	if _, err := runCLI(t, socket, "flake"); err == nil {
+		t.Fatal("flake without a device was accepted")
+	}
+	if _, err := runCLI(t, socket, "flake", "missing"); err == nil {
+		t.Fatal("flake for an unknown device was accepted")
 	}
 }
 

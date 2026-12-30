@@ -132,6 +132,9 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 		return fmt.Errorf("service: install did not write an installed system to %s: %w", root, err)
 	}
 	s.Store.Registration.Apply(request.Repository, request.Branch, request.Host, true, "", closure)
+	if targetURL != request.Repository {
+		s.Store.Registration.LocalPath = filepath.Join("/home", account, targetClonePath(request.ClonePath))
+	}
 	if err := s.Store.SaveRegistration(); err != nil {
 		return err
 	}
@@ -337,6 +340,7 @@ func (s *Service) RunPublish(ctx context.Context, jobID string, request httpapi.
 	record.Repository = request.RemoteURL
 	record.Branch = branch
 	record.BranchAuto = false
+	record.LocalPath = directory
 	record.EnableUpdates()
 	s.Store.Registration = record
 	if err := s.Store.SaveRegistration(); err != nil {

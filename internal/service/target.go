@@ -52,6 +52,7 @@ func (s *Service) Target(ctx context.Context, id string) (httpapi.TargetInfo, er
 		Registration: record,
 		Firmware:     firmware,
 		Disks:        disks,
+		Flake:        s.flakeStatus(ctx, record),
 	}, nil
 }
 

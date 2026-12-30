@@ -217,6 +217,64 @@ func TestRegistrationCacheState(t *testing.T) {
 	}
 }
 
+func TestFlakeStatusRows(t *testing.T) {
+	state := RegistrationState{
+		Loaded: true,
+		Record: registration.Record{Repository: "path:/repo", Branch: "device"},
+		Flake: httpapi.FlakeStatus{
+			RegisteredURL:    "https://example.invalid/flake",
+			RegisteredBranch: "main",
+			LocalPath:        "/home/alice/repos/nix-flake",
+			UpstreamURL:      "https://example.invalid/template",
+			UpstreamBranch:   "main",
+			Ahead:            2,
+			Behind:           3,
+			Comparison:       httpapi.FlakeRelated,
+		},
+	}
+	rows := flakeStatusRows(state)
+	joined := ""
+	for _, row := range rows {
+		joined += row[0] + "=" + row[1] + "\n"
+	}
+	for _, expected := range []string{
+		"Registered=https://example.invalid/flake main",
+		"Local=/home/alice/repos/nix-flake",
+		"Upstream=https://example.invalid/template main",
+		"Compare=ahead 2, behind 3",
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("flake status rows are missing %q:\n%s", expected, joined)
+		}
+	}
+	state.Flake.Comparison = httpapi.FlakeNonRelated
+	rows = flakeStatusRows(state)
+	if rows[3][1] != "non-related" {
+		t.Fatalf("unexpected non-related row: %+v", rows)
+	}
+}
+
+func TestSetTargetCachesFlakeStatus(t *testing.T) {
+	value := NewModel(nil)
+	info := httpapi.TargetInfo{
+		Registration: registration.Record{Repository: "https://example.invalid/flake", Branch: "main"},
+		Flake: httpapi.FlakeStatus{
+			LocalPath:  "/home/alice/repos/nix-flake",
+			Ahead:      1,
+			Comparison: httpapi.FlakeRelated,
+		},
+	}
+	value.SetTarget("peer", info, nil)
+	state := value.Registration("peer")
+	if !state.Loaded || state.Flake.LocalPath != info.Flake.LocalPath || state.Record.Repository != info.Registration.Repository {
+		t.Fatalf("target state was not cached: %+v", state)
+	}
+	value.InvalidateRegistration("peer")
+	if state = value.Registration("peer"); state.Loaded || state.Flake.LocalPath != "" {
+		t.Fatalf("target state was not invalidated: %+v", state)
+	}
+}
+
 func TestISOOutputPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

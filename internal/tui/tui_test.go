@@ -57,6 +57,59 @@ func TestViewShowsDetails(t *testing.T) {
 	}
 }
 
+func TestViewShowsFlakeStatusInDetail(t *testing.T) {
+	value := sampleModel()
+	value.width = 200
+	value.cursor = 0
+	value.detail = true
+	value.detailID = "self-fingerprint"
+	value.detailInfo = &httpapi.TargetInfo{Flake: httpapi.FlakeStatus{
+		RegisteredURL:    "https://example.invalid/flake",
+		RegisteredBranch: "main",
+		LocalPath:        "/home/alice/repos/nix-flake",
+		UpstreamURL:      "https://example.invalid/template",
+		UpstreamBranch:   "main",
+		Ahead:            3,
+		Behind:           1,
+		Comparison:       httpapi.FlakeRelated,
+	}}
+	view := value.View()
+	for _, expected := range []string{
+		"Flake",
+		"https://example.invalid/flake",
+		"https://example.invalid/template",
+		"/home/alice/repos/nix-flake",
+		"ahead 3, behind 1",
+	} {
+		if !strings.Contains(view, expected) {
+			t.Fatalf("flake details are missing %q:\n%s", expected, view)
+		}
+	}
+}
+
+func TestTargetMessageStoresDetailFlakeStatus(t *testing.T) {
+	value := sampleModel()
+	value.cursor = 0
+	value.detail = true
+	value.detailID = "self-fingerprint"
+	updated, _ := value.Update(targetMsg{
+		deviceID: "self-fingerprint",
+		info: httpapi.TargetInfo{Flake: httpapi.FlakeStatus{
+			RegisteredURL:    "https://example.invalid/flake",
+			RegisteredBranch: "main",
+			LocalPath:        "/home/alice/repos/nix-flake",
+			Comparison:       httpapi.FlakeNonRelated,
+		}},
+	})
+	value = updated.(model)
+	if value.detailInfo == nil {
+		t.Fatal("target message did not store the detail info")
+	}
+	if view := value.View(); !strings.Contains(view, "non-related") {
+		t.Fatalf("non-related message is missing:\n%s", view)
+	}
+}
+
 // INVENTORY: tui.5.4
 func TestUpdateMovesCursor(t *testing.T) {
 	value := sampleModel()

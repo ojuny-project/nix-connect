@@ -252,6 +252,27 @@ func (m model) statusPanel(width int) string {
 		if !device.LastSeen.IsZero() {
 			body.WriteString(field("Last seen", device.LastSeen.Format("2006-01-02 15:04")))
 		}
+		if device.Managed || device.Self {
+			body.WriteString("\n")
+			body.WriteString(tableHeaderStyle.Render("Flake"))
+			body.WriteString("\n")
+			if m.detailInfo == nil || m.detailID != device.ID {
+				text := "Loading..."
+				if m.err != nil {
+					text = "Unavailable: " + httpapi.CleanError(m.err.Error())
+				}
+				body.WriteString(dimStyle.Render(truncate(text, inner-2)))
+				body.WriteString("\n")
+			} else {
+				flake := m.detailInfo.Flake
+				body.WriteString(field("Registered", truncate(fallback(flake.RegisteredURL, "-"), inner-12)))
+				body.WriteString(field("Reg. branch", truncate(fallback(flake.RegisteredBranch, "-"), inner-12)))
+				body.WriteString(field("Local", truncate(fallback(flake.LocalPath, "-"), inner-12)))
+				body.WriteString(field("Upstream", truncate(fallback(flake.UpstreamURL, "-"), inner-12)))
+				body.WriteString(field("Upstream br", truncate(fallback(flake.UpstreamBranch, "-"), inner-12)))
+				body.WriteString(field("Compare", truncate(flake.ComparisonText(), inner-12)))
+			}
+		}
 		body.WriteString("\n")
 		body.WriteString(tableHeaderStyle.Render("Activity"))
 		body.WriteString("\n")

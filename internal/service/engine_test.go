@@ -279,6 +279,9 @@ func TestRunLiveDeployUsesTheTemplateInstallerWithoutDisko(t *testing.T) {
 	if finished.State != jobs.StateSucceeded {
 		t.Fatalf("unexpected job state %q: %s", finished.State, finished.Error)
 	}
+	if store.Registration.LocalPath != "/home/alice/repos/nix-flake" {
+		t.Fatalf("unexpected local flake path %q", store.Registration.LocalPath)
+	}
 	joined := strings.Join(runner.calls, "\n")
 	source := filepath.Join(store.JobDir(job.ID), "source")
 	for _, expected := range []string{
@@ -643,7 +646,8 @@ func TestRunPublishUpdatesTheRegistration(t *testing.T) {
 	}
 	if store.Registration.Repository != "https://example.invalid/new" ||
 		store.Registration.InstallMode != registration.ModePushed ||
-		!store.Registration.UpdatesAllowed {
+		!store.Registration.UpdatesAllowed ||
+		store.Registration.LocalPath != root {
 		t.Fatalf("publish did not update the registration: %+v", store.Registration)
 	}
 	found := false

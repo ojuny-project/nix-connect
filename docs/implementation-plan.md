@@ -561,6 +561,36 @@ Tests cover remote checkout path naming, availability and tooltip text, clone,
 fast-forward pull, URL and branch replacement, `path:` repositories, CLI parsing,
 remote window keying, no config-path writes, and the pre-build command.
 
+## Managed flake status
+
+The registration record carries `localPath`. Live installs record
+`/home/<user>/<clone-path>` after staging the prepared tree, and publish records
+the checkout it pushes from. The module option
+`services.nix-connect.registration.localPath` seeds the field on first start.
+When it is empty, the target falls back to a local repository path in the
+registration or `/home/<account>/repos/nix-flake`.
+
+`GET /v1/devices/{id}/target` returns `flake` with the registered repository and
+branch, the local checkout path, the local branch, the branch's upstream remote
+URL and branch (falling back to `origin` and the checked-out branch), the local
+and registered revisions, ahead and behind counts, and a comparison state:
+`related`, `non-related`, `unavailable` or `not-registered`. The comparison runs
+`git ls-remote` for the registered branch, fetches the local HEAD and the
+registered branch into a temporary bare repository, checks for a merge base and
+uses `rev-list --left-right --count`. No merge base returns `non-related`. The
+temporary repository means the user's checkout is never modified, and status
+reads pass `safe.directory` because the daemon can run as root.
+
+`nixconnect flake <device>` prints the fields as text or JSON with `--json`.
+The TUI detail view loads and renders the same section for managed and self
+devices. The GUI extends the cached registration state with the flake status,
+renders it in the selected-device panel, and invalidates the cache on rescan and
+mutating actions.
+
+Tests cover ahead, behind, diverged and non-related histories, missing local
+checkouts, unregistered devices, local path and account home fallbacks, target
+wiring, CLI text and JSON output, TUI detail rendering and GUI status rows.
+
 ## Test implementation results
 
 Automated Go tests now cover identity, info, discovery, registry, state,

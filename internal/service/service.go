@@ -241,6 +241,7 @@ func (s *Service) Register(ctx context.Context, id string, request httpapi.Regis
 		port = s.Store.Config.SSHPort
 	}
 	record := stateRegistration(request.Repository, request.Branch, request.Host, user, port, account)
+	record.LocalPath = s.Store.Registration.LocalPath
 	s.Store.Registration = record
 	s.Store.Registration.EnableUpdates()
 	return s.Store.SaveRegistration()
