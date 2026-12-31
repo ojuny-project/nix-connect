@@ -1,7 +1,8 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, options, ... }:
 let
   cfg = config.services.nix-connect;
   packages = import ./packages.nix { inherit pkgs; };
+  sunshineServiceEnabled = (options ? services.sunshine) && config.services.sunshine.enable;
 
   registrationRecord = lib.optionalAttrs (cfg.registration.repository != "") {
     repository = cfg.registration.repository;
@@ -315,16 +316,11 @@ in
 
     boot.kernelModules = lib.mkIf cfg.serverClient.enable [ "wireguard" ];
 
-    assertions = lib.mkIf cfg.remote.enable [
-      {
-        assertion = !(options ? services.sunshine) || !config.services.sunshine.enable;
-        message = "services.nix-connect.remote.enable and services.sunshine.enable are mutually exclusive. Disable services.sunshine (or the Moonlight and Sunshine patch host switch).";
-      }
-    ];
-
     hardware.uinput.enable = lib.mkIf cfg.remote.enable true;
 
-    services.udev.packages = lib.mkIf cfg.remote.enable [ pkgs.sunshine ];
+    services.udev.packages = lib.mkIf cfg.remote.enable (
+      lib.optional (!sunshineServiceEnabled) pkgs.sunshine
+    );
 
     users.groups.uinput.members = lib.mkIf cfg.remote.enable (
       lib.unique (
@@ -418,12 +414,14 @@ in
     environment.systemPackages =
       lib.optional cfg.cli.enable cfg.cliPackage
       ++ lib.optional cfg.gui.enable cfg.guiPackage
-      ++ lib.optionals cfg.remote.enable [
-        packages.nixconnect-session
-        pkgs.sunshine
-        pkgs.wl-clipboard
-        pkgs.xclip
-      ]
+      ++ lib.optionals cfg.remote.enable (
+        [
+          packages.nixconnect-session
+          pkgs.wl-clipboard
+          pkgs.xclip
+        ]
+        ++ lib.optional (!sunshineServiceEnabled) pkgs.sunshine
+      )
       ++ lib.optionals cfg.serverClient.enable [
         pkgs.iproute2
         pkgs.wireguard-tools
