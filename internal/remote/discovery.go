@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -203,6 +204,35 @@ func DiscoverWithFallback(ctx context.Context, run Command, account string) Disc
 		return fallback
 	}
 	return discovery
+}
+
+// DisplayOutputs returns the connected and enabled DRM connector names.
+func DisplayOutputs(drmRoot string) []string {
+	matches, err := filepath.Glob(filepath.Join(drmRoot, "card*-*/status"))
+	if err != nil {
+		return nil
+	}
+	result := make([]string, 0, len(matches))
+	for _, statusPath := range matches {
+		raw, err := os.ReadFile(statusPath)
+		if err != nil || strings.TrimSpace(string(raw)) != "connected" {
+			continue
+		}
+		enabled, err := os.ReadFile(strings.TrimSuffix(statusPath, "/status") + "/enabled")
+		if err != nil || strings.TrimSpace(string(enabled)) != "enabled" {
+			continue
+		}
+		base := filepath.Base(filepath.Dir(statusPath))
+		connector := base
+		if index := strings.Index(base, "-"); index >= 0 && strings.HasPrefix(base, "card") {
+			connector = base[index+1:]
+		}
+		if connector != "" {
+			result = append(result, connector)
+		}
+	}
+	sort.Strings(result)
+	return result
 }
 
 // DisplayPresent reports whether any DRM connector is connected and enabled.

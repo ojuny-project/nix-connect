@@ -101,6 +101,7 @@ func run() error {
 		remoteHelper     = flag.String("remote-helper", "", "path to nixconnect-session")
 		remoteSunshine   = flag.String("remote-sunshine", "", "path to the Sunshine capability wrapper")
 		remoteMoonlight  = flag.String("remote-moonlight", "", "path to Moonlight")
+		remoteChooser    = flag.String("remote-chooser", "", "path to wlr-chooser for multi-output selection")
 		serverMode       = flag.Bool("server-mode", false, "enable server mode on this node")
 		vpnClient        = flag.Bool("vpn-client", false, "auto-join a discovered nix-connect server VPN")
 		vpnSocket        = flag.String("vpn-socket", "", "local nixconnect-vpn socket")
@@ -256,6 +257,7 @@ func run() error {
 		RemoteHelper:    *remoteHelper,
 		RemoteSunshine:  *remoteSunshine,
 		RemoteMoonlight: *remoteMoonlight,
+		RemoteChooser:   *remoteChooser,
 	}
 	core.DeployFunc = core.RunDeploy
 	core.UpdateFunc = core.RunUpdate

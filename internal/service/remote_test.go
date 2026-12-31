@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,14 +14,20 @@ import (
 // INVENTORY: remote.service.1
 func TestRemoteRequiresModuleEnable(t *testing.T) {
 	service, _ := newTestService(t)
-	if _, err := service.RemoteIn(context.Background(), "device", remote.Request{SessionID: "s1", Pin: "1234"}); err == nil {
-		t.Fatal("remote in succeeded while disabled")
+	if _, err := service.RemoteIn(localContext(), service.Store.Identity.Fingerprint(), remote.Request{SessionID: "s1", Pin: "1234"}); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("incoming remote in accepted while disabled: %v", err)
 	}
-	if _, err := service.Cast(context.Background(), "device", remote.CastRequest{SessionID: "s1", Pin: "1234", Host: "10.0.0.1"}); err == nil {
-		t.Fatal("cast succeeded while disabled")
+	if _, err := service.Cast(localContext(), service.Store.Identity.Fingerprint(), remote.CastRequest{SessionID: "s1", Pin: "1234", Host: "10.0.0.1"}); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("incoming cast accepted while disabled: %v", err)
+	}
+	if _, err := service.RemoteIn(localContext(), "missing", remote.Request{SessionID: "s1", Pin: "1234"}); err == nil || !strings.Contains(err.Error(), "unknown device") {
+		t.Fatalf("outbound remote in was blocked by the local toggle: %v", err)
+	}
+	if _, err := service.Cast(localContext(), "missing", remote.CastRequest{SessionID: "s1", Pin: "1234", Host: "10.0.0.1"}); err == nil || !strings.Contains(err.Error(), "unknown device") {
+		t.Fatalf("outbound cast was blocked by the local toggle: %v", err)
 	}
 	if _, err := service.LocalClipboardGet(context.Background()); err == nil {
-		t.Fatal("clipboard succeeded while disabled")
+		t.Fatal("clipboard succeeded without a local caller")
 	}
 }
 

@@ -118,6 +118,13 @@ func (s *Service) remoteMoonlight() string {
 	return "moonlight"
 }
 
+func (s *Service) remoteChooser() string {
+	if s.RemoteChooser != "" {
+		return s.RemoteChooser
+	}
+	return "wlr-chooser"
+}
+
 func (s *Service) resetRemoteSession(ctx context.Context) {
 	s.sessionMutex.Lock()
 	active := s.activeSession
@@ -593,6 +600,7 @@ func (s *Service) startRemoteServer(ctx context.Context, request remote.Request,
 		"--bind-address", bindAddress,
 		"--capture", s.Store.Config.Remote.Capture,
 		"--output", s.Store.Config.Remote.Output,
+		"--chooser", s.remoteChooser(),
 		"--idle-timeout", strconv.Itoa(s.Store.Config.Remote.IdleTimeout),
 		"--sunshine-bin", s.remoteSunshine(),
 	}, request.Pin, true)
@@ -633,6 +641,7 @@ func (s *Service) startRemoteServerForCast(ctx context.Context, request remote.C
 		"--bind-address", bindAddress,
 		"--capture", s.Store.Config.Remote.Capture,
 		"--output", s.Store.Config.Remote.Output,
+		"--chooser", s.remoteChooser(),
 		"--idle-timeout", strconv.Itoa(s.Store.Config.Remote.IdleTimeout),
 		"--sunshine-bin", s.remoteSunshine(),
 	}, request.Pin, true)

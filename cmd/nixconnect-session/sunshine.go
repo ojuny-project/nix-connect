@@ -41,6 +41,7 @@ func runSunshine(args []string) error {
 	bindAddress := set.String("bind-address", "", "local bind address")
 	capture := set.String("capture", "kms", "Sunshine capture backend")
 	output := set.String("output", "", "Sunshine output name")
+	chooser := set.String("chooser", "wlr-chooser", "output chooser for multi-output hosts")
 	idleSeconds := set.Int("idle-timeout", remote.DefaultIdle, "idle timeout in seconds")
 	stateDir := set.String("state-dir", "", "persistent Sunshine state directory")
 	sunshineBin := set.String("sunshine-bin", "nixconnect-sunshine", "Sunshine binary or capability wrapper")
@@ -73,17 +74,6 @@ func runSunshine(args []string) error {
 		return err
 	}
 	defer os.RemoveAll(configDir)
-	configPath := filepath.Join(configDir, "sunshine.conf")
-	if err := writeSunshineConfig(configPath, configDir, *stateDir, *bindAddress, *capture, *output); err != nil {
-		return err
-	}
-	if err := writeSunshineApps(filepath.Join(configDir, "apps.json")); err != nil {
-		return err
-	}
-	if err := ensureCredentials(*sunshineBin, configPath, credentials); err != nil {
-		return err
-	}
-
 	state := &sunshineState{}
 	clipboardEnv := sessionEnvironment()
 	server, err := startSocket(*socketPath, func(request remote.SocketRequest) remote.SocketResponse {
@@ -138,6 +128,21 @@ func runSunshine(args []string) error {
 		<-done
 		cancel()
 	}()
+
+	selectedOutput, err := resolveSunshineOutput(ctx, *output, *chooser, "/sys/class/drm")
+	if err != nil {
+		return err
+	}
+	configPath := filepath.Join(configDir, "sunshine.conf")
+	if err := writeSunshineConfig(configPath, configDir, *stateDir, *bindAddress, *capture, selectedOutput); err != nil {
+		return err
+	}
+	if err := writeSunshineApps(filepath.Join(configDir, "apps.json")); err != nil {
+		return err
+	}
+	if err := ensureCredentials(*sunshineBin, configPath, credentials); err != nil {
+		return err
+	}
 
 	command := exec.CommandContext(ctx, *sunshineBin, configPath)
 	command.Env = os.Environ()

@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,10 +26,10 @@ func runMoonlight(args []string) error {
 	app := set.String("app", remote.DefaultApp, "Moonlight app name")
 	moonlightBin := set.String("moonlight-bin", "moonlight", "Moonlight binary")
 	pinTimeout := set.Int("pin-timeout", 30, "time to wait for a pairing pin")
+	hostTimeout := set.Int("host-timeout", 180, "seconds to wait for Sunshine to start")
 	if err := set.Parse(args); err != nil {
 		return err
 	}
-	_ = port
 	if *host == "" {
 		return errors.New("moonlight: --host is required")
 	}
@@ -72,6 +75,7 @@ func runMoonlight(args []string) error {
 	}()
 
 	paired := moonlightPaired(ctx, *moonlightBin, *host)
+	pin := ""
 	if !paired {
 		select {
 		case <-pinReady:
@@ -81,8 +85,16 @@ func runMoonlight(args []string) error {
 			return nil
 		}
 		pinMutex.Lock()
-		pin := pinValue
+		pin = pinValue
 		pinMutex.Unlock()
+	}
+	if err := waitForSunshine(ctx, *host, *port, time.Duration(*hostTimeout)*time.Second); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	if !paired {
 		if err := moonlightPair(ctx, *moonlightBin, *host, pin); err != nil {
 			return err
 		}
@@ -116,6 +128,26 @@ func moonlightPaired(ctx context.Context, binary, host string) bool {
 	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	return exec.CommandContext(checkCtx, binary, "list", host).Run() == nil
+}
+
+func waitForSunshine(ctx context.Context, host string, port int, timeout time.Duration) error {
+	address := net.JoinHostPort(host, strconv.Itoa(port))
+	deadline := time.Now().Add(timeout)
+	for {
+		connection, err := net.DialTimeout("tcp", address, time.Second)
+		if err == nil {
+			connection.Close()
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("moonlight: Sunshine did not start on %s", address)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 func moonlightPair(ctx context.Context, binary, host, pin string) error {

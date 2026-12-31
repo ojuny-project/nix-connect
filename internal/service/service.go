@@ -68,6 +68,7 @@ type Service struct {
 	RemoteHelper    string
 	RemoteSunshine  string
 	RemoteMoonlight string
+	RemoteChooser   string
 
 	DeployFunc  func(ctx context.Context, jobID, targetID string, request httpapi.DeployRequest) error
 	UpdateFunc  func(ctx context.Context, jobID, targetID string, request httpapi.UpdateRequest) error

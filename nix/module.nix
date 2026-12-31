@@ -37,6 +37,7 @@ let
     "--remote-helper" "${packages.nixconnect-session}/bin/nixconnect-session"
     "--remote-sunshine" "${config.security.wrapperDir}/nixconnect-sunshine"
     "--remote-moonlight" "${pkgs.moonlight-qt}/bin/moonlight"
+    "--remote-chooser" "${pkgs.wlr-utils}/bin/wlr-chooser"
   ];
 
   serverConfig = if cfg ? server then cfg.server else { };
@@ -276,7 +277,7 @@ in
       output = lib.mkOption {
         type = lib.types.str;
         default = "";
-        description = "Sunshine output name. Empty uses Sunshine's automatic selection.";
+        description = "Optional Sunshine output name. Empty selects the only connected output automatically and opens wlr-chooser when multiple outputs are connected.";
       };
     };
 
