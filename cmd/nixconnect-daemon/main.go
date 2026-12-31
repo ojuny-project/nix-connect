@@ -94,6 +94,7 @@ func run() error {
 		authorizedKeys   = flag.String("authorized-keys-file", "", "file sshd reads for accepted management keys")
 		remoteEnabled    = flag.Bool("remote", false, "enable remote sessions with Sunshine and Moonlight")
 		remoteClipboard  = flag.Bool("remote-clipboard", true, "enable remote clipboard sync")
+		remoteAutoAccept = flag.Bool("remote-auto-accept-cast", false, "accept cast requests without a local prompt")
 		remoteIdle       = flag.Int("remote-idle-timeout", 120, "remote session idle timeout in seconds")
 		remoteCapture    = flag.String("remote-capture", "kms", "Sunshine capture backend")
 		remoteOutput     = flag.String("remote-output", "", "Sunshine output name")
@@ -166,6 +167,7 @@ func run() error {
 	config.Discovery.Workers = *discoveryWorkers
 	config.Remote.Enable = *remoteEnabled
 	config.Remote.Clipboard = *remoteClipboard
+	config.Remote.AutoAcceptCast = *remoteAutoAccept
 	if *remoteIdle > 0 {
 		config.Remote.IdleTimeout = *remoteIdle
 	}

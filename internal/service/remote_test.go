@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/remote"
@@ -38,6 +40,58 @@ func TestRemoteValidatesRequestBeforeDeviceLookup(t *testing.T) {
 	}
 	if _, err := service.Cast(context.Background(), "missing", remote.CastRequest{SessionID: "good", Pin: "1234", Host: "10.0.0.1", Port: 1234}); err == nil {
 		t.Fatal("non-standard port accepted")
+	}
+}
+
+func TestCastApprovalQueueAndDeny(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Remote.Enable = true
+	ctx := httpapi.WithPeer(context.Background(), "local")
+	service.activeSession = &activeRemoteSession{
+		Session: remote.Session{SessionID: "s1", Role: remote.RoleClient, State: remote.StateAwaitingApproval},
+		PeerID:  "manager1", Peer: "192.168.2.10", PeerName: "laptop",
+		ApprovalID: "approval1", Expires: time.Now().Add(time.Minute),
+		CastRequest: &remote.CastRequest{SessionID: "s1", Pin: "1234", Host: "192.168.2.10", App: "Desktop"},
+	}
+	pending := service.PendingCasts(ctx)
+	if len(pending) != 1 || pending[0].PeerName != "laptop" || pending[0].ID != "approval1" {
+		t.Fatalf("unexpected pending casts %+v", pending)
+	}
+	if err := service.CastDecision(ctx, httpapi.CastDecisionRequest{ID: "wrong", Allow: true}); err == nil {
+		t.Fatal("wrong approval id accepted")
+	}
+	if err := service.CastDecision(ctx, httpapi.CastDecisionRequest{ID: "approval1", Allow: false}); err != nil {
+		t.Fatal(err)
+	}
+	if len(service.PendingCasts(ctx)) != 0 || service.activeSession != nil {
+		t.Fatal("denied cast was not cleared")
+	}
+}
+
+func TestRemoteInfoReportsConditionsAndSession(t *testing.T) {
+	service, store := newTestService(t)
+	store.Config.Remote.Enable = true
+	info := service.remoteInfo(context.Background())
+	if !info.Enabled {
+		t.Fatal("remote info disabled")
+	}
+	socket := t.TempDir() + "/session.sock"
+	if err := os.WriteFile(socket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service.activeSession = &activeRemoteSession{
+		Session: remote.Session{SessionID: "s1", Role: remote.RoleServer, State: remote.StateConnected, Connected: true},
+		Socket:  socket,
+		Server:  true,
+	}
+	info = service.remoteInfo(context.Background())
+	if !info.SessionActive || !info.SunshineRunning || info.SessionRole != remote.RoleServer || info.SessionState != remote.StateConnected {
+		t.Fatalf("unexpected session info %+v", info)
+	}
+	service.activeSession.Server = false
+	info = service.remoteInfo(context.Background())
+	if info.SunshineRunning {
+		t.Fatal("Moonlight session reported as Sunshine")
 	}
 }
 

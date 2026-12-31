@@ -359,6 +359,30 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
+	mux.HandleFunc("GET /v1/remote/cast/pending", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(CastApprovalService)
+		if !ok {
+			writeJSON(w, http.StatusOK, []PendingCast{})
+			return
+		}
+		writeJSON(w, http.StatusOK, service.PendingCasts(r.Context()))
+	})
+	mux.HandleFunc("POST /v1/remote/cast/decision", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(CastApprovalService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: cast approval is not available"))
+			return
+		}
+		var request CastDecisionRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		if err := service.CastDecision(r.Context(), request); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("GET /v1/devices/{id}/target", func(w http.ResponseWriter, r *http.Request) {
 		info, err := s.service.Target(r.Context(), r.PathValue("id"))
 		if err != nil {

@@ -32,6 +32,7 @@ let
       [
         "--remote=true"
         "--remote-clipboard=${lib.boolToString cfg.remote.clipboard}"
+        "--remote-auto-accept-cast=${lib.boolToString cfg.remote.autoAcceptCast}"
         "--remote-idle-timeout" (toString cfg.remote.idleTimeout)
         "--remote-capture" cfg.remote.capture
         "--remote-output" cfg.remote.output
@@ -251,6 +252,12 @@ in
         type = lib.types.bool;
         default = true;
         description = "Enable UTF-8 text clipboard sync for remote-in sessions.";
+      };
+
+      autoAcceptCast = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Accept incoming cast requests without a local approval prompt. Enable by default on console devices.";
       };
 
       idleTimeout = lib.mkOption {

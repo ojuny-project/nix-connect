@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,6 +48,8 @@ type App struct {
 	remoteSession       *remote.Session
 	remoteDevice        string
 	remoteClipboard     string
+	castPromptID        string
+	castPromptOpen      bool
 }
 
 func Run(client *httpapi.Client) error {
@@ -315,16 +318,18 @@ func (a *App) buildActions() gtk.Widgetter {
 		{"publish", "send-to-symbolic", "_Publish", "Publish this device to a new remote (Ctrl+P)", a.publish},
 		{"push", "go-up-symbolic", "Push _changes", "Push the selected device's local flake commits to its configured upstream (Ctrl+E)", a.push},
 	}))
-	groups.Append(a.actionGroup("Connect", []actionEntry{
+	groups.Append(a.actionGroup("Keys", []actionEntry{
 		{"pair", "emblem-synchronizing-symbolic", "P_air", "Pair a device as its manager (Ctrl+A)", a.pair},
 		{"share", "dialog-password-symbolic", "Share _key", "Start a push share of the selected management key", a.share},
 		{"receive", "document-save-symbolic", "Recei_ve key", "Import a shared management key", a.receive},
+		{"keys", "dialog-password-symbolic", "_Keys", "Manage the management keys held here (Ctrl+K)", a.openKeys},
+		{"trust", "security-high-symbolic", "_Trust", "Review pending pairings, manager keys and targets (Ctrl+T)", a.openTrust},
+	}))
+	groups.Append(a.actionGroup("Connect", []actionEntry{
 		{"ssh", "utilities-terminal-symbolic", "_SSH", "Open an SSH session to the selected devices (Ctrl+S)", a.ssh},
 		{"remotein", "video-display-symbolic", "Remote _in", "Remote into the selected device with Sunshine and Moonlight", a.remoteIn},
 		{"cast", "video-display-symbolic", "_Cast to", "Cast this desktop to the selected receiver with Sunshine and Moonlight", a.cast},
 		{"remotestop", "process-stop-symbolic", "Remote sto_p", "Stop the active remote session", a.remoteStop},
-		{"keys", "dialog-password-symbolic", "_Keys", "Manage the management keys held here (Ctrl+K)", a.openKeys},
-		{"trust", "security-high-symbolic", "_Trust", "Review pending pairings, manager keys and targets (Ctrl+T)", a.openTrust},
 	}))
 	groups.Append(a.actionGroup("System", []actionEntry{
 		{"jobs", "view-list-symbolic", "_Jobs", "Show jobs, phases and confirmation deadlines (Ctrl+J)", a.openJobs},
@@ -415,6 +420,7 @@ func (a *App) refresh() {
 			}
 			a.refreshHeader()
 			a.updateActions()
+			a.checkCastPrompt()
 			signature := a.model.Signature()
 			if signature == a.lastSignature {
 				if len(changed) > 0 {
@@ -609,6 +615,7 @@ func (a *App) refreshStatus() {
 		field(a.statusBox, "Job", fallback(device.Job, "-"), "")
 		a.loadRegistration(device)
 		a.appendFlakeStatus(device)
+		a.appendRemoteCapabilities(device)
 		if a.remoteSession != nil {
 			section(a.statusBox, "Remote session")
 			field(a.statusBox, "State", fallback(a.remoteSession.State, "-"), "")
@@ -1049,32 +1056,165 @@ func (a *App) update() {
 	})
 }
 
+func (a *App) checkCastPrompt() {
+	if a.castPromptOpen {
+		return
+	}
+	if len(a.model.PendingCasts) == 0 {
+		a.castPromptID = ""
+		return
+	}
+	pending := a.model.PendingCasts[0]
+	if pending.ID == a.castPromptID {
+		return
+	}
+	a.castPromptID = pending.ID
+	a.castPromptOpen = true
+	name := pending.PeerName
+	if name == "" {
+		name = fallback(pending.PeerAddress, "a paired device")
+	}
+	a.choiceDialog("Cast request", "Allow "+name+" to cast its screen to this device?", "Allow", "Deny",
+		func() { a.decideCast(pending.ID, true) },
+		func() { a.decideCast(pending.ID, false) })
+}
+
+func (a *App) decideCast(id string, allow bool) {
+	a.castPromptOpen = false
+	ctx, cancel := a.withTimeout(15)
+	defer cancel()
+	if err := a.client.CastDecision(ctx, httpapi.CastDecisionRequest{ID: id, Allow: allow}); err != nil {
+		a.setError(err)
+	}
+	a.refresh()
+}
+
+func (a *App) appendRemoteCapabilities(device httpapi.Device) {
+	state := a.model.Registration(device.ID)
+	section(a.statusBox, "Remote sessions")
+	if !state.Loaded {
+		if device.Remote {
+			field(a.statusBox, "Capability", "enabled", "")
+		} else {
+			field(a.statusBox, "Capability", "disabled", "")
+		}
+		muted(a.statusBox, "Loading remote conditions...")
+		return
+	}
+	info := state.Remote
+	if !info.Enabled {
+		field(a.statusBox, "Remote", "disabled", "")
+		return
+	}
+	field(a.statusBox, "Remote control", yesNo(info.Control), "")
+	if !info.Control && info.ControlReason != "" {
+		field(a.statusBox, "Control reason", info.ControlReason, "nc-muted")
+	}
+	field(a.statusBox, "Accept cast", yesNo(info.Cast), "")
+	if !info.Cast && info.CastReason != "" {
+		field(a.statusBox, "Cast reason", info.CastReason, "nc-muted")
+	}
+	field(a.statusBox, "Display", yesNo(info.Display), "")
+	field(a.statusBox, "Graphical session", yesNo(info.Graphical), "")
+	if info.SessionActive {
+		field(a.statusBox, "Session", fallback(info.SessionState, "active")+" ("+fallback(info.SessionRole, "-")+")", "")
+		field(a.statusBox, "Sunshine", yesNo(info.SunshineRunning), "")
+	} else {
+		field(a.statusBox, "Session", "idle", "")
+		field(a.statusBox, "Sunshine", "stopped", "")
+	}
+}
+
+func yesNo(value bool) string {
+	if value {
+		return "yes"
+	}
+	return "no"
+}
+
 func (a *App) register() {
 	device, ok := a.selectedDevice()
 	if !ok {
 		return
 	}
 	repository, branch, host, account := registrationDefaults(device, a.model.Status)
-	a.formDialog("Register", "Point the selected devices at a flake, branch and host.", []formField{
+	if strings.TrimSpace(repository) == "" {
+		a.showRegisterDialog(repository, branch, host, account, nil, errors.New("the flake URL is required"))
+		return
+	}
+	go func() {
+		ctx, cancel := a.withTimeout(60)
+		defer cancel()
+		info, err := a.client.InspectFlake(ctx, httpapi.FlakeInspectRequest{Repository: repository, Branch: branch})
+		glib.IdleAdd(func() bool {
+			var hosts []string
+			if err == nil {
+				hosts = info.Hosts
+			}
+			a.showRegisterDialog(repository, branch, host, account, hosts, err)
+			return false
+		})
+	}()
+}
+
+func (a *App) showRegisterDialog(repository, branch, host, account string, hosts []string, inspectErr error) {
+	fields := []formField{
 		{"Flake URL", repository, false, true, "Git URL of the flake, or path:/home/den/repos/nix-flake for a local Ojuny flake."},
 		{"Branch", branch, false, true, "Git branch to evaluate."},
-		{"Hostname", host, false, true, "nixosConfigurations.<hostname> in the flake."},
-		{"Account", account, false, false, "Login account on the target."},
-		{"Password", "", true, false, "Sudo password for that account. Leave empty when it has passwordless sudo."},
-	}, func(values []string) error {
+	}
+	choices := map[int][]string{}
+	hostIndex := -1
+	hostValue := host
+	description := "Point the selected devices at a flake, branch and host."
+	switch len(hosts) {
+	case 1:
+		hostValue = hosts[0]
+		description = "Point the selected devices at a flake and branch. The flake exposes one host: " + hosts[0] + "."
+	case 0:
+		if inspectErr != nil {
+			description = "Point the selected devices at a flake, branch and host. Host detection did not complete: " + httpapi.CleanError(inspectErr.Error())
+		}
+		hostIndex = len(fields)
+		fields = append(fields, formField{"Hostname", host, false, true, "nixosConfigurations.<hostname> in the flake."})
+	default:
+		hostIndex = len(fields)
+		if !containsString(hosts, host) {
+			hostValue = hosts[0]
+		}
+		fields = append(fields, formField{"Hostname", hostValue, false, true, "nixosConfigurations.<hostname> in the flake."})
+		choices[hostIndex] = hosts
+	}
+	accountIndex := len(fields)
+	fields = append(fields, formField{"Account", account, false, false, "Login account on the target."})
+	passwordIndex := len(fields)
+	fields = append(fields, formField{"Password", "", true, false, "Sudo password for that account. Leave empty when it has passwordless sudo."})
+	a.formDialogChoices("Register", description, fields, choices, func(values []string) error {
+		selectedHost := hostValue
+		if hostIndex >= 0 {
+			selectedHost = values[hostIndex]
+		}
 		a.forEachSelected(func(device httpapi.Device) error {
 			ctx, cancel := a.withTimeout(30)
 			defer cancel()
 			return a.client.Register(ctx, device.ID, httpapi.RegisterRequest{
 				Repository: values[0],
 				Branch:     values[1],
-				Host:       values[2],
-				Account:    values[3],
-				Password:   values[4],
+				Host:       selectedHost,
+				Account:    values[accountIndex],
+				Password:   values[passwordIndex],
 			})
 		}, "registration accepted")
 		return nil
 	})
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) unregister() {

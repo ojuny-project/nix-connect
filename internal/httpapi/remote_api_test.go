@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,9 +13,19 @@ import (
 
 type remoteFakeService struct {
 	*fakeService
-	session   remote.Session
-	clipboard remote.Clipboard
-	stopped   bool
+	session    remote.Session
+	clipboard  remote.Clipboard
+	stopped    bool
+	castQueue  []PendingCast
+	castChoice *CastDecisionRequest
+}
+
+func (s *remoteFakeService) PendingCasts(context.Context) []PendingCast {
+	return s.castQueue
+}
+func (s *remoteFakeService) CastDecision(_ context.Context, request CastDecisionRequest) error {
+	s.castChoice = &request
+	return nil
 }
 
 func (s *remoteFakeService) RemoteIn(context.Context, string, remote.Request) (remote.Session, error) {
@@ -88,6 +99,15 @@ func TestRemoteAPIEndpoints(t *testing.T) {
 	recorder = apiRequest(t, handler, http.MethodPost, "/v1/remote/clipboard", `{"text":"world"}`)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("local clipboard set %d %s", recorder.Code, recorder.Body.String())
+	}
+	service.castQueue = []PendingCast{{ID: "approval1", SessionID: "session1", PeerName: "laptop"}}
+	recorder = apiRequest(t, handler, http.MethodGet, "/v1/remote/cast/pending", "")
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "approval1") {
+		t.Fatalf("pending casts %d %s", recorder.Code, recorder.Body.String())
+	}
+	recorder = apiRequest(t, handler, http.MethodPost, "/v1/remote/cast/decision", `{"id":"approval1","allow":true}`)
+	if recorder.Code != http.StatusOK || service.castChoice == nil || !service.castChoice.Allow {
+		t.Fatalf("cast decision %d %s", recorder.Code, recorder.Body.String())
 	}
 }
 

@@ -215,6 +215,16 @@ func (c *Client) LocalClipboardSet(ctx context.Context, request remote.Clipboard
 	return c.do(ctx, http.MethodPost, "/v1/remote/clipboard", request, nil)
 }
 
+func (c *Client) PendingCasts(ctx context.Context) ([]PendingCast, error) {
+	var result []PendingCast
+	err := c.do(ctx, http.MethodGet, "/v1/remote/cast/pending", nil, &result)
+	return result, err
+}
+
+func (c *Client) CastDecision(ctx context.Context, request CastDecisionRequest) error {
+	return c.do(ctx, http.MethodPost, "/v1/remote/cast/decision", request, nil)
+}
+
 func (c *Client) RedeployKeys(ctx context.Context, id string, request RedeployRequest) error {
 	return c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/keys", request, nil)
 }

@@ -39,6 +39,12 @@ func errorPreview(message string) string {
 }
 
 func (a *App) formDialog(title, description string, fields []formField, submit func([]string) error) {
+	a.formDialogChoices(title, description, fields, nil, submit)
+}
+
+// formDialogChoices is formDialog with optional dropdown choices per field.
+// A field with choices renders a dropdown instead of an entry.
+func (a *App) formDialogChoices(title, description string, fields []formField, choices map[int][]string, submit func([]string) error) {
 	dialog := gtk.NewDialog()
 	dialog.SetTitle(title)
 	dialog.SetTransientFor(&a.window.Window)
@@ -58,23 +64,42 @@ func (a *App) formDialog(title, description string, fields []formField, submit f
 		content.Append(label)
 	}
 
-	entries := make([]*gtk.Entry, len(fields))
+	getters := make([]func() string, len(fields))
+	var lastEntry *gtk.Entry
 	for index, field := range fields {
 		box := gtk.NewBox(gtk.OrientationVertical, 3)
 		label := gtk.NewLabel(field.label)
 		label.AddCSSClass("nc-field-label")
 		label.SetXAlign(0)
 		box.Append(label)
-		entry := gtk.NewEntry()
-		entry.SetHExpand(true)
-		entry.SetTooltipText(field.label)
-		if field.password {
-			entry.SetVisibility(false)
+		if options := choices[index]; len(options) > 0 {
+			dropdown := gtk.NewDropDownFromStrings(options)
+			dropdown.SetHExpand(true)
+			dropdown.SetTooltipText(field.label)
+			selected := 0
+			for optionIndex, option := range options {
+				if option == field.defaultValue {
+					selected = optionIndex
+					break
+				}
+			}
+			dropdown.SetSelected(uint(selected))
+			box.Append(dropdown)
+			getters[index] = func() string { return dropdownValue(dropdown) }
+		} else {
+			entry := gtk.NewEntry()
+			entry.SetHExpand(true)
+			entry.SetTooltipText(field.label)
+			if field.password {
+				entry.SetVisibility(false)
+			}
+			if field.defaultValue != "" {
+				entry.Buffer().SetText(field.defaultValue, -1)
+			}
+			box.Append(entry)
+			getters[index] = func() string { return entry.Buffer().Text() }
+			lastEntry = entry
 		}
-		if field.defaultValue != "" {
-			entry.Buffer().SetText(field.defaultValue, -1)
-		}
-		box.Append(entry)
 		if field.hint != "" {
 			hint := gtk.NewLabel(field.hint)
 			hint.AddCSSClass("nc-muted")
@@ -83,7 +108,6 @@ func (a *App) formDialog(title, description string, fields []formField, submit f
 			box.Append(hint)
 		}
 		content.Append(box)
-		entries[index] = entry
 	}
 
 	errorLabel := gtk.NewLabel("")
@@ -98,9 +122,9 @@ func (a *App) formDialog(title, description string, fields []formField, submit f
 			dialog.Close()
 			return
 		}
-		values := make([]string, len(entries))
-		for index, entry := range entries {
-			values[index] = entry.Buffer().Text()
+		values := make([]string, len(fields))
+		for index := range fields {
+			values[index] = getters[index]()
 		}
 		for index, field := range fields {
 			if field.required && valueEmpty(values[index]) {
@@ -117,8 +141,8 @@ func (a *App) formDialog(title, description string, fields []formField, submit f
 		dialog.Close()
 	})
 
-	if len(entries) > 0 {
-		entries[len(entries)-1].ConnectActivate(func() {
+	if lastEntry != nil {
+		lastEntry.ConnectActivate(func() {
 			dialog.Response(int(gtk.ResponseOK))
 		})
 	}
@@ -132,6 +156,30 @@ func valueEmpty(value string) bool {
 		}
 	}
 	return true
+}
+
+func (a *App) choiceDialog(title, text, allowLabel, denyLabel string, onAllow, onDeny func()) {
+	dialog := gtk.NewDialog()
+	dialog.SetTitle(title)
+	dialog.SetTransientFor(&a.window.Window)
+	dialog.SetModal(true)
+	dialog.AddButton(denyLabel, int(gtk.ResponseCancel))
+	dialog.AddButton(allowLabel, int(gtk.ResponseOK))
+	label := gtk.NewLabel(text)
+	label.SetXAlign(0)
+	label.SetWrap(true)
+	label.SetWrapMode(pango.WrapWordChar)
+	label.SetMaxWidthChars(64)
+	dialog.ContentArea().Append(label)
+	dialog.ConnectResponse(func(response int) {
+		dialog.Close()
+		if response == int(gtk.ResponseOK) {
+			onAllow()
+			return
+		}
+		onDeny()
+	})
+	dialog.Present()
 }
 
 func (a *App) confirmDialog(title, text string, action func()) {

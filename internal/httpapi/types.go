@@ -191,11 +191,27 @@ func (f FlakeStatus) ComparisonText() string {
 	}
 }
 
+type RemoteInfo struct {
+	Enabled          bool   `json:"enabled"`
+	Control          bool   `json:"control"`
+	ControlReason    string `json:"controlReason,omitempty"`
+	Cast             bool   `json:"cast"`
+	CastReason       string `json:"castReason,omitempty"`
+	Display          bool   `json:"display"`
+	Graphical        bool   `json:"graphical"`
+	SessionActive    bool   `json:"sessionActive"`
+	SessionRole      string `json:"sessionRole,omitempty"`
+	SessionState     string `json:"sessionState,omitempty"`
+	SessionConnected bool   `json:"sessionConnected,omitempty"`
+	SunshineRunning  bool   `json:"sunshineRunning"`
+}
+
 type TargetInfo struct {
 	Registration registration.Record `json:"registration"`
 	Firmware     string              `json:"firmware"`
 	Disks        []Disk              `json:"disks"`
 	Flake        FlakeStatus         `json:"flake"`
+	Remote       RemoteInfo          `json:"remote"`
 }
 
 type PairRequest struct {
@@ -291,6 +307,27 @@ type PublishRequest struct {
 type ManagementSignature struct {
 	Key       string `json:"key"`
 	Signature string `json:"signature"`
+}
+
+type PendingCast struct {
+	ID          string    `json:"id"`
+	SessionID   string    `json:"sessionId"`
+	PeerID      string    `json:"peerId,omitempty"`
+	PeerName    string    `json:"peerName,omitempty"`
+	PeerAddress string    `json:"peerAddress,omitempty"`
+	Host        string    `json:"host,omitempty"`
+	App         string    `json:"app,omitempty"`
+	Expires     time.Time `json:"expires,omitempty"`
+}
+
+type CastDecisionRequest struct {
+	ID    string `json:"id"`
+	Allow bool   `json:"allow"`
+}
+
+type CastApprovalService interface {
+	PendingCasts(ctx context.Context) []PendingCast
+	CastDecision(ctx context.Context, request CastDecisionRequest) error
 }
 
 type RemoteService interface {

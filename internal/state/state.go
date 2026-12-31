@@ -60,11 +60,12 @@ type MagicRollbackConfig struct {
 }
 
 type RemoteConfig struct {
-	Enable      bool   `json:"enable"`
-	Clipboard   bool   `json:"clipboard"`
-	IdleTimeout int    `json:"idleTimeout"`
-	Capture     string `json:"capture"`
-	Output      string `json:"output"`
+	Enable         bool   `json:"enable"`
+	Clipboard      bool   `json:"clipboard"`
+	AutoAcceptCast bool   `json:"autoAcceptCast"`
+	IdleTimeout    int    `json:"idleTimeout"`
+	Capture        string `json:"capture"`
+	Output         string `json:"output"`
 }
 
 type ServerModeConfig struct {

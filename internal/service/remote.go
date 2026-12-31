@@ -19,18 +19,22 @@ import (
 )
 
 type activeRemoteSession struct {
-	Session    remote.Session
-	Unit       string
-	Socket     string
-	SocketDir  string
-	Account    string
-	UID        int
-	PeerID     string
-	Peer       string
-	Server     bool
-	Firewall   *netfw.Manager
-	Local      bool
-	StopRemote bool
+	Session      remote.Session
+	Unit         string
+	Socket       string
+	SocketDir    string
+	Account      string
+	UID          int
+	PeerID       string
+	Peer         string
+	Server       bool
+	Firewall     *netfw.Manager
+	Local        bool
+	StopRemote   bool
+	CastRequest  *remote.CastRequest
+	PeerName     string
+	ApprovalID   string
+	Expires      time.Time
 }
 
 func randomHex(bytes int) (string, error) {
@@ -52,6 +56,45 @@ func randomPin() (string, error) {
 
 func (s *Service) remoteConfig() bool {
 	return s.Store.Config.Remote.Enable
+}
+
+func (s *Service) remoteInfo(ctx context.Context) httpapi.RemoteInfo {
+	info := httpapi.RemoteInfo{Enabled: s.remoteConfig()}
+	if !info.Enabled {
+		return info
+	}
+	discovery := remote.DiscoverWithFallback(ctx, remote.ExecCommand, s.Store.Config.Account)
+	info.Display = discovery.HasDisplay
+	info.Graphical = discovery.Graphical
+	if err := discovery.ValidateServer(); err != nil {
+		info.ControlReason = err.Error()
+	} else {
+		info.Control = true
+	}
+	if err := discovery.ValidateReceiver(); err != nil {
+		info.CastReason = err.Error()
+	} else {
+		info.Cast = true
+	}
+	s.sessionMutex.Lock()
+	active := s.activeSession
+	s.sessionMutex.Unlock()
+	if active != nil && active.Session.Active() {
+		running := true
+		if active.Socket != "" {
+			if _, err := os.Stat(active.Socket); err != nil {
+				running = false
+			}
+		}
+		if running {
+			info.SessionActive = true
+			info.SessionRole = active.Session.Role
+			info.SessionState = active.Session.State
+			info.SessionConnected = active.Session.Connected
+			info.SunshineRunning = active.Server
+		}
+	}
+	return info
 }
 
 func (s *Service) remoteHelper() string {
@@ -161,7 +204,46 @@ func (s *Service) RemoteIn(ctx context.Context, id string, request remote.Reques
 	s.sessionMutex.Lock()
 	s.activeSession = local
 	s.sessionMutex.Unlock()
+	go s.watchActiveSession(context.Background(), local, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = client.RemoteStop(ctx, id)
+	})
 	return local.Session, nil
+}
+
+func (s *Service) watchActiveSession(ctx context.Context, active *activeRemoteSession, onEnd func()) {
+	if active == nil || active.Socket == "" {
+		return
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.sessionMutex.Lock()
+			current := s.activeSession
+			s.sessionMutex.Unlock()
+			if current != active {
+				return
+			}
+			if _, err := os.Stat(active.Socket); err == nil {
+				continue
+			}
+			s.sessionMutex.Lock()
+			if s.activeSession == active {
+				s.activeSession = nil
+			}
+			s.sessionMutex.Unlock()
+			s.stopRemoteSession(ctx, active)
+			if onEnd != nil {
+				onEnd()
+			}
+			return
+		}
+	}
 }
 
 func (s *Service) Cast(ctx context.Context, id string, request remote.CastRequest) (remote.Session, error) {
@@ -194,20 +276,66 @@ func (s *Service) Cast(ctx context.Context, id string, request remote.CastReques
 		return remote.Session{}, err
 	}
 	if id == s.Store.Identity.Fingerprint() {
-		local, err := s.startLocalMoonlight(ctx, remote.Request{SessionID: request.SessionID, Pin: request.Pin},
-			request.Host, request.App, "", request.Host)
+		if s.Store.Config.Remote.AutoAcceptCast {
+			local, err := s.startLocalMoonlight(ctx, remote.Request{SessionID: request.SessionID, Pin: request.Pin},
+				request.Host, request.App, "", request.Host)
+			if err != nil {
+				return remote.Session{}, err
+			}
+			s.sessionMutex.Lock()
+			if s.activeSession != nil && s.activeSession.Session.SessionID != local.Session.SessionID {
+				s.sessionMutex.Unlock()
+				s.stopRemoteSession(ctx, local)
+				return remote.Session{}, errors.New("service: a remote session is already active")
+			}
+			s.activeSession = local
+			s.sessionMutex.Unlock()
+			go s.watchActiveSession(context.Background(), local, nil)
+			return local.Session, nil
+		}
+		discovery := remote.DiscoverWithFallback(ctx, remote.ExecCommand, s.Store.Config.Account)
+		if err := discovery.ValidateReceiver(); err != nil {
+			return remote.Session{}, err
+		}
+		peerID := httpapi.Manager(ctx)
+		if peerID == "" {
+			peerID = httpapi.Peer(ctx)
+		}
+		peerAddress := httpapi.PeerAddress(ctx)
+		approvalID, err := randomHex(8)
 		if err != nil {
 			return remote.Session{}, err
 		}
+		session := remote.Session{
+			SessionID:   request.SessionID,
+			Role:        remote.RoleClient,
+			State:       remote.StateAwaitingApproval,
+			Account:     discovery.Account,
+			PeerID:      peerID,
+			PeerAddress: peerAddress,
+			Port:        remote.BasePort,
+			App:         request.App,
+			StartedAt:   time.Now().UTC(),
+		}
+		active := &activeRemoteSession{
+			Session:     session,
+			Account:     discovery.Account,
+			PeerID:      peerID,
+			Peer:        peerAddress,
+			CastRequest: &request,
+			PeerName:    s.peerDisplayName(peerID, peerAddress),
+			ApprovalID:  approvalID,
+			Expires:     time.Now().Add(60 * time.Second),
+		}
 		s.sessionMutex.Lock()
-		if s.activeSession != nil && s.activeSession.Session.SessionID != local.Session.SessionID {
+		if s.activeSession != nil {
 			s.sessionMutex.Unlock()
-			s.stopRemoteSession(ctx, local)
 			return remote.Session{}, errors.New("service: a remote session is already active")
 		}
-		s.activeSession = local
+		s.activeSession = active
 		s.sessionMutex.Unlock()
-		return local.Session, nil
+		go s.expireCastApproval(active)
+		return session, nil
 	}
 	resolved, ok := s.resolveEndpoint(id)
 	if !ok {
@@ -245,6 +373,113 @@ func (s *Service) Cast(ctx context.Context, id string, request remote.CastReques
 	return server.Session, nil
 }
 
+func (s *Service) peerDisplayName(peerID, peerAddress string) string {
+	if peer, ok := s.Registry.Get(peerID); ok && peer.Payload.Hostname != "" {
+		return peer.Payload.Hostname
+	}
+	if peerAddress != "" {
+		return peerAddress
+	}
+	if peerID != "" {
+		return shortID(peerID)
+	}
+	return "a paired device"
+}
+
+func (s *Service) expireCastApproval(active *activeRemoteSession) {
+	wait := time.Until(active.Expires)
+	if wait > 0 {
+		time.Sleep(wait)
+	}
+	s.sessionMutex.Lock()
+	defer s.sessionMutex.Unlock()
+	if s.activeSession == active && active.Session.State == remote.StateAwaitingApproval {
+		active.Session.State = remote.StateFailed
+		active.Session.Error = "cast approval timed out"
+		s.activeSession = nil
+	}
+}
+
+func (s *Service) PendingCasts(ctx context.Context) []httpapi.PendingCast {
+	if err := s.requireLocal(ctx); err != nil {
+		return []httpapi.PendingCast{}
+	}
+	s.sessionMutex.Lock()
+	defer s.sessionMutex.Unlock()
+	active := s.activeSession
+	if active == nil || active.Session.State != remote.StateAwaitingApproval || active.ApprovalID == "" {
+		return []httpapi.PendingCast{}
+	}
+	if time.Now().After(active.Expires) {
+		return []httpapi.PendingCast{}
+	}
+	app := ""
+	host := ""
+	if active.CastRequest != nil {
+		app = active.CastRequest.App
+		host = active.CastRequest.Host
+	}
+	return []httpapi.PendingCast{{
+		ID:          active.ApprovalID,
+		SessionID:   active.Session.SessionID,
+		PeerID:      active.PeerID,
+		PeerName:    active.PeerName,
+		PeerAddress: active.Peer,
+		Host:        host,
+		App:         app,
+		Expires:     active.Expires,
+	}}
+}
+
+func (s *Service) CastDecision(ctx context.Context, request httpapi.CastDecisionRequest) error {
+	if err := s.requireLocal(ctx); err != nil {
+		return err
+	}
+	s.sessionMutex.Lock()
+	active := s.activeSession
+	if active == nil || active.Session.State != remote.StateAwaitingApproval || active.ApprovalID == "" {
+		s.sessionMutex.Unlock()
+		return errors.New("service: no pending cast request")
+	}
+	if request.ID != active.ApprovalID {
+		s.sessionMutex.Unlock()
+		return errors.New("service: unknown cast approval")
+	}
+	if !request.Allow {
+		active.Session.State = remote.StateFailed
+		active.Session.Error = "cast denied"
+		s.activeSession = nil
+		s.sessionMutex.Unlock()
+		return nil
+	}
+	if active.CastRequest == nil {
+		s.sessionMutex.Unlock()
+		return errors.New("service: pending cast request is incomplete")
+	}
+	castRequest := *active.CastRequest
+	peerID := active.PeerID
+	peerAddress := active.Peer
+	sessionID := active.Session.SessionID
+	s.activeSession = nil
+	s.sessionMutex.Unlock()
+	local, err := s.startLocalMoonlight(ctx, remote.Request{SessionID: sessionID, Pin: castRequest.Pin},
+		castRequest.Host, castRequest.App, peerID, peerAddress)
+	if err != nil {
+		return err
+	}
+	local.Local = false
+	s.sessionMutex.Lock()
+	if s.activeSession != nil && s.activeSession != local {
+		s.sessionMutex.Unlock()
+		s.stopRemoteSession(ctx, local)
+		return errors.New("service: a remote session is already active")
+	}
+	s.activeSession = local
+	s.sessionMutex.Unlock()
+	go s.watchActiveSession(context.Background(), local, nil)
+	return nil
+}
+
 func (s *Service) watchCast(ctx context.Context, sessionID, receiverID string, client *httpapi.Client) {
 	_ = sessionID
 	ticker := time.NewTicker(2 * time.Second)
@@ -259,6 +494,18 @@ func (s *Service) watchCast(ctx context.Context, sessionID, receiverID string, c
 			s.sessionMutex.Unlock()
 			if active == nil || active.Session.SessionID != sessionID {
 				return
+			}
+			if active.Socket != "" {
+				if _, statErr := os.Stat(active.Socket); statErr != nil {
+					s.sessionMutex.Lock()
+					if s.activeSession == active {
+						s.activeSession = nil
+					}
+					s.sessionMutex.Unlock()
+					s.stopRemoteSession(ctx, active)
+					_ = client.RemoteStop(ctx, receiverID)
+					return
+				}
 			}
 			status, err := client.RemoteStatus(ctx, receiverID)
 			if err != nil || !status.Active() {
@@ -316,6 +563,7 @@ func (s *Service) startRemoteServer(ctx context.Context, request remote.Request,
 	}
 	s.activeSession = active
 	s.sessionMutex.Unlock()
+	go s.watchActiveSession(context.Background(), active, nil)
 	return active.Session, nil
 }
 

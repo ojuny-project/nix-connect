@@ -101,6 +101,9 @@ func (m model) viewHome() string {
 	if banner := m.banner(); banner != "" {
 		parts = append(parts, banner)
 	}
+	if m.castPrompt != nil {
+		parts = append(parts, m.castPromptPanel(bodyWidth))
+	}
 
 	if bodyWidth >= 96 {
 		leftWidth := bodyWidth * 55 / 100
@@ -120,6 +123,15 @@ func (m model) viewHome() string {
 		)
 	}
 	return strings.Join(parts, "\n")
+}
+
+func (m model) castPromptPanel(width int) string {
+	name := m.castPrompt.PeerName
+	if name == "" {
+		name = fallback(m.castPrompt.PeerAddress, "a paired device")
+	}
+	body := "Allow " + name + " to cast its screen to this device?\ny allow   n deny"
+	return m.panel("Cast request", body, width)
 }
 
 func (m model) devicesPanel(width int) string {
@@ -284,6 +296,41 @@ func (m model) statusPanel(width int) string {
 				body.WriteString(field("Upstream br", truncate(fallback(flake.UpstreamBranch, "-"), inner-12)))
 				body.WriteString(field("Compare", truncate(flake.ComparisonText(), inner-12)))
 			}
+			body.WriteString("\n")
+			body.WriteString(tableHeaderStyle.Render("Remote sessions"))
+			body.WriteString("\n")
+			if m.detailInfo == nil || m.detailID != device.ID {
+				text := "Loading..."
+				if m.err != nil {
+					text = "Unavailable: " + httpapi.CleanError(m.err.Error())
+				}
+				body.WriteString(dimStyle.Render(truncate(text, inner-2)))
+				body.WriteString("\n")
+			} else {
+				info := m.detailInfo.Remote
+				if !info.Enabled {
+					body.WriteString(dimStyle.Render("disabled"))
+					body.WriteString("\n")
+				} else {
+					body.WriteString(field("Remote control", yesNoText(info.Control)))
+					if !info.Control && info.ControlReason != "" {
+						body.WriteString(field("Control reason", truncate(info.ControlReason, inner-12)))
+					}
+					body.WriteString(field("Accept cast", yesNoText(info.Cast)))
+					if !info.Cast && info.CastReason != "" {
+						body.WriteString(field("Cast reason", truncate(info.CastReason, inner-12)))
+					}
+					body.WriteString(field("Display", yesNoText(info.Display)))
+					body.WriteString(field("Graphical session", yesNoText(info.Graphical)))
+					if info.SessionActive {
+						body.WriteString(field("Session", truncate(fallback(info.SessionState, "active")+" ("+fallback(info.SessionRole, "-")+")", inner-12)))
+						body.WriteString(field("Sunshine", yesNoText(info.SunshineRunning)))
+					} else {
+						body.WriteString(field("Session", "idle"))
+						body.WriteString(field("Sunshine", "stopped"))
+					}
+				}
+			}
 		}
 		if m.remoteSession != nil {
 			body.WriteString("\n")
@@ -368,14 +415,13 @@ func (m model) actionsPanel(width int) string {
 		body.WriteString("d deploy   u update\n")
 		body.WriteString("n register x unregister\n")
 		body.WriteString("p publish  U push\n")
-		body.WriteString("s ssh\n")
+		body.WriteString("s ssh      o remote in\n")
+		body.WriteString("c cast     C stop\n")
 		body.WriteString("P pair     t trust\n")
-		body.WriteString("o remote   c cast  C stop\n")
-		body.WriteString("L keys     e redeploy\n")
-		body.WriteString("space mark ! revoke\n")
+		body.WriteString("L keys     S share  V receive\n")
+		body.WriteString("e redeploy space mark\n")
+		body.WriteString("! revoke   K rotate  R reset\n")
 		body.WriteString("J jobs     I build ISO\n")
-		body.WriteString("K rotate   R reset\n")
-		body.WriteString("S share    V receive\n")
 		body.WriteString("r refresh  enter details\n")
 		body.WriteString("q quit")
 		return m.panel("Actions", body.String(), width)
@@ -388,12 +434,16 @@ func (m model) actionsPanel(width int) string {
 	body.WriteString("e re-deploy keys  space mark\n")
 	body.WriteString("! revoke\n")
 	body.WriteString("\n")
+	body.WriteString(tableHeaderStyle.Render("KEYS"))
+	body.WriteString("\n")
+	body.WriteString("P pair            S share key\n")
+	body.WriteString("V receive key     L keys\n")
+	body.WriteString("t trust\n")
+	body.WriteString("\n")
 	body.WriteString(tableHeaderStyle.Render("CONNECT"))
 	body.WriteString("\n")
-	body.WriteString("P pair            s ssh\n")
-	body.WriteString("o remote in       c cast  C stop\n")
-	body.WriteString("S share key       V receive key\n")
-	body.WriteString("t trust           L keys\n")
+	body.WriteString("s ssh             o remote in\n")
+	body.WriteString("c cast            C remote stop\n")
 	body.WriteString("\n")
 	body.WriteString(tableHeaderStyle.Render("SYSTEM"))
 	body.WriteString("\n")
@@ -692,6 +742,13 @@ func (m model) selfKind() string {
 		}
 	}
 	return ""
+}
+
+func yesNoText(value bool) string {
+	if value {
+		return "yes"
+	}
+	return "no"
 }
 
 func field(label, value string) string {

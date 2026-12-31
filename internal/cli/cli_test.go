@@ -23,6 +23,7 @@ type fakeService struct {
 	isoSource string
 	received  httpapi.KeyReceiveRequest
 	register  httpapi.RegisterRequest
+	hosts     []string
 	deploy    httpapi.DeployRequest
 	publish   httpapi.PublishRequest
 	push      httpapi.PushRequest
@@ -39,10 +40,14 @@ func (f *fakeService) Devices(context.Context) []httpapi.Device {
 
 func (f *fakeService) InspectFlake(_ context.Context, request httpapi.FlakeInspectRequest) (httpapi.FlakeInfo, error) {
 	f.inspect = request
+	hosts := f.hosts
+	if hosts == nil {
+		hosts = []string{"host"}
+	}
 	return httpapi.FlakeInfo{
 		Repository: request.Repository,
 		Ojuny:      true,
-		Hosts:      []string{"host"},
+		Hosts:      hosts,
 		Branches:   []string{"main", "dev"},
 	}, nil
 }

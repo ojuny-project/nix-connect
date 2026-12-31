@@ -61,6 +61,8 @@ type model struct {
 	remoteSession   *remote.Session
 	remoteDevice    string
 	remoteClipboard string
+	pendingCasts    []httpapi.PendingCast
+	castPrompt      *httpapi.PendingCast
 }
 
 type formChoice struct {
@@ -79,6 +81,7 @@ type form struct {
 	index       int
 	targetDisks []httpapi.Disk
 	homeLUKS    map[string]bool
+	hideHost    bool
 }
 
 type loadedMsg struct {
@@ -126,6 +129,91 @@ type remoteMsg struct {
 	session       remote.Session
 	lastClipboard string
 	err           error
+}
+
+type registerInspectMsg struct {
+	form  *form
+	hosts []string
+	err   error
+}
+
+type castPendingMsg struct {
+	list []httpapi.PendingCast
+	err  error
+}
+
+type castPollMsg struct{}
+
+func castPollTick() tea.Cmd {
+	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return castPollMsg{} })
+}
+
+func pollPendingCasts(client *httpapi.Client) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		list, err := client.PendingCasts(ctx)
+		return castPendingMsg{list: list, err: err}
+	}
+}
+
+func decideCast(client *httpapi.Client, id string, allow bool) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := client.CastDecision(ctx, httpapi.CastDecisionRequest{ID: id, Allow: allow}); err != nil {
+			return actionMsg{err: err}
+		}
+		if allow {
+			return actionMsg{message: "cast allowed"}
+		}
+		return actionMsg{message: "cast denied"}
+	}
+}
+
+func inspectRegisterFlake(client *httpapi.Client, value *form) tea.Cmd {
+	if client == nil || value == nil || strings.TrimSpace(value.values[0]) == "" {
+		return nil
+	}
+	repository := strings.TrimSpace(value.values[0])
+	branch := strings.TrimSpace(value.values[1])
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		info, err := client.InspectFlake(ctx, httpapi.FlakeInspectRequest{Repository: repository, Branch: branch})
+		return registerInspectMsg{form: value, hosts: info.Hosts, err: err}
+	}
+}
+
+func applyRegisterHosts(value *form, hosts []string) {
+	if value == nil || value.kind != "register" {
+		return
+	}
+	hostIndex := 2
+	switch len(hosts) {
+	case 0:
+		value.hideHost = false
+		value.choices[hostIndex] = nil
+	case 1:
+		value.values[hostIndex] = hosts[0]
+		value.choices[hostIndex] = nil
+		value.hideHost = true
+	default:
+		choices := make([]formChoice, 0, len(hosts))
+		selected := ""
+		for _, host := range hosts {
+			choices = append(choices, formChoice{value: host, label: host})
+			if host == value.values[hostIndex] {
+				selected = host
+			}
+		}
+		if selected == "" {
+			selected = hosts[0]
+		}
+		value.choices[hostIndex] = choices
+		value.values[hostIndex] = selected
+		value.hideHost = false
+	}
 }
 
 type remotePollTick struct {
@@ -193,7 +281,7 @@ func Run(client *httpapi.Client) error {
 }
 
 func (m model) Init() tea.Cmd {
-	return load(m.client)
+	return tea.Batch(load(m.client), castPollTick())
 }
 
 func load(client *httpapi.Client) tea.Cmd {
@@ -502,6 +590,9 @@ func newForm(kind string) *form {
 		value.hints[0] = "hostname or address of the device that shares the key"
 		value.hints[1] = "one-time secret shown on that device"
 	}
+	if kind == "register" {
+		value.hideHost = false
+	}
 	return value
 }
 
@@ -636,6 +727,9 @@ func (f *form) cycle(delta int) {
 }
 
 func (f *form) visible(index int) bool {
+	if f.kind == "register" && index == 2 && f.hideHost {
+		return false
+	}
 	if f.kind != "deploy" {
 		return true
 	}
@@ -953,6 +1047,33 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				m.detailInfo = &info
 			}
 		}
+	case castPollMsg:
+		if m.client != nil {
+			return m, tea.Batch(pollPendingCasts(m.client), castPollTick())
+		}
+	case castPendingMsg:
+		if message.err != nil {
+			return m, nil
+		}
+		m.pendingCasts = message.list
+		if len(message.list) == 0 {
+			m.castPrompt = nil
+		} else if m.castPrompt == nil || m.castPrompt.ID != message.list[0].ID {
+			copyPending := message.list[0]
+			m.castPrompt = &copyPending
+		}
+	case registerInspectMsg:
+		if m.form != nil && m.form == message.form {
+			if message.err != nil {
+				m.err = message.err
+			} else {
+				m.err = nil
+				applyRegisterHosts(m.form, message.hosts)
+				if m.form.index >= len(m.form.values) || !m.form.visible(m.form.index) {
+					m.form.index = m.form.previousVisible(m.form.index)
+				}
+			}
+		}
 	case remoteMsg:
 		m.remoteDevice = message.device
 		m.remoteClipboard = message.lastClipboard
@@ -1007,6 +1128,22 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := message.String()
+	if m.castPrompt != nil {
+		switch key {
+		case "ctrl+c":
+			return m, tea.Quit
+		case "y", "enter":
+			id := m.castPrompt.ID
+			m.castPrompt = nil
+			return m, decideCast(m.client, id, true)
+		case "n", "esc":
+			id := m.castPrompt.ID
+			m.castPrompt = nil
+			return m, decideCast(m.client, id, false)
+		default:
+			return m, nil
+		}
+	}
 	switch key {
 	case "q", "ctrl+c":
 		return m, tea.Quit
@@ -1120,6 +1257,7 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.form = newRegisterForm(device, m.status)
+		return m, inspectRegisterFlake(m.client, m.form)
 	case "x":
 		m.confirm = ""
 		m.form = newForm("unregister")
@@ -1417,8 +1555,12 @@ func (m model) updateForm(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.form.cycle(1)
 		return m, nil
 	case tea.KeyTab, tea.KeyDown:
+		var cmd tea.Cmd
+		if m.form.kind == "register" && (m.form.index == 0 || m.form.index == 1) {
+			cmd = inspectRegisterFlake(m.client, m.form)
+		}
 		m.form.index = m.form.nextVisible(m.form.index)
-		return m, nil
+		return m, cmd
 	case tea.KeyShiftTab, tea.KeyUp:
 		m.form.index = m.form.previousVisible(m.form.index)
 		return m, nil
@@ -1426,8 +1568,12 @@ func (m model) updateForm(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.form.index == m.form.lastVisible() {
 			return m.submitForm()
 		}
+		var cmd tea.Cmd
+		if m.form.kind == "register" && (m.form.index == 0 || m.form.index == 1) {
+			cmd = inspectRegisterFlake(m.client, m.form)
+		}
 		m.form.index = m.form.nextVisible(m.form.index)
-		return m, nil
+		return m, cmd
 	case tea.KeyRunes:
 		if !m.form.edited[m.form.index] {
 			m.form.values[m.form.index] = ""

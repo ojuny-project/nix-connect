@@ -365,10 +365,25 @@ func register(ctx context.Context, client *httpapi.Client, args []string) error 
 	if err != nil {
 		return err
 	}
+	selectedHost := strings.TrimSpace(*host)
+	if selectedHost == "" && strings.TrimSpace(*repository) != "" {
+		info, err := client.InspectFlake(ctx, httpapi.FlakeInspectRequest{Repository: *repository, Branch: *branch})
+		if err != nil {
+			return err
+		}
+		switch len(info.Hosts) {
+		case 0:
+			return errors.New("nixconnect: the flake exposes no nixosConfigurations hosts; pass --host")
+		case 1:
+			selectedHost = info.Hosts[0]
+		default:
+			return fmt.Errorf("nixconnect: the flake exposes multiple hosts (%s); pass --host", strings.Join(info.Hosts, ", "))
+		}
+	}
 	return client.Register(ctx, id, httpapi.RegisterRequest{
 		Repository: *repository,
 		Branch:     *branch,
-		Host:       *host,
+		Host:       selectedHost,
 		Account:    *account,
 		SSHUser:    *sshUser,
 		SSHPort:    *sshPort,

@@ -20,6 +20,7 @@ import (
 type RegistrationState struct {
 	Record registration.Record
 	Flake  httpapi.FlakeStatus
+	Remote httpapi.RemoteInfo
 	Err    string
 	Loaded bool
 }
@@ -33,6 +34,7 @@ type Model struct {
 	Targets       []trust.Target
 	Keys          []httpapi.KeyInfo
 	Pending       []pairing.Request
+	PendingCasts  []httpapi.PendingCast
 	Registrations map[string]RegistrationState
 	Selected      int
 	Detail        bool
@@ -68,7 +70,7 @@ func (m *Model) SetTarget(id string, info httpapi.TargetInfo, err error) {
 	if m.Registrations == nil {
 		m.Registrations = make(map[string]RegistrationState)
 	}
-	state := RegistrationState{Record: info.Registration, Flake: info.Flake, Loaded: true}
+	state := RegistrationState{Record: info.Registration, Flake: info.Flake, Remote: info.Remote, Loaded: true}
 	if err != nil {
 		state.Err = err.Error()
 	}
@@ -88,8 +90,9 @@ type Snapshot struct {
 	JobsOK   bool
 	Managers []trust.Manager
 	Targets  []trust.Target
-	Keys     []httpapi.KeyInfo
-	Pending  []pairing.Request
+	Keys          []httpapi.KeyInfo
+	Pending       []pairing.Request
+	PendingCasts  []httpapi.PendingCast
 }
 
 func LoadSnapshot(ctx context.Context, client *httpapi.Client) (Snapshot, error) {
@@ -118,15 +121,17 @@ func LoadSnapshot(ctx context.Context, client *httpapi.Client) (Snapshot, error)
 		return Snapshot{}, err
 	}
 	jobList, jobsErr := client.Jobs(ctx)
+	pendingCasts, _ := client.PendingCasts(ctx)
 	return Snapshot{
-		Status:   status,
-		Devices:  devices,
-		Jobs:     jobList,
-		JobsOK:   jobsErr == nil,
-		Managers: managers,
-		Targets:  targets,
-		Keys:     keys,
-		Pending:  pending,
+		Status:       status,
+		Devices:      devices,
+		Jobs:         jobList,
+		JobsOK:       jobsErr == nil,
+		Managers:     managers,
+		Targets:      targets,
+		Keys:         keys,
+		Pending:      pending,
+		PendingCasts: pendingCasts,
 	}, nil
 }
 
@@ -149,6 +154,7 @@ func (m *Model) Apply(snapshot Snapshot) {
 	m.Targets = snapshot.Targets
 	m.Keys = snapshot.Keys
 	m.Pending = snapshot.Pending
+	m.PendingCasts = snapshot.PendingCasts
 	if m.Selected >= len(m.Devices) {
 		m.Selected = -1
 		m.Detail = false
@@ -227,6 +233,9 @@ func (m *Model) Signature() string {
 	}
 	for _, request := range m.Pending {
 		fmt.Fprintf(&builder, "p:%s;", request.ID)
+	}
+	for _, cast := range m.PendingCasts {
+		fmt.Fprintf(&builder, "c:%s:%s:%s;", cast.ID, cast.PeerName, cast.SessionID)
 	}
 	record := m.Status.Registration
 	fmt.Fprintf(&builder, "r:%s:%s:%s:%t:%s;", record.Repository, record.Branch, record.Host, record.UpdatesAllowed, record.InstallMode)

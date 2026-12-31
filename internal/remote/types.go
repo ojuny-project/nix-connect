@@ -12,12 +12,13 @@ const (
 	RoleServer = "server"
 	RoleClient = "client"
 
-	StateStarting       = "starting"
-	StateWaitingPairing = "waiting_pairing"
-	StateConnected      = "connected"
-	StateStopping       = "stopping"
-	StateEnded          = "ended"
-	StateFailed         = "failed"
+	StateStarting         = "starting"
+	StateAwaitingApproval = "awaiting_approval"
+	StateWaitingPairing   = "waiting_pairing"
+	StateConnected        = "connected"
+	StateStopping         = "stopping"
+	StateEnded            = "ended"
+	StateFailed           = "failed"
 
 	BasePort          = 47989
 	WebUIPort         = BasePort + 1
@@ -135,7 +136,7 @@ func ValidateClipboardText(text string) error {
 
 func ValidState(value string) bool {
 	switch value {
-	case StateStarting, StateWaitingPairing, StateConnected, StateStopping, StateEnded, StateFailed:
+	case StateStarting, StateAwaitingApproval, StateWaitingPairing, StateConnected, StateStopping, StateEnded, StateFailed:
 		return true
 	}
 	return false
@@ -143,14 +144,16 @@ func ValidState(value string) bool {
 
 func CanTransition(from, to string) bool {
 	if from == "" {
-		return to == StateStarting
+		return to == StateStarting || to == StateAwaitingApproval
 	}
 	if from == to {
 		return true
 	}
 	switch from {
 	case StateStarting:
-		return to == StateWaitingPairing || to == StateConnected || to == StateFailed || to == StateStopping || to == StateEnded
+		return to == StateAwaitingApproval || to == StateWaitingPairing || to == StateConnected || to == StateFailed || to == StateStopping || to == StateEnded
+	case StateAwaitingApproval:
+		return to == StateStarting || to == StateWaitingPairing || to == StateFailed || to == StateStopping || to == StateEnded
 	case StateWaitingPairing:
 		return to == StateConnected || to == StateFailed || to == StateStopping || to == StateEnded
 	case StateConnected:
@@ -171,7 +174,7 @@ func (s *Session) SetState(state string) error {
 
 func (s *Session) Active() bool {
 	switch s.State {
-	case StateStarting, StateWaitingPairing, StateConnected, StateStopping:
+	case StateStarting, StateAwaitingApproval, StateWaitingPairing, StateConnected, StateStopping:
 		return true
 	}
 	return false
