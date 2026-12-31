@@ -106,7 +106,16 @@ func TestPushActionRequiresUpstreamAndOpensPasswordForm(t *testing.T) {
 	value.pushDeviceID = "self-fingerprint"
 	updated, _ = value.Update(targetMsg{
 		deviceID: "self-fingerprint",
-		info:     httpapi.TargetInfo{Flake: httpapi.FlakeStatus{CanPush: true}},
+		info:     httpapi.TargetInfo{Flake: httpapi.FlakeStatus{CanPush: true, Unpushed: 0}},
+	})
+	value = updated.(model)
+	if value.form != nil || !strings.Contains(value.View(), "no local commits to push") {
+		t.Fatalf("push opened with no unpushed commits:\n%s", value.View())
+	}
+	value.pushDeviceID = "self-fingerprint"
+	updated, _ = value.Update(targetMsg{
+		deviceID: "self-fingerprint",
+		info:     httpapi.TargetInfo{Flake: httpapi.FlakeStatus{CanPush: true, Unpushed: 2}},
 	})
 	value = updated.(model)
 	if value.form == nil || value.form.kind != "push" || len(value.form.labels) != 1 || value.form.labels[0] != "sudo password" {

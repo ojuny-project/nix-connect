@@ -41,6 +41,7 @@ func run() error {
 		authHeader    = flag.String("auth-header", "X-Home-Server-User", "trusted home-server user header")
 		trustLoopback = flag.Bool("trust-header-loopback", true, "accept the auth header only from loopback")
 		pamService    = flag.String("pam-service", "nixconnect", "PAM service for form login")
+		themeFile     = flag.String("theme-file", "/etc/nix-connect/theme.css", "stylix-generated theme CSS file")
 	)
 	flag.Parse()
 
@@ -57,6 +58,7 @@ func run() error {
 		return errors.New("nixconnect-web: --auth must be header or pam")
 	}
 	handler := web.NewHandler(daemon, vpnClient, auth, headers)
+	handler.ThemeFile = *themeFile
 	server := &http.Server{
 		Addr:              *listen,
 		Handler:           handler.Handler(),

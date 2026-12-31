@@ -29,26 +29,26 @@ const (
 
 // IPv4 and IPv6 port families for the standard Sunshine base port.
 var (
-	TCPPorts = []int{BasePort - 5, BasePort, BasePort + 21, WebUIPort}
-	UDPPorts = []int{BasePort + 9, BasePort + 10, BasePort + 11, BasePort + 13, BasePort + 21}
+	TCPPorts  = []int{BasePort - 5, BasePort, BasePort + 21, WebUIPort}
+	UDPPorts  = []int{BasePort + 9, BasePort + 10, BasePort + 11, BasePort + 13, BasePort + 21}
 	StreamTCP = []int{BasePort - 5, BasePort, BasePort + 21}
 	StreamUDP = []int{BasePort + 9, BasePort + 10, BasePort + 11, BasePort + 13, BasePort + 21}
 )
 
 type Session struct {
-	SessionID    string    `json:"sessionId"`
-	Role         string    `json:"role,omitempty"`
-	State        string    `json:"state,omitempty"`
-	Account      string    `json:"account,omitempty"`
-	PeerID       string    `json:"peerId,omitempty"`
-	PeerAddress  string    `json:"peerAddress,omitempty"`
-	ServerAddress string   `json:"serverAddress,omitempty"`
-	Port         int       `json:"port,omitempty"`
-	App          string    `json:"app,omitempty"`
-	Connected    bool      `json:"connected"`
-	StartedAt    time.Time `json:"startedAt,omitempty"`
-	IdleDeadline time.Time `json:"idleDeadline,omitempty"`
-	Error        string    `json:"error,omitempty"`
+	SessionID     string    `json:"sessionId"`
+	Role          string    `json:"role,omitempty"`
+	State         string    `json:"state,omitempty"`
+	Account       string    `json:"account,omitempty"`
+	PeerID        string    `json:"peerId,omitempty"`
+	PeerAddress   string    `json:"peerAddress,omitempty"`
+	ServerAddress string    `json:"serverAddress,omitempty"`
+	Port          int       `json:"port,omitempty"`
+	App           string    `json:"app,omitempty"`
+	Connected     bool      `json:"connected"`
+	StartedAt     time.Time `json:"startedAt,omitempty"`
+	IdleDeadline  time.Time `json:"idleDeadline,omitempty"`
+	Error         string    `json:"error,omitempty"`
 }
 
 type Request struct {

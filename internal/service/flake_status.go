@@ -20,6 +20,7 @@ type localFlakeInfo struct {
 	upstreamURL        string
 	upstreamBranch     string
 	upstreamConfigured bool
+	unpushed           int
 }
 
 func (s *Service) flakeStatus(ctx context.Context, record registration.Record) httpapi.FlakeStatus {
@@ -48,6 +49,7 @@ func (s *Service) flakeStatus(ctx context.Context, record registration.Record) h
 	status.UpstreamURL = info.upstreamURL
 	status.UpstreamBranch = info.upstreamBranch
 	status.CanPush = info.upstreamConfigured
+	status.Unpushed = info.unpushed
 	status.LocalRevision = info.head
 	if strings.TrimSpace(record.Branch) == "" {
 		status.Comparison = httpapi.FlakeUnavailable
@@ -134,6 +136,11 @@ func (s *Service) readLocalFlake(ctx context.Context, path string) (localFlakeIn
 				info.upstreamBranch = branch
 				info.upstreamConfigured = true
 			}
+		}
+	}
+	if info.upstreamConfigured {
+		if output, err := s.runStatusGit(ctx, path, "rev-list", "--count", "@{upstream}..HEAD"); err == nil {
+			info.unpushed, _ = strconv.Atoi(strings.TrimSpace(output))
 		}
 	}
 	if info.upstreamURL == "" {

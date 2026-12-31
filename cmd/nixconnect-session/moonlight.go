@@ -30,11 +30,11 @@ func runMoonlight(args []string) error {
 		return errors.New("moonlight: --host is required")
 	}
 	var (
-		pinMutex sync.Mutex
-		pinValue string
-		pinReady = make(chan struct{})
-		pinOnce  sync.Once
-		streaming bool
+		pinMutex    sync.Mutex
+		pinValue    string
+		pinReady    = make(chan struct{})
+		pinOnce     sync.Once
+		streaming   bool
 		statusMutex sync.Mutex
 	)
 	server, err := startSocket(*socketPath, func(request remote.SocketRequest) remote.SocketResponse {

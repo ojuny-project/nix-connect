@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} server</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body data-user="{{.User}}">
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">N</span>
+        <div>
+          <strong>nix-connect</strong>
+          <span class="brand-sub">server mode</span>
+        </div>
+      </div>
+      <nav id="nav" aria-label="Sections">
+        <button type="button" data-section="overview" class="active">Overview</button>
+        <button type="button" data-section="devices">Devices</button>
+        <button type="button" data-section="vpn">VPN</button>
+        <button type="button" data-section="pairings">Pairing</button>
+        <button type="button" data-section="keys">Keys</button>
+        <button type="button" data-section="trust">Trust</button>
+        <button type="button" data-section="jobs">Jobs</button>
+      </nav>
+      <div class="account">
+        <div class="account-user">
+          <span class="avatar">{{.Initial}}</span>
+          <div>
+            <strong>{{.User}}</strong>
+            <span>signed in</span>
+          </div>
+        </div>
+        <form method="post" action="/logout">
+          <button class="button ghost" type="submit">Log out</button>
+        </form>
+      </div>
+    </aside>
+    <main class="content">
+      <header class="page-header">
+        <div>
+          <h1 id="page-title">Overview</h1>
+          <p id="page-subtitle" class="muted">Server status and VPN summary</p>
+        </div>
+        <button id="refresh" class="button ghost" type="button">Refresh</button>
+      </header>
+      <div id="toast" class="toast" hidden></div>
+      <div id="view" class="view"><div class="loading">Loading...</div></div>
+    </main>
+  </div>
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

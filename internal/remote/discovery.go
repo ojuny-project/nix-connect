@@ -12,18 +12,18 @@ import (
 )
 
 type Discovery struct {
-	Account         string
-	UID             int
-	SessionID       string
-	SessionType     string
-	Graphical       bool
-	WaylandDisplay  string
-	Display         string
-	XAuthority      string
-	RuntimeDir      string
-	DBusAddress     string
-	PulseServer     string
-	HasDisplay      bool
+	Account        string
+	UID            int
+	SessionID      string
+	SessionType    string
+	Graphical      bool
+	WaylandDisplay string
+	Display        string
+	XAuthority     string
+	RuntimeDir     string
+	DBusAddress    string
+	PulseServer    string
+	HasDisplay     bool
 }
 
 type Command func(ctx context.Context, name string, args ...string) (string, error)

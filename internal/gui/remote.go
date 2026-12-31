@@ -98,7 +98,7 @@ func compareRepository(left, right string) bool {
 }
 
 func remoteSettingsNeedsPush(status httpapi.FlakeStatus, record registration.Record) bool {
-	if !status.CanPush || status.Comparison != httpapi.FlakeRelated || status.Ahead <= 0 {
+	if !status.CanPush || status.Unpushed <= 0 || status.Comparison != httpapi.FlakeRelated || status.Ahead <= 0 {
 		return false
 	}
 	if status.UpstreamURL == "" || status.UpstreamBranch == "" {

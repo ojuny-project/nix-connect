@@ -1029,6 +1029,9 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				if !message.info.Flake.CanPush {
 					m.err = nil
 					m.message = "selected device has no local upstream"
+				} else if message.info.Flake.Unpushed <= 0 {
+					m.err = nil
+					m.message = "selected device has no local commits to push"
 				} else {
 					m.err = nil
 					m.message = ""

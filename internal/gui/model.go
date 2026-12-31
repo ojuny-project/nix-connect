@@ -84,15 +84,15 @@ func (m *Model) InvalidateRegistration(id string) {
 }
 
 type Snapshot struct {
-	Status   httpapi.Status
-	Devices  []httpapi.Device
-	Jobs     []jobs.Job
-	JobsOK   bool
-	Managers []trust.Manager
-	Targets  []trust.Target
-	Keys          []httpapi.KeyInfo
-	Pending       []pairing.Request
-	PendingCasts  []httpapi.PendingCast
+	Status       httpapi.Status
+	Devices      []httpapi.Device
+	Jobs         []jobs.Job
+	JobsOK       bool
+	Managers     []trust.Manager
+	Targets      []trust.Target
+	Keys         []httpapi.KeyInfo
+	Pending      []pairing.Request
+	PendingCasts []httpapi.PendingCast
 }
 
 func LoadSnapshot(ctx context.Context, client *httpapi.Client) (Snapshot, error) {
@@ -274,7 +274,7 @@ func pushAvailable(device httpapi.Device, state RegistrationState) bool {
 	if !device.Self && !device.Managed {
 		return false
 	}
-	return state.Loaded && state.Err == "" && state.Flake.CanPush
+	return state.Loaded && state.Err == "" && state.Flake.CanPush && state.Flake.Unpushed > 0
 }
 
 func changedJobDevices(previous, current []jobs.Job, selfID string) []string {

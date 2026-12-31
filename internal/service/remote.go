@@ -19,22 +19,22 @@ import (
 )
 
 type activeRemoteSession struct {
-	Session      remote.Session
-	Unit         string
-	Socket       string
-	SocketDir    string
-	Account      string
-	UID          int
-	PeerID       string
-	Peer         string
-	Server       bool
-	Firewall     *netfw.Manager
-	Local        bool
-	StopRemote   bool
-	CastRequest  *remote.CastRequest
-	PeerName     string
-	ApprovalID   string
-	Expires      time.Time
+	Session     remote.Session
+	Unit        string
+	Socket      string
+	SocketDir   string
+	Account     string
+	UID         int
+	PeerID      string
+	Peer        string
+	Server      bool
+	Firewall    *netfw.Manager
+	Local       bool
+	StopRemote  bool
+	CastRequest *remote.CastRequest
+	PeerName    string
+	ApprovalID  string
+	Expires     time.Time
 }
 
 func randomHex(bytes int) (string, error) {

@@ -3,20 +3,51 @@ package web
 import (
 	"context"
 	"crypto/rand"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/vpn"
 )
+
+//go:embed assets/*
+var assetsFS embed.FS
+
+var (
+	assetFiles      fs.FS
+	defaultThemeCSS string
+	indexTemplate   *template.Template
+	loginTemplate   *template.Template
+)
+
+func init() {
+	sub, err := fs.Sub(assetsFS, "assets")
+	if err == nil {
+		assetFiles = sub
+	}
+	read := func(name string) string {
+		data, err := assetsFS.ReadFile("assets/" + name)
+		if err != nil {
+			panic(err)
+		}
+		return string(data)
+	}
+	defaultThemeCSS = read("theme.css")
+	indexTemplate = template.Must(template.New("index").Parse(read("index.html")))
+	loginTemplate = template.Must(template.New("login").Parse(read("login.html")))
+}
 
 type Authenticator interface {
 	Authenticate(ctx context.Context, username, password string) (bool, error)
@@ -73,15 +104,15 @@ type session struct {
 }
 
 type Handler struct {
-	Daemon  *httpapi.Client
-	VPN     *vpn.Client
-	Auth    Authenticator
-	Headers *HeaderAuthenticator
-	Title   string
+	Daemon    *httpapi.Client
+	VPN       *vpn.Client
+	Auth      Authenticator
+	Headers   *HeaderAuthenticator
+	Title     string
+	ThemeFile string
 
-	mutex     sync.Mutex
-	sessions  map[string]session
-	templates *template.Template
+	mutex    sync.Mutex
+	sessions map[string]session
 }
 
 func NewHandler(daemon *httpapi.Client, vpnClient *vpn.Client, auth Authenticator, headers *HeaderAuthenticator) *Handler {
@@ -92,15 +123,6 @@ func NewHandler(daemon *httpapi.Client, vpnClient *vpn.Client, auth Authenticato
 		Headers:  headers,
 		Title:    "nix-connect",
 		sessions: make(map[string]session),
-		templates: template.Must(template.New("page").Parse(`<!doctype html>
-<html><head><meta charset="utf-8"><title>{{.Title}}</title></head>
-<body><h1>{{.Title}} server</h1><p>Signed in as {{.User}}.</p>
-<ul>
-<li><a href="/api/status">status</a></li><li><a href="/api/devices">devices</a></li>
-<li><a href="/api/vpn/status">vpn</a></li><li><a href="/api/keys">keys</a></li>
-<li><a href="/api/managers">managers</a></li><li><a href="/api/targets">targets</a></li>
-<li><a href="/api/pair/pending">pending pairings</a></li><li><a href="/api/jobs">jobs</a></li>
-</ul></body></html>`)),
 	}
 }
 
@@ -130,6 +152,8 @@ func (h *Handler) Handler() http.Handler {
 	mux.HandleFunc("POST /login", h.login)
 	mux.HandleFunc("POST /logout", h.logout)
 	mux.HandleFunc("GET /", h.page)
+	mux.HandleFunc("GET /theme.css", h.themeCSS)
+	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(assetFiles))))
 	mux.HandleFunc("GET /api/session", h.apiSession)
 	mux.HandleFunc("GET /api/status", h.read(func(r *http.Request) (any, error) {
 		return h.Daemon.Status(r.Context())
@@ -164,6 +188,19 @@ func (h *Handler) Handler() http.Handler {
 			return err
 		}
 		return h.Daemon.PairConfirm(r.Context(), request)
+	}))
+	mux.HandleFunc("POST /api/pair/start", h.mutateJSON(func(r *http.Request) (any, error) {
+		var request httpapi.PairRequest
+		if err := decode(r, &request); err != nil {
+			return nil, err
+		}
+		return h.Daemon.PairStart(r.Context(), request)
+	}))
+	mux.HandleFunc("POST /api/jobs/{id}/cancel", h.mutate(func(r *http.Request) error {
+		return h.Daemon.Cancel(r.Context(), r.PathValue("id"))
+	}))
+	mux.HandleFunc("POST /api/jobs/{id}/confirm", h.mutate(func(r *http.Request) error {
+		return h.Daemon.Confirm(r.Context(), r.PathValue("id"))
 	}))
 	mux.HandleFunc("POST /api/keys/{id}/select", h.mutate(func(r *http.Request) error {
 		return h.Daemon.SelectKey(r.Context(), r.PathValue("id"))
@@ -214,9 +251,29 @@ func decode(r *http.Request, out any) error {
 	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(out)
 }
 
+func (h *Handler) themeCSS(w http.ResponseWriter, r *http.Request) {
+	css := defaultThemeCSS
+	if h.ThemeFile != "" {
+		if data, err := os.ReadFile(h.ThemeFile); err == nil && strings.TrimSpace(string(data)) != "" {
+			css = string(data)
+		}
+	}
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, css)
+}
+
 func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
+	h.renderLogin(w, "", http.StatusOK)
+}
+
+func (h *Handler) renderLogin(w http.ResponseWriter, message string, status int) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = io.WriteString(w, `<!doctype html><html><body><form method="post" action="/login"><input name="username" autocomplete="username"><input name="password" type="password" autocomplete="current-password"><button>Login</button></form></body></html>`)
+	w.WriteHeader(status)
+	_ = loginTemplate.Execute(w, map[string]string{
+		"Title": h.Title,
+		"Error": message,
+	})
 }
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
@@ -231,12 +288,8 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.FormValue("username"))
 	password := r.FormValue("password")
 	allowed, err := h.Auth.Authenticate(r.Context(), username, password)
-	if err != nil {
-		http.Error(w, "authentication failed", http.StatusUnauthorized)
-		return
-	}
-	if !allowed {
-		http.Error(w, "authentication failed", http.StatusUnauthorized)
+	if err != nil || !allowed {
+		h.renderLogin(w, "Invalid username or password.", http.StatusUnauthorized)
 		return
 	}
 	raw := make([]byte, 32)
@@ -265,6 +318,13 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
+func initialOf(user string) string {
+	for _, character := range strings.TrimSpace(user) {
+		return string(unicode.ToUpper(character))
+	}
+	return "?"
+}
+
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	value, _, ok := h.currentSession(r)
 	if !ok {
@@ -272,7 +332,11 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = h.templates.Execute(w, map[string]string{"Title": h.Title, "User": value.User})
+	_ = indexTemplate.Execute(w, map[string]string{
+		"Title":   h.Title,
+		"User":    value.User,
+		"Initial": initialOf(value.User),
+	})
 }
 
 func (h *Handler) apiSession(w http.ResponseWriter, r *http.Request) {

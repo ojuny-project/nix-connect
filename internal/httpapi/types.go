@@ -166,6 +166,7 @@ type FlakeStatus struct {
 	UpstreamURL        string `json:"upstreamUrl,omitempty"`
 	UpstreamBranch     string `json:"upstreamBranch,omitempty"`
 	CanPush            bool   `json:"canPush,omitempty"`
+	Unpushed           int    `json:"unpushed,omitempty"`
 	LocalRevision      string `json:"localRevision,omitempty"`
 	Ahead              int    `json:"ahead"`
 	Behind             int    `json:"behind"`

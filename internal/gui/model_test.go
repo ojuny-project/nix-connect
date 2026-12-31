@@ -282,12 +282,19 @@ func TestPushAvailabilityRequiresCachedFlakeUpstream(t *testing.T) {
 	if value.actionAvailable("push") {
 		t.Fatal("push was enabled before the flake status loaded")
 	}
-	value.SetTarget("peer", httpapi.TargetInfo{Flake: httpapi.FlakeStatus{CanPush: true}}, nil)
-	if !value.actionAvailable("push") {
-		t.Fatal("push was disabled with a configured upstream")
+	value.SetTarget("peer", httpapi.TargetInfo{Flake: httpapi.FlakeStatus{CanPush: true, Unpushed: 0}}, nil)
+	if value.actionAvailable("push") {
+		t.Fatal("push was enabled with no local unpushed commits")
 	}
-	if pushAvailable(httpapi.Device{ID: "peer"}, RegistrationState{Loaded: true, Flake: httpapi.FlakeStatus{CanPush: true}}) {
+	value.SetTarget("peer", httpapi.TargetInfo{Flake: httpapi.FlakeStatus{CanPush: true, Unpushed: 1}}, nil)
+	if !value.actionAvailable("push") {
+		t.Fatal("push was disabled with local unpushed commits")
+	}
+	if pushAvailable(httpapi.Device{ID: "peer"}, RegistrationState{Loaded: true, Flake: httpapi.FlakeStatus{CanPush: true, Unpushed: 1}}) {
 		t.Fatal("push was available without a device or registration")
+	}
+	if pushAvailable(httpapi.Device{ID: "peer", Managed: true}, RegistrationState{Loaded: true, Flake: httpapi.FlakeStatus{CanPush: true, Unpushed: 0}}) {
+		t.Fatal("push was available with no local unpushed commits")
 	}
 }
 

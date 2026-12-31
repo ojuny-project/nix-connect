@@ -67,10 +67,16 @@ func TestFlakeStatusReportsRelatedAheadAndBehind(t *testing.T) {
 		t.Fatalf("unexpected revisions: %+v", status)
 	}
 
+	if status.Unpushed != 0 {
+		t.Fatalf("clean checkout reported unpushed commits: %+v", status)
+	}
 	flakeTestCommit(t, local, "local.nix", "local\n", "local change")
 	status = service.flakeStatus(ctx, record)
 	if status.Comparison != httpapi.FlakeRelated || status.Ahead != 1 || status.Behind != 0 {
 		t.Fatalf("unexpected ahead status: %+v", status)
+	}
+	if status.Unpushed != 1 {
+		t.Fatalf("unpushed commit count = %d, want 1", status.Unpushed)
 	}
 
 	flakeTestCommit(t, remote, "remote.nix", "remote\n", "remote change")

@@ -8,6 +8,38 @@ let
   ) cfg.vpn.extraTraffic;
   extraTCPPorts = map (entry: entry.port) (lib.filter (entry: entry.protocol == "tcp") cfg.vpn.extraTraffic);
   extraUDPPorts = map (entry: entry.port) (lib.filter (entry: entry.protocol == "udp") cfg.vpn.extraTraffic);
+
+  # Follow the host Stylix base16 palette when it is enabled. The embedded Nord
+  # palette in nixconnect-web is used when no theme file is present.
+  stylixColors = if (config.stylix.enable or false) then (config.lib.stylix.colors or { }) else { };
+  hex = value: "#${lib.removePrefix "#" value}";
+  themeCss =
+    if stylixColors == { } then
+      ""
+    else
+      ''
+        :root {
+          color-scheme: ${config.stylix.polarity or "dark"};
+        ${lib.concatStrings (
+          lib.mapAttrsToList (name: value: "  --${name}: ${hex value};\n") stylixColors
+        )}
+          --bg: var(--base00);
+          --panel: var(--base01);
+          --surface: var(--base01);
+          --surface-2: var(--base02);
+          --border: var(--base03);
+          --input: var(--base00);
+          --text: var(--base05);
+          --text-strong: var(--base06);
+          --muted: var(--base04);
+          --accent: var(--base0D);
+          --accent-text: var(--base00);
+          --success: var(--base0B);
+          --warning: var(--base0A);
+          --danger: var(--base08);
+          --error: var(--base08);
+        }
+      '';
 in
 {
   imports = [ ./module.nix ];
@@ -120,6 +152,8 @@ in
 
     boot.kernelModules = [ "wireguard" ];
 
+    environment.etc."nix-connect/theme.css".text = themeCss;
+
     systemd.services.nix-connect-vpn = {
       description = "nix-connect VPN server";
       wantedBy = [ "multi-user.target" ];
@@ -175,6 +209,7 @@ in
           "--auth-header" cfg.web.authHeader
           "--trust-header-loopback=${lib.boolToString cfg.web.trustLoopback}"
           "--pam-service" cfg.web.pamService
+          "--theme-file" "/etc/nix-connect/theme.css"
         ];
         Restart = "on-failure";
       };

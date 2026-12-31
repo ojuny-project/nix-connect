@@ -258,13 +258,13 @@ func writeSunshineApps(path string) error {
 	payload := map[string]any{
 		"env": map[string]string{},
 		"apps": []map[string]string{{
-			"name":                      remote.DefaultApp,
-			"image":                     "desktop.png",
-			"cmd":                       "",
-			"working-dir":               "",
-			"auto-detach":               "true",
-			"wait-all":                  "false",
-			"exclude-global-prep-cmd":   "false",
+			"name":                    remote.DefaultApp,
+			"image":                   "desktop.png",
+			"cmd":                     "",
+			"working-dir":             "",
+			"auto-detach":             "true",
+			"wait-all":                "false",
+			"exclude-global-prep-cmd": "false",
 		}},
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")

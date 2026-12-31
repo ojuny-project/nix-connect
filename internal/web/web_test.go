@@ -22,8 +22,20 @@ func TestHeaderAuthAndReducedView(t *testing.T) {
 	request.Header.Set("X-Home-Server-User", "alice")
 	authorized := httptest.NewRecorder()
 	handler.Handler().ServeHTTP(authorized, request)
-	if authorized.Code != http.StatusOK || !strings.Contains(authorized.Body.String(), "alice") {
+	if authorized.Code != http.StatusOK || !strings.Contains(authorized.Body.String(), "alice") || !strings.Contains(authorized.Body.String(), "/assets/app.js") {
 		t.Fatalf("unexpected page response: %d %s", authorized.Code, authorized.Body.String())
+	}
+	theme := httptest.NewRequest(http.MethodGet, "/theme.css", nil)
+	themeRecorder := httptest.NewRecorder()
+	handler.Handler().ServeHTTP(themeRecorder, theme)
+	if themeRecorder.Code != http.StatusOK || !strings.Contains(themeRecorder.Body.String(), "--accent") {
+		t.Fatalf("unexpected theme response: %d", themeRecorder.Code)
+	}
+	asset := httptest.NewRequest(http.MethodGet, "/assets/style.css", nil)
+	assetRecorder := httptest.NewRecorder()
+	handler.Handler().ServeHTTP(assetRecorder, asset)
+	if assetRecorder.Code != http.StatusOK || !strings.Contains(assetRecorder.Body.String(), ".sidebar") {
+		t.Fatalf("unexpected asset response: %d", assetRecorder.Code)
 	}
 
 	untrusted := httptest.NewRequest(http.MethodGet, "/api/status", nil)

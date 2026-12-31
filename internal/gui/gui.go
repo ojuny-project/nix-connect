@@ -600,6 +600,24 @@ func (a *App) refreshStatus() {
 		})
 		a.statusBox.Append(local)
 
+		topActions := gtk.NewBox(gtk.OrientationHorizontal, 6)
+		topActions.SetHAlign(gtk.AlignStart)
+		topActions.Append(a.remoteSettingsButton(device))
+		if url, ok := webGUIURL(device); ok {
+			open := gtk.NewButtonWithLabel("Open nix-web-gui")
+			open.SetTooltipText("Open " + url + " in your web browser")
+			open.SetHAlign(gtk.AlignStart)
+			open.ConnectClicked(func() {
+				if err := openBrowser(url); err != nil {
+					a.setError(err)
+					return
+				}
+				a.setMessage("opened " + url)
+			})
+			topActions.Append(open)
+		}
+		a.statusBox.Append(topActions)
+
 		section(a.statusBox, "Selected device")
 		field(a.statusBox, "Hostname", fallback(device.Hostname, "-"), "")
 		field(a.statusBox, "Model", fallback(device.Model, "-"), "")
@@ -624,20 +642,8 @@ func (a *App) refreshStatus() {
 				field(a.statusBox, "Peer", a.remoteSession.PeerAddress, "")
 			}
 		}
-		a.appendRemoteSettingsButton(device)
 		if url, ok := webGUIURL(device); ok {
 			field(a.statusBox, "nix-web-gui", url, "nc-mono")
-			open := gtk.NewButtonWithLabel("Open nix-web-gui")
-			open.SetTooltipText("Open " + url + " in your web browser")
-			open.SetHAlign(gtk.AlignStart)
-			open.ConnectClicked(func() {
-				if err := openBrowser(url); err != nil {
-					a.setError(err)
-					return
-				}
-				a.setMessage("opened " + url)
-			})
-			a.statusBox.Append(open)
 		}
 		section(a.statusBox, "Device jobs")
 		count, active, latest := a.deviceJobs(device)
@@ -838,7 +844,7 @@ func (a *App) appendFlakeStatus(device httpapi.Device) {
 	}
 }
 
-func (a *App) appendRemoteSettingsButton(device httpapi.Device) {
+func (a *App) remoteSettingsButton(device httpapi.Device) *gtk.Button {
 	executable, installed := nixSettingsGUI()
 	state := a.model.Registration(device.ID)
 	enabled, missing := remoteSettingsAvailability(device, state, executable, installed)
@@ -880,7 +886,7 @@ func (a *App) appendRemoteSettingsButton(device httpapi.Device) {
 			}()
 		})
 	}
-	a.statusBox.Append(button)
+	return button
 }
 
 func (a *App) launchRemoteSettings(device httpapi.Device, record registration.Record, push bool, password, executable, path string, button *gtk.Button) {
