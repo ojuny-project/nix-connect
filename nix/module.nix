@@ -37,7 +37,7 @@ let
         "--remote-capture" cfg.remote.capture
         "--remote-output" cfg.remote.output
         "--remote-helper" "${packages.nixconnect-session}/bin/nixconnect-session"
-        "--remote-sunshine" "${config.security.wrappers.nixconnect-sunshine}/bin/nixconnect-sunshine"
+        "--remote-sunshine" "${config.security.wrapperDir}/nixconnect-sunshine"
         "--remote-moonlight" "${pkgs.moonlight-qt}/bin/moonlight"
       ]
     else [ "--remote=false" ];

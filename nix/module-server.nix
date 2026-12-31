@@ -10,8 +10,13 @@ let
   extraUDPPorts = map (entry: entry.port) (lib.filter (entry: entry.protocol == "udp") cfg.vpn.extraTraffic);
 
   # Follow the host Stylix base16 palette when it is enabled. The embedded Nord
-  # palette in nixconnect-web is used when no theme file is present.
-  stylixColors = if (config.stylix.enable or false) then (config.lib.stylix.colors or { }) else { };
+  # palette in nixconnect-web is used when no theme file is present. The base16
+  # scheme attrs also carry a __functor entry, so keep only string colour values.
+  stylixColors =
+    if (config.stylix.enable or false) then
+      lib.filterAttrs (_: value: lib.isString value) (config.lib.stylix.colors or { })
+    else
+      { };
   hex = value: "#${lib.removePrefix "#" value}";
   themeCss =
     if stylixColors == { } then
