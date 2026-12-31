@@ -162,6 +162,18 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusAccepted, map[string]string{"job": id})
 	})
+	mux.HandleFunc("POST /v1/devices/{id}/push", func(w http.ResponseWriter, r *http.Request) {
+		var request PushRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		id, err := s.service.Push(r.Context(), r.PathValue("id"), request)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]string{"job": id})
+	})
 	mux.HandleFunc("POST /v1/devices/{id}/ssh", func(w http.ResponseWriter, r *http.Request) {
 		info, err := s.service.SSH(r.Context(), r.PathValue("id"))
 		if err != nil {

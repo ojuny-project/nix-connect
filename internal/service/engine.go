@@ -21,7 +21,7 @@ import (
 
 func (s *Service) RunDeploy(ctx context.Context, jobID, targetID string, request httpapi.DeployRequest) error {
 	if s.Store.Config.Kind == "installed" {
-		return s.runInstalled(ctx, jobID, request.Repository, request.Branch, request.Host, request.Hostname, request.AdminKey, request.Mode, request.Timeout, request.MagicRollback, false)
+		return s.runInstalled(ctx, jobID, request.Repository, request.Branch, request.Host, request.Hostname, request.AdminKey, request.Mode, request.Timeout, request.MagicRollback, false, "")
 	}
 	return s.runLiveDeploy(ctx, jobID, request)
 }
@@ -32,7 +32,16 @@ func (s *Service) RunUpdate(ctx context.Context, jobID, targetID string, request
 		return errors.New("service: device is not registered")
 	}
 	branch := s.registrationBranch(ctx, record)
-	return s.runInstalled(ctx, jobID, record.Repository, branch, record.Host, "", request.AdminKey, request.Mode, request.Timeout, request.MagicRollback, record.BranchAuto)
+	localSource, err := s.localUpdateSource(ctx, jobID, record.Repository, branch)
+	if err != nil {
+		return err
+	}
+	if localSource != "" {
+		if _, err := s.JobManager.SetPhase(jobID, "building"); err != nil {
+			return err
+		}
+	}
+	return s.runInstalled(ctx, jobID, record.Repository, branch, record.Host, "", request.AdminKey, request.Mode, request.Timeout, request.MagicRollback, record.BranchAuto, localSource)
 }
 
 func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpapi.DeployRequest) error {
@@ -350,7 +359,40 @@ func (s *Service) RunPublish(ctx context.Context, jobID string, request httpapi.
 	return nil
 }
 
-func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, host, hostname, adminKey, mode string, timeout int, magicOverride *bool, keepAuto bool) error {
+func (s *Service) RunPush(ctx context.Context, jobID string) error {
+	record := s.Store.Registration
+	if !record.Registered() {
+		return errors.New("service: device is not registered")
+	}
+	path := s.localFlakePath(record)
+	if path == "" {
+		return errors.New("service: local flake path is unknown")
+	}
+	info, err := s.readLocalFlake(ctx, path)
+	if err != nil {
+		return err
+	}
+	if !info.upstreamConfigured || info.upstreamRemote == "" || info.upstreamBranch == "" {
+		return errors.New("service: the local flake has no configured upstream")
+	}
+	if _, err := s.JobManager.SetPhase(jobID, "pushing "+info.upstreamRemote+"/"+info.upstreamBranch); err != nil {
+		return err
+	}
+	if _, err := s.runStatusGit(ctx, path, "push", info.upstreamRemote, "HEAD:refs/heads/"+info.upstreamBranch); err != nil {
+		return fmt.Errorf("service: push: %w", err)
+	}
+	output, err := s.runStatusGit(ctx, path, "ls-remote", "--heads", info.upstreamRemote, "refs/heads/"+info.upstreamBranch)
+	if err != nil {
+		return fmt.Errorf("service: verify push: %w", err)
+	}
+	if !strings.Contains(output, info.head) {
+		return errors.New("service: remote head does not match the local commit")
+	}
+	s.JobManager.AppendLog(jobID, "pushed "+info.head+" to "+info.upstreamURL+" "+info.upstreamBranch)
+	return nil
+}
+
+func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, host, hostname, adminKey, mode string, timeout int, magicOverride *bool, keepAuto bool, localSource string) error {
 	if repository == "" || branch == "" || host == "" {
 		return errors.New("service: repository, branch and host are required")
 	}
@@ -366,8 +408,12 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 	if err := os.MkdirAll(jobDirectory, 0o700); err != nil {
 		return err
 	}
+	targetURL := repository
+	if localSource != "" {
+		targetURL = "path:" + localSource
+	}
 	spec := deploy.WrapperSpec{
-		TargetURL: deploy.FlakeReference(repository),
+		TargetURL: deploy.FlakeReference(targetURL),
 		Host:      host,
 		Hostname:  hostname,
 		System:    "x86_64-linux",

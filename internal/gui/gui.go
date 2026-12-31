@@ -16,6 +16,7 @@ import (
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
+	"github.com/ojuny-project/nix-connect/internal/registration"
 )
 
 type App struct {
@@ -110,6 +111,9 @@ func (a *App) build() {
 				return true
 			case gdk.KEY_p:
 				a.publish()
+				return true
+			case gdk.KEY_e:
+				a.push()
 				return true
 			case gdk.KEY_a:
 				a.pair()
@@ -304,6 +308,7 @@ func (a *App) buildActions() gtk.Widgetter {
 		{"register", "document-new-symbolic", "Re_gister", "Register a flake with the selected devices (Ctrl+G)", a.register},
 		{"unregister", "edit-delete-symbolic", "U_nregister", "Remove the selected device registrations (Ctrl+N)", a.unregister},
 		{"publish", "send-to-symbolic", "_Publish", "Publish this device to a new remote (Ctrl+P)", a.publish},
+		{"push", "go-up-symbolic", "Push _changes", "Push the selected device's local flake commits to its configured upstream (Ctrl+E)", a.push},
 	}))
 	groups.Append(a.actionGroup("Connect", []actionEntry{
 		{"pair", "emblem-synchronizing-symbolic", "P_air", "Pair a device as its manager (Ctrl+A)", a.pair},
@@ -395,11 +400,18 @@ func (a *App) refresh() {
 			a.headerState.SetText("daemon online")
 			a.headerState.RemoveCSSClass("nc-state-error")
 			a.headerState.AddCSSClass("nc-state-ok")
+			changed := changedJobDevices(a.model.Jobs, snapshot.Jobs, a.model.Status.ID)
 			a.model.Apply(snapshot)
+			for _, id := range changed {
+				a.model.InvalidateRegistration(id)
+			}
 			a.refreshHeader()
 			a.updateActions()
 			signature := a.model.Signature()
 			if signature == a.lastSignature {
+				if len(changed) > 0 {
+					a.refreshStatus()
+				}
 				return false
 			}
 			a.lastSignature = signature
@@ -816,28 +828,66 @@ func (a *App) appendRemoteSettingsButton(device httpapi.Device) {
 	if enabled {
 		button.ConnectClicked(func() {
 			record := state.Record
-			button.SetSensitive(false)
-			a.setMessage("Preparing " + path + "...")
+			flake := state.Flake
+			a.setMessage("Checking " + path + "...")
 			go func() {
-				ctx, cancel := a.withTimeout(300)
-				defer cancel()
-				prepared, err := prepareRemoteCheckout(ctx, device, record)
+				ctx, cancel := a.withTimeout(30)
+				info, infoErr := a.client.Target(ctx, device.ID)
+				cancel()
+				if infoErr == nil {
+					record = info.Registration
+					flake = info.Flake
+				}
+				push := remoteSettingsNeedsPush(flake, record)
 				glib.IdleAdd(func() {
-					button.SetSensitive(true)
-					if err != nil {
-						a.setError(err)
+					if push {
+						a.formDialog("Push before remote settings", "The selected device's local flake is ahead of its registered upstream. Push it before pulling the checkout.", []formField{
+							{"Password", "", true, false, "Sudo password for the target account. Leave empty when it has passwordless sudo."},
+						}, func(values []string) error {
+							a.launchRemoteSettings(device, record, true, values[0], executable, path, button)
+							return nil
+						})
 						return
 					}
-					if err := openRemoteSettings(executable, prepared); err != nil {
-						a.setError(err)
-						return
-					}
-					a.setMessage("Opened remote settings for " + fallback(device.Hostname, device.ID))
+					a.launchRemoteSettings(device, record, false, "", executable, path, button)
 				})
 			}()
 		})
 	}
 	a.statusBox.Append(button)
+}
+
+func (a *App) launchRemoteSettings(device httpapi.Device, record registration.Record, push bool, password, executable, path string, button *gtk.Button) {
+	button.SetSensitive(false)
+	if push {
+		a.setMessage("Pushing local flake on " + fallback(device.Hostname, device.ID) + "...")
+	} else {
+		a.setMessage("Preparing " + path + "...")
+	}
+	go func() {
+		ctx, cancel := a.withTimeout(300)
+		defer cancel()
+		prepared, err := prepareRemoteSettings(ctx, a.client, device, record, push, password)
+		glib.IdleAdd(func() {
+			button.SetSensitive(true)
+			if push {
+				a.model.InvalidateRegistration(device.ID)
+				if selected, ok := a.model.SelectedDevice(); ok && selected.ID == device.ID {
+					a.refreshStatus()
+					a.updateActions()
+				}
+			}
+			if err != nil {
+				a.setError(err)
+				return
+			}
+			if err := openRemoteSettings(executable, prepared); err != nil {
+				a.setError(err)
+				return
+			}
+			a.setMessage("Opened remote settings for " + fallback(device.Hostname, device.ID))
+		})
+	}()
 }
 
 func (a *App) showBanner(text string, isError bool) {
@@ -1046,6 +1096,25 @@ func (a *App) publish() {
 		a.refresh()
 		a.refreshStatus()
 		a.setMessage("job " + job)
+		return nil
+	})
+}
+
+func (a *App) push() {
+	devices := a.selectedDevices()
+	if len(devices) == 0 {
+		a.showBanner("Select a device first.", true)
+		return
+	}
+	a.formDialog("Push to upstream", "Push each selected device's local flake commits to its configured upstream branch. Uncommitted files are not included.", []formField{
+		{"Password", "", true, false, "Sudo password for the target account. Leave empty when it has passwordless sudo."},
+	}, func(values []string) error {
+		a.forEachSelected(func(device httpapi.Device) error {
+			ctx, cancel := a.withTimeout(30)
+			defer cancel()
+			_, err := a.client.Push(ctx, device.ID, httpapi.PushRequest{Password: values[0]})
+			return err
+		}, "push accepted")
 		return nil
 	})
 }

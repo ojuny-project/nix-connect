@@ -285,6 +285,29 @@ Existing registrations fall back to the path in a local-path repository or
 `/home/<account>/repos/nix-flake`. `services.nix-connect.registration.localPath`
 seeds an explicit path on first start.
 
+## Push to local upstream
+
+When a managed device's local flake has a configured upstream branch, it can push
+the checked-out commits to that upstream. The action is available only when the
+flake status reports a configured upstream; uncommitted files are not committed
+or pushed.
+
+`nixconnect push <device>` runs the push as a target job. The TUI uses `U` and
+the GUI has a `Push changes` action, both of which prompt for the target sudo
+password when the consent gate needs one. The target pushes `HEAD` to the
+upstream branch, verifies the remote head matches the local commit, and logs the
+result. The push uses the target's local git configuration and credentials;
+nix-connect does not manage them.
+
+## Update from the local flake
+
+When the target's local checkout has a configured upstream whose repository and
+branch match the registration, update fast-forward pulls that checkout and
+builds the new system from the local path. The registration keeps the remote
+repository and branch. If the local checkout or upstream does not match, update
+keeps the existing remote build path. A pull that cannot fast-forward stops the
+update before building or activating.
+
 ## nix-web-gui
 
 When the nix-connect NixOS module is evaluated with `services.nix-web-gui`
@@ -309,7 +332,10 @@ requirement.
 Activating it prepares `~/repos/remote/<hostname>-<shortID>` from the selected
 device's registration: it clones when absent, fast-forward pulls when the origin
 URL and branch match, and replaces the checkout when the URL or branch differs.
-It then starts `nix-settings-gui --remote <path>`. Remote settings windows open
+If the selected device's local flake is ahead of its matching upstream, the
+device first runs a push job and waits for it before the local checkout pulls,
+prompting for the target sudo password when the consent gate needs one. It then
+starts `nix-settings-gui --remote <path>`. Remote settings windows open
 that checkout in remote mode, use `nix-settings-gui`'s `Save & pre-build` action
 for `nixos-rebuild build --flake`, and leave the normal nix-settings-gui flake
 path unchanged.

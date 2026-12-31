@@ -2,6 +2,9 @@ package gui
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,6 +75,121 @@ func TestRemoteSettingsAvailabilityRejectsUnmanagedDevice(t *testing.T) {
 	}
 	if len(missing) != 1 || missing[0] != "device registration is unavailable" {
 		t.Fatalf("unexpected missing list: %v", missing)
+	}
+}
+
+func TestRemoteSettingsNeedsPush(t *testing.T) {
+	record := registration.Record{Repository: "https://github.com/owner/repo.git", Branch: "main"}
+	status := httpapi.FlakeStatus{
+		CanPush:        true,
+		Comparison:     httpapi.FlakeRelated,
+		Ahead:          2,
+		UpstreamURL:    "git@github.com:owner/repo.git",
+		UpstreamBranch: "main",
+	}
+	if !remoteSettingsNeedsPush(status, record) {
+		t.Fatal("ahead matching upstream did not need a push")
+	}
+	cases := map[string]func(*httpapi.FlakeStatus){
+		"behind":      func(status *httpapi.FlakeStatus) { status.Ahead = 0; status.Behind = 2 },
+		"no upstream": func(status *httpapi.FlakeStatus) { status.CanPush = false },
+		"non-related": func(status *httpapi.FlakeStatus) { status.Comparison = httpapi.FlakeNonRelated },
+		"branch":      func(status *httpapi.FlakeStatus) { status.UpstreamBranch = "other" },
+		"repository":  func(status *httpapi.FlakeStatus) { status.UpstreamURL = "https://github.com/owner/other" },
+	}
+	for name, mutate := range cases {
+		value := status
+		mutate(&value)
+		if remoteSettingsNeedsPush(value, record) {
+			t.Fatalf("%s unexpectedly needed a push: %+v", name, value)
+		}
+	}
+}
+
+func TestCompareRepositoryNormalizesForgeForms(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"https://github.com/owner/repo", "git@github.com:owner/repo.git"},
+		{"https://github.com/owner/repo.git", "github:owner/repo"},
+		{"path:/tmp/repo/", "/tmp/repo"},
+	} {
+		if !compareRepository(pair[0], pair[1]) {
+			t.Fatalf("%q and %q did not match", pair[0], pair[1])
+		}
+	}
+	if compareRepository("https://github.com/owner/one", "https://github.com/owner/two") {
+		t.Fatal("different repositories matched")
+	}
+}
+
+func TestPrepareRemoteSettingsPushesBeforePulling(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	remote := gitRepo(t, "main")
+	pushCalls := 0
+	password := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/devices/peer/push":
+			pushCalls++
+			var request httpapi.PushRequest
+			_ = json.NewDecoder(r.Body).Decode(&request)
+			password = request.Password
+			_, _ = w.Write([]byte(`{"job":"push-job"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/push-job":
+			_, _ = w.Write([]byte(`{"id":"push-job","state":"succeeded"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := httpapi.NewRemote(server.URL, nil, nil)
+	device := httpapi.Device{ID: "peer", ShortID: "abcd1234", Hostname: "target"}
+	record := registration.Record{Repository: "path:" + remote, Branch: "main"}
+	path, err := prepareRemoteSettings(context.Background(), client, device, record, true, "push-pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pushCalls != 1 || password != "push-pw" {
+		t.Fatalf("push was not called before pull: calls %d password %q", pushCalls, password)
+	}
+	if _, err := os.Stat(filepath.Join(path, "flake.nix")); err != nil {
+		t.Fatalf("remote checkout was not cloned after push: %v", err)
+	}
+}
+
+func TestPrepareRemoteSettingsStopsWhenPushFails(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	remote := gitRepo(t, "main")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/devices/peer/push":
+			_, _ = w.Write([]byte(`{"job":"push-job"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/push-job":
+			_, _ = w.Write([]byte(`{"id":"push-job","state":"failed","error":"push rejected"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := httpapi.NewRemote(server.URL, nil, nil)
+	device := httpapi.Device{ID: "peer", ShortID: "abcd1234", Hostname: "target"}
+	record := registration.Record{Repository: "path:" + remote, Branch: "main"}
+	if _, err := prepareRemoteSettings(context.Background(), client, device, record, true, ""); err == nil || !strings.Contains(err.Error(), "push rejected") {
+		t.Fatalf("failed push did not stop remote settings: %v", err)
+	}
+	path, err := remoteCheckoutPath(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("checkout was created after the push failed: %v", err)
 	}
 }
 

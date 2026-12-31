@@ -1306,6 +1306,49 @@ func TestPublish(t *testing.T) {
 	waitForJobState(t, service.JobManager, successID, jobs.StateSucceeded)
 }
 
+func TestPush(t *testing.T) {
+	service, store := newTestService(t)
+	if _, err := service.Push(peerContext("unpaired"), store.Identity.Fingerprint(), httpapi.PushRequest{}); err == nil || err.Error() != "service: a management key is required" {
+		t.Fatalf("unexpected manager error: %v", err)
+	}
+	service.Gate = &consent.Gate{Runner: denyRunner{}}
+	if _, err := service.Push(localContext(), store.Identity.Fingerprint(), httpapi.PushRequest{}); err == nil || err.Error() != "service: consent denied" {
+		t.Fatalf("unexpected consent error: %v", err)
+	}
+	if len(service.JobManager.List()) != 0 {
+		t.Fatal("consent failure created a push job")
+	}
+
+	service.Gate = &consent.Gate{Runner: allowRunner{}}
+	jobID, err := service.Push(localContext(), store.Identity.Fingerprint(), httpapi.PushRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := waitForJobState(t, service.JobManager, jobID, jobs.StateFailed)
+	if job.Kind != jobs.KindPush || job.Error != "service: push is not configured" {
+		t.Fatalf("unexpected push job: %+v", job)
+	}
+
+	called := make(chan string, 1)
+	service.PushFunc = func(ctx context.Context, jobID string) error {
+		called <- jobID
+		return nil
+	}
+	successID, err := service.Push(localContext(), store.Identity.Fingerprint(), httpapi.PushRequest{Password: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-called:
+		if id != successID {
+			t.Fatalf("unexpected push job id %q, want %q", id, successID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("push callback was not called")
+	}
+	waitForJobState(t, service.JobManager, successID, jobs.StateSucceeded)
+}
+
 func TestResetRegistration(t *testing.T) {
 	service, store := newTestService(t)
 	if err := service.ResetRegistration(localContext()); err == nil || err.Error() != "service: device is not registered" {

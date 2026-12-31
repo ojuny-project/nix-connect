@@ -74,6 +74,8 @@ func Run(args []string) error {
 		return deploy(ctx, client, arguments, true)
 	case "publish":
 		return publish(ctx, client, arguments)
+	case "push":
+		return push(ctx, client, arguments)
 	case "build-iso":
 		return buildISO(ctx, client, arguments)
 	case "reset":
@@ -115,6 +117,7 @@ Commands:
   deploy <device> --flake URL     install or deploy a different flake
   update <device>                 update from the registered flake
   publish --remote URL            publish a no-commit device to a new remote
+  push <device>                   push the local flake commits to its upstream
   reset                           reset the registration to no-commit
   targets [remove <device>]       list or forget targets
   managers [remove <fingerprint>] list or remove accepted manager keys
@@ -502,6 +505,26 @@ func publish(ctx context.Context, client *httpapi.Client, args []string) error {
 		Branch:    *branch,
 		Password:  secret,
 	})
+	if err != nil {
+		return err
+	}
+	fmt.Println(job)
+	return nil
+}
+
+func push(ctx context.Context, client *httpapi.Client, args []string) error {
+	set := flag.NewFlagSet("push", flag.ContinueOnError)
+	password := set.String("password", "", "sudo password for the target account")
+	passwordStdin := set.Bool("password-stdin", false, "read the sudo password from stdin")
+	id, err := parseDeviceCommand(set, args, "push")
+	if err != nil {
+		return err
+	}
+	secret, err := passwordValue(*password, *passwordStdin)
+	if err != nil {
+		return err
+	}
+	job, err := client.Push(ctx, id, httpapi.PushRequest{Password: secret})
 	if err != nil {
 		return err
 	}

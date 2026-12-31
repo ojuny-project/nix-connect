@@ -25,6 +25,7 @@ type fakeService struct {
 	register  httpapi.RegisterRequest
 	deploy    httpapi.DeployRequest
 	publish   httpapi.PublishRequest
+	push      httpapi.PushRequest
 	inspect   httpapi.FlakeInspectRequest
 }
 
@@ -182,6 +183,11 @@ func (f *fakeService) Publish(_ context.Context, request httpapi.PublishRequest)
 	return "publish-job", nil
 }
 
+func (f *fakeService) Push(_ context.Context, _ string, request httpapi.PushRequest) (string, error) {
+	f.push = request
+	return "push-job", nil
+}
+
 func (f *fakeService) AuthenticateManagement(context.Context, string, []byte, []byte) (string, error) {
 	return "", errors.New("not used")
 }
@@ -323,6 +329,15 @@ func TestRunMutationCommands(t *testing.T) {
 	}
 	if service.publish.Branch != "publish-branch" {
 		t.Fatalf("publish did not forward --branch: %+v", service.publish)
+	}
+	if output, err := runCLI(t, socket, "push", "peer", "--password", "push-pw"); err != nil || !strings.Contains(output, "push-job") {
+		t.Fatalf("push: %q %v", output, err)
+	}
+	if service.push.Password != "push-pw" {
+		t.Fatalf("push did not forward the password: %+v", service.push)
+	}
+	if _, err := runCLI(t, socket, "push"); err == nil {
+		t.Fatal("push without a device was accepted")
 	}
 	if output, err := runCLI(t, socket, "build-iso"); err != nil || !strings.Contains(output, "iso-job") {
 		t.Fatalf("build-iso: %q %v", output, err)

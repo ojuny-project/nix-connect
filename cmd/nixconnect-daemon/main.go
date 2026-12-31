@@ -208,6 +208,7 @@ func run() error {
 	core.ConfirmFunc = core.VerifyActivation
 	core.ISOFunc = core.RunISO
 	core.PublishFunc = core.RunPublish
+	core.PushFunc = core.RunPush
 	core.SyncAgent = agentServer.Sync
 	for _, job := range jobManager.List() {
 		if job.State == jobs.StateConfirming {

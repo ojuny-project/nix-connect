@@ -34,6 +34,7 @@ type recordingService struct {
 	iso            ISORequest
 	isoSource      string
 	publish        PublishRequest
+	push           PushRequest
 	target         TargetInfo
 	failRegister   bool
 }
@@ -202,6 +203,11 @@ func (s *recordingService) SetISOSource(_ context.Context, source string) error 
 func (s *recordingService) Publish(_ context.Context, request PublishRequest) (string, error) {
 	s.publish = request
 	return "publish-job", nil
+}
+
+func (s *recordingService) Push(_ context.Context, _ string, request PushRequest) (string, error) {
+	s.push = request
+	return "push-job", nil
 }
 
 func (s *recordingService) AuthenticateManagement(context.Context, string, []byte, []byte) (string, error) {
@@ -376,6 +382,13 @@ func TestClientRequestsAndResponses(t *testing.T) {
 	}
 	if service.publish.RemoteURL != "https://example.invalid/new" {
 		t.Fatalf("publish not forwarded: %+v", service.publish)
+	}
+	push, err := client.Push(ctx, "peer", PushRequest{Password: "pw"})
+	if err != nil || push != "push-job" {
+		t.Fatalf("push: %q %v", push, err)
+	}
+	if service.push.Password != "pw" {
+		t.Fatalf("push not forwarded: %+v", service.push)
 	}
 }
 

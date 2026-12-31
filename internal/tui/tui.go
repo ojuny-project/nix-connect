@@ -27,34 +27,35 @@ var (
 )
 
 type model struct {
-	client      *httpapi.Client
-	devices     []httpapi.Device
-	status      httpapi.Status
-	err         error
-	cursor      int
-	detail      bool
-	detailInfo  *httpapi.TargetInfo
-	detailID    string
-	form        *form
-	message     string
-	trustView   bool
-	keysView    bool
-	managers    []trust.Manager
-	targets     []trust.Target
-	keys        []httpapi.KeyInfo
-	pending     []pairing.Request
-	trustCursor int
-	keyCursor   int
-	marked      map[string]bool
-	confirm     string
-	pairTarget  string
-	pair        *httpapi.PairResponse
-	share       *httpapi.KeyShareStartResponse
-	jobsView    bool
-	jobList     []jobs.Job
-	jobCursor   int
-	width       int
-	height      int
+	client       *httpapi.Client
+	devices      []httpapi.Device
+	status       httpapi.Status
+	err          error
+	cursor       int
+	detail       bool
+	detailInfo   *httpapi.TargetInfo
+	detailID     string
+	pushDeviceID string
+	form         *form
+	message      string
+	trustView    bool
+	keysView     bool
+	managers     []trust.Manager
+	targets      []trust.Target
+	keys         []httpapi.KeyInfo
+	pending      []pairing.Request
+	trustCursor  int
+	keyCursor    int
+	marked       map[string]bool
+	confirm      string
+	pairTarget   string
+	pair         *httpapi.PairResponse
+	share        *httpapi.KeyShareStartResponse
+	jobsView     bool
+	jobList      []jobs.Job
+	jobCursor    int
+	width        int
+	height       int
 }
 
 type formChoice struct {
@@ -406,6 +407,7 @@ func newForm(kind string) *form {
 		"register":   {"flake URL", "branch", "hostname", "account", "sudo password"},
 		"unregister": {"sudo password"},
 		"publish":    {"new remote", "branch", "sudo password"},
+		"push":       {"sudo password"},
 		"iso":        {"template source", "output link"},
 		"receive":    {"sharing device", "share secret"},
 	}[kind]
@@ -822,6 +824,13 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if m.keyCursor >= len(m.keys) && len(m.keys) > 0 {
 			m.keyCursor = len(m.keys) - 1
 		}
+		if m.detail && m.client != nil {
+			if device, ok := m.selected(); ok && (device.Managed || device.Self) {
+				m.detailID = device.ID
+				m.detailInfo = nil
+				return m, loadTarget(m.client, device.ID)
+			}
+		}
 	case tea.WindowSizeMsg:
 		m.width = message.Width
 		m.height = message.Height
@@ -849,8 +858,24 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case targetMsg:
 		m.err = message.err
 		m.message = ""
+		if m.pushDeviceID != "" && m.pushDeviceID == message.deviceID {
+			id := m.pushDeviceID
+			m.pushDeviceID = ""
+			if message.err == nil {
+				if !message.info.Flake.CanPush {
+					m.err = nil
+					m.message = "selected device has no local upstream"
+				} else {
+					m.err = nil
+					m.message = ""
+					form := newForm("push")
+					form.deviceID = id
+					m.form = form
+				}
+			}
+		}
 		if message.err == nil {
-			if m.form != nil && m.form.deviceID == message.deviceID {
+			if m.form != nil && m.form.deviceID == message.deviceID && m.form.kind == "deploy" {
 				m.form.applyTarget(message.info)
 			}
 			if m.detail && m.detailID == message.deviceID {
@@ -1008,6 +1033,15 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "p":
 		m.confirm = ""
 		m.form = newForm("publish")
+	case "U":
+		m.confirm = ""
+		device, ok := m.selected()
+		if !ok || m.client == nil {
+			return m, nil
+		}
+		m.pushDeviceID = device.ID
+		m.message = "checking local upstream on " + fallback(device.Hostname, device.ID) + "..."
+		return m, loadTarget(m.client, device.ID)
 	case "I":
 		m.confirm = ""
 		m.form = newForm("iso")
@@ -1407,6 +1441,8 @@ func (m model) submitForm() (tea.Model, tea.Cmd) {
 				Branch:    values[1],
 				Password:  values[2],
 			})
+		case "push":
+			job, err = m.client.Push(ctx, device.ID, pushRequest(values))
 		}
 		if err != nil {
 			failures = append(failures, device.ID+": "+err.Error())
@@ -1438,6 +1474,14 @@ func (m model) View() string {
 	default:
 		return m.viewHome()
 	}
+}
+
+func pushRequest(values []string) httpapi.PushRequest {
+	password := ""
+	if len(values) > 0 {
+		password = values[0]
+	}
+	return httpapi.PushRequest{Password: password}
 }
 
 func truncate(value string, length int) string {

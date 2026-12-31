@@ -253,6 +253,42 @@ func TestRemoteUpdateForwardsTheSelectedKey(t *testing.T) {
 	}
 }
 
+func TestRemotePushForwardsToTheTarget(t *testing.T) {
+	admin, adminStore := newTestService(t)
+	target, targetStore := newTestService(t)
+	authorizeManager(t, targetStore, adminStore)
+	called := make(chan string, 1)
+	target.PushFunc = func(ctx context.Context, jobID string) error {
+		called <- jobID
+		return nil
+	}
+	port := startTargetServer(t, target)
+	admin.Registry.Upsert(info.Payload{
+		ID:          targetStore.Identity.Fingerprint(),
+		Hostname:    "target",
+		Kind:        "installed",
+		ControlPort: port,
+		PublicKey:   targetStore.Identity.Public,
+	}, "127.0.0.1")
+
+	jobID, err := admin.Push(localContext(), targetStore.Identity.Fingerprint(), httpapi.PushRequest{Password: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-called:
+		if id != jobID {
+			t.Fatalf("unexpected push job id %q, want %q", id, jobID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("target push callback was not called")
+	}
+	waitForJobState(t, target.JobManager, jobID, jobs.StateSucceeded)
+	if _, ok := admin.remoteJob(jobID); !ok {
+		t.Fatal("remote push job was not tracked")
+	}
+}
+
 func TestRemoteAccessRequiresAnAcceptedManagerKey(t *testing.T) {
 	admin, adminStore := newTestService(t)
 	target, targetStore := newTestService(t)

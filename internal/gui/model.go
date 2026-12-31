@@ -249,9 +249,45 @@ func (m *Model) actionAvailable(action string) bool {
 		return ok && (device.Managed || device.Self || device.Kind == "live")
 	case "redeploy":
 		return ok && !device.Self && device.Managed
+	case "push":
+		if !ok {
+			return false
+		}
+		return pushAvailable(device, m.Registration(device.ID))
 	default:
 		return true
 	}
+}
+
+func pushAvailable(device httpapi.Device, state RegistrationState) bool {
+	if !device.Self && !device.Managed {
+		return false
+	}
+	return state.Loaded && state.Err == "" && state.Flake.CanPush
+}
+
+func changedJobDevices(previous, current []jobs.Job, selfID string) []string {
+	before := make(map[string]jobs.State, len(previous))
+	for _, job := range previous {
+		before[job.ID] = job.State
+	}
+	seen := make(map[string]bool)
+	var result []string
+	for _, job := range current {
+		if state, ok := before[job.ID]; ok && state == job.State {
+			continue
+		}
+		target := job.Target
+		if job.Local && selfID != "" {
+			target = selfID
+		}
+		if target == "" || seen[target] {
+			continue
+		}
+		seen[target] = true
+		result = append(result, target)
+	}
+	return result
 }
 
 func webGUIURL(device httpapi.Device) (string, bool) {

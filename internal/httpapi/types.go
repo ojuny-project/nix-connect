@@ -111,6 +111,10 @@ type UpdateRequest struct {
 	Timeout       int    `json:"timeout,omitempty"`
 }
 
+type PushRequest struct {
+	Password string `json:"password,omitempty"`
+}
+
 type SSHInfo struct {
 	Host        string `json:"host"`
 	User        string `json:"user"`
@@ -147,6 +151,7 @@ type FlakeStatus struct {
 	LocalBranch        string `json:"localBranch,omitempty"`
 	UpstreamURL        string `json:"upstreamUrl,omitempty"`
 	UpstreamBranch     string `json:"upstreamBranch,omitempty"`
+	CanPush            bool   `json:"canPush,omitempty"`
 	LocalRevision      string `json:"localRevision,omitempty"`
 	Ahead              int    `json:"ahead"`
 	Behind             int    `json:"behind"`
@@ -282,6 +287,7 @@ type Service interface {
 	Unregister(ctx context.Context, id string, password string) error
 	Deploy(ctx context.Context, id string, request DeployRequest) (string, error)
 	Update(ctx context.Context, id string, request UpdateRequest) (string, error)
+	Push(ctx context.Context, id string, request PushRequest) (string, error)
 	SSH(ctx context.Context, id string) (SSHInfo, error)
 	Target(ctx context.Context, id string) (TargetInfo, error)
 	Jobs(ctx context.Context) []jobs.Job

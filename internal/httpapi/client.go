@@ -106,6 +106,14 @@ func (c *Client) Update(ctx context.Context, id string, request UpdateRequest) (
 	return response.Job, err
 }
 
+func (c *Client) Push(ctx context.Context, id string, request PushRequest) (string, error) {
+	var response struct {
+		Job string `json:"job"`
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/push", request, &response)
+	return response.Job, err
+}
+
 func (c *Client) SSH(ctx context.Context, id string) (SSHInfo, error) {
 	var result SSHInfo
 	err := c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/ssh", nil, &result)

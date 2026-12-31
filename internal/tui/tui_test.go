@@ -87,6 +87,36 @@ func TestViewShowsFlakeStatusInDetail(t *testing.T) {
 	}
 }
 
+func TestPushActionRequiresUpstreamAndOpensPasswordForm(t *testing.T) {
+	value := sampleModel()
+	value.client = httpapi.NewLocal("/tmp/nix-connect-missing.sock")
+	updated, command := value.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("U")})
+	value = updated.(model)
+	if command == nil || value.pushDeviceID != "self-fingerprint" {
+		t.Fatalf("push check was not started: %+v", value)
+	}
+	updated, _ = value.Update(targetMsg{
+		deviceID: "self-fingerprint",
+		info:     httpapi.TargetInfo{Flake: httpapi.FlakeStatus{CanPush: false}},
+	})
+	value = updated.(model)
+	if value.form != nil || !strings.Contains(value.View(), "no local upstream") {
+		t.Fatalf("push opened without a local upstream:\n%s", value.View())
+	}
+	value.pushDeviceID = "self-fingerprint"
+	updated, _ = value.Update(targetMsg{
+		deviceID: "self-fingerprint",
+		info:     httpapi.TargetInfo{Flake: httpapi.FlakeStatus{CanPush: true}},
+	})
+	value = updated.(model)
+	if value.form == nil || value.form.kind != "push" || len(value.form.labels) != 1 || value.form.labels[0] != "sudo password" {
+		t.Fatalf("push form was not opened: %+v", value.form)
+	}
+	if request := pushRequest([]string{"secret"}); request.Password != "secret" {
+		t.Fatalf("unexpected push request: %+v", request)
+	}
+}
+
 func TestTargetMessageStoresDetailFlakeStatus(t *testing.T) {
 	value := sampleModel()
 	value.cursor = 0

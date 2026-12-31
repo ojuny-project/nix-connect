@@ -81,6 +81,8 @@ produces.
   does not manage, store or inspect credentials.
 - Local flake status reads the checkout and compares revisions in a temporary git
   repository. It does not modify the user's checkout.
+- Push runs git on the target with the target's local configuration and
+  credentials. nix-connect does not manage them.
 
 ### 4.3 Target provisioning
 
@@ -226,6 +228,7 @@ GUI launches a terminal emulator with the same parameters.
 - `ncon register <device> --flake URL`
 - `ncon unregister <device>`
 - `ncon publish --remote URL`
+- `ncon push <device>`
 - `ncon reset`
 - `ncon build-iso [--source URL] [--output PATH]`
 - `ncon pair start <device>`, `ncon pair pending`, `ncon pair confirm <device> <code>`
@@ -285,7 +288,9 @@ device. It shows the registered flake URL and branch, the local flake path, the
 local checkout's upstream URL and branch, and the ahead/behind comparison with
 the registered branch. When the registered and local histories share no commit,
 the comparison reads `non-related`. The section refreshes on rescan and after
-mutating actions.
+mutating actions. The GUI and TUI expose a push action for a device whose local
+branch has a configured upstream; it pushes the checked-out commits to the
+upstream branch and does not commit uncommitted files.
 
 The status panel also shows an `Open remote settings` button for the selected
 device. It is enabled only when `nix-settings-gui` is installed locally and the
@@ -295,7 +300,10 @@ the existing target endpoint for the self device and managed peers and is not
 added to the public discovery payload. The action prepares
 `~/repos/remote/<hostname>-<shortID>` by cloning when absent, fast-forward
 pulling when the origin URL and branch match, or replacing the checkout when
-the URL or branch differs. It then launches
+the URL or branch differs. If the selected device's local flake is ahead of its
+matching upstream, it first runs a push job on that device and waits for it,
+prompting for the sudo password when the consent gate needs one, then pulls on
+the local system. It then launches
 `nix-settings-gui --remote <checkout-path>`. The remote window mode is a
 nix-settings-gui feature: it exposes `Save & pre-build` for
 `nixos-rebuild build --flake`, keeps one window per canonical remote path, and
@@ -540,7 +548,8 @@ an install.
 | installed | info | control plane | read-only details | pairing |
 | installed | ssh | system ssh with daemon agent socket | interactive session | SSH key, password for sudo |
 | installed | deploy a different flake | deploy-rs | replace system configuration, keep user files, move registration on success | sudo gate |
-| installed | update | deploy-rs from the registered flake | replace system configuration from the registered branch | sudo gate |
+| installed | update | deploy-rs from the registered flake | replace system configuration from the registered branch; use and fast-forward pull the matching local checkout | sudo gate |
+| installed | push | target git push | push the checked-out commits to the configured upstream branch | sudo gate |
 | installed | register, change, unregister | daemon state | change the flake association | sudo gate |
 | installed, no-commit | publish | local git push | link the device to a new remote and enable updates | sudo gate |
 | any | key re-deploy | control plane | install the selected manager key and remove the others, keeping the target's own keys | management signature |
@@ -581,7 +590,8 @@ target:
 4. The password is sent over mTLS, used once, then zeroed. It is never logged,
    persisted, or included in a job record.
 
-The gate applies to deploy, update, register, change, unregister and publish.
+The gate applies to deploy, update, register, change, unregister, publish and
+push.
 
 The deploytarget ISO's live account has NOPASSWD sudo, so an ISO install requires
 no password. This is not a special case; it is the same rule.
@@ -639,6 +649,7 @@ requires one.
 - `POST /v1/devices/{id}/unregister`
 - `POST /v1/devices/{id}/deploy`
 - `POST /v1/devices/{id}/update`
+- `POST /v1/devices/{id}/push`
 - `POST /v1/devices/{id}/ssh`
 - `GET /v1/devices/{id}/target`
 - `POST /v1/devices/{id}/keys`
@@ -703,7 +714,7 @@ revision, timestamps, a log ring buffer, a redacted error field, the previous
 system path, the canary path, the confirmation deadline, the confirmer
 fingerprint and the rollback outcome.
 
-Kinds: `install`, `deploy`, `update`, `iso`, `publish`.
+Kinds: `install`, `deploy`, `update`, `iso`, `publish`, `push`.
 
 States: `queued`, `preparing`, `building`, `staged`, `copying`, `handing_off`,
 `installing`, `activating`, `awaiting_confirmation`, `confirming`, `verifying`,
@@ -785,8 +796,12 @@ to a file, the store or the log.
 1. The administrator selects update and the confirmation mode, automatic or
    manual, or accepts the module default.
 2. The target applies the consent gate.
-3. The target fetches the latest commit on the registered branch, evaluates
-   `nixosConfigurations.<host>` and stops if the host is absent.
+3. When the local checkout has a configured upstream whose repository and branch
+   match the registration, the target fast-forward pulls the local checkout and
+   builds from that path; otherwise it fetches the latest commit on the
+   registered branch. A failed fast-forward pull stops before build or
+   activation. It evaluates `nixosConfigurations.<host>` and stops if the host is
+   absent.
 4. The target captures the previous system path and builds the new system.
 5. The target starts the deploy-rs activation in a transient systemd unit. With
    magic rollback on, the unit runs with `--magic-rollback --auto-rollback`, the
@@ -1162,8 +1177,10 @@ The recipient then runs publish to link their own remote.
 - identity generation, fingerprint stability, key permissions
 - info payload signing and verification, including tampering
 - nix-web-gui enablement propagation, signed public fields and GUI URL generation
-- remote settings availability, missing-requirement tooltips and checkout clone,
-  pull and replacement behavior
+- remote settings availability, missing-requirement tooltips, push-before-pull
+  behavior and checkout clone, pull and replacement behavior
+- push availability, target push jobs, upstream matching and local update
+  checkout pulls
 - discovery scanning, self-exclusion and the public-IP gate
 - trust records, one-way pairing, the self-key rejection and request expiry
 - management request signatures, including tampering, stale timestamps and

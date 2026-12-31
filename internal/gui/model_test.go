@@ -275,6 +275,39 @@ func TestSetTargetCachesFlakeStatus(t *testing.T) {
 	}
 }
 
+func TestPushAvailabilityRequiresCachedFlakeUpstream(t *testing.T) {
+	value := NewModel(nil)
+	value.Devices = []httpapi.Device{{ID: "peer", Managed: true}}
+	value.Select(0)
+	if value.actionAvailable("push") {
+		t.Fatal("push was enabled before the flake status loaded")
+	}
+	value.SetTarget("peer", httpapi.TargetInfo{Flake: httpapi.FlakeStatus{CanPush: true}}, nil)
+	if !value.actionAvailable("push") {
+		t.Fatal("push was disabled with a configured upstream")
+	}
+	if pushAvailable(httpapi.Device{ID: "peer"}, RegistrationState{Loaded: true, Flake: httpapi.FlakeStatus{CanPush: true}}) {
+		t.Fatal("push was available without a device or registration")
+	}
+}
+
+func TestChangedJobDevicesInvalidatesFlakeStatus(t *testing.T) {
+	previous := []jobs.Job{{ID: "push", Kind: jobs.KindPush, Target: "target", State: jobs.StatePreparing}}
+	current := []jobs.Job{{ID: "push", Kind: jobs.KindPush, Target: "target", State: jobs.StateSucceeded}}
+	changed := changedJobDevices(previous, current, "self")
+	if len(changed) != 1 || changed[0] != "target" {
+		t.Fatalf("unexpected changed devices: %v", changed)
+	}
+	if changed := changedJobDevices(current, current, "self"); len(changed) != 0 {
+		t.Fatalf("unchanged jobs invalidated devices: %v", changed)
+	}
+	localPrevious := []jobs.Job{{ID: "local", Local: true, Target: "self", State: jobs.StatePreparing}}
+	localCurrent := []jobs.Job{{ID: "local", Local: true, Target: "self", State: jobs.StateSucceeded}}
+	if changed := changedJobDevices(localPrevious, localCurrent, "self"); len(changed) != 1 || changed[0] != "self" {
+		t.Fatalf("local job did not invalidate the self device: %v", changed)
+	}
+}
+
 func TestISOOutputPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

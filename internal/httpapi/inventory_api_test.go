@@ -353,6 +353,14 @@ func TestAPIPublish(t *testing.T) {
 	}
 }
 
+func TestAPIPush(t *testing.T) {
+	handler := localHandler(NewServer(&fakeService{}, nil))
+	recorder := apiRequest(t, handler, "POST", "/v1/devices/peer/push", `{"password":"pw"}`)
+	if recorder.Code != http.StatusAccepted || !strings.Contains(recorder.Body.String(), `"job":"job"`) {
+		t.Fatalf("unexpected response %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
 // INVENTORY: api.18.1
 // INVENTORY: api.18.2
 // INVENTORY: api.18.3

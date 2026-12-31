@@ -23,6 +23,7 @@ const (
 	KindUpdate  Kind = "update"
 	KindISO     Kind = "iso"
 	KindPublish Kind = "publish"
+	KindPush    Kind = "push"
 )
 
 type State string

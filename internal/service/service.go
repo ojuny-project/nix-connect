@@ -68,6 +68,7 @@ type Service struct {
 	UpdateFunc  func(ctx context.Context, jobID, targetID string, request httpapi.UpdateRequest) error
 	ISOFunc     func(ctx context.Context, jobID string, request httpapi.ISORequest) error
 	PublishFunc func(ctx context.Context, jobID string, request httpapi.PublishRequest) error
+	PushFunc    func(ctx context.Context, jobID string) error
 	ConfirmFunc func(ctx context.Context, job jobs.Job) error
 	ScanFunc    func(ctx context.Context) int
 	SyncAgent   func(keys []ed25519.PrivateKey) error
@@ -779,6 +780,39 @@ func (s *Service) Update(ctx context.Context, id string, request httpapi.UpdateR
 			return errors.New("service: update engine is not configured")
 		}
 		return s.UpdateFunc(ctx, job.ID, id, request)
+	})
+	return job.ID, nil
+}
+
+func (s *Service) Push(ctx context.Context, id string, request httpapi.PushRequest) (string, error) {
+	id = s.resolveDevice(id)
+	if err := s.requireManager(ctx); err != nil {
+		return "", err
+	}
+	if id != s.Store.Identity.Fingerprint() {
+		client, err := s.remoteClient(id)
+		if err != nil {
+			return "", err
+		}
+		jobID, err := client.Push(ctx, id, request)
+		if err != nil {
+			return "", err
+		}
+		s.rememberRemoteJob(id, jobID)
+		return jobID, nil
+	}
+	if err := s.authorize(ctx, s.Store.Config.Account, request.Password); err != nil {
+		return "", err
+	}
+	job, err := s.JobManager.Create(jobs.KindPush, s.Store.Identity.Fingerprint(), id)
+	if err != nil {
+		return "", err
+	}
+	go s.runJob(job.ID, func(ctx context.Context) error {
+		if s.PushFunc == nil {
+			return errors.New("service: push is not configured")
+		}
+		return s.PushFunc(ctx, job.ID)
 	})
 	return job.ID, nil
 }

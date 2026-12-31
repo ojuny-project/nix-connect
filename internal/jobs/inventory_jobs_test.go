@@ -48,6 +48,7 @@ func TestJobKinds(t *testing.T) {
 		KindUpdate:  "update",
 		KindISO:     "iso",
 		KindPublish: "publish",
+		KindPush:    "push",
 	}
 	for kind, want := range cases {
 		if string(kind) != want {
@@ -58,7 +59,7 @@ func TestJobKinds(t *testing.T) {
 
 // INVENTORY: jobs.1.2
 func TestKindJSON(t *testing.T) {
-	for _, kind := range []Kind{KindInstall, KindDeploy, KindUpdate, KindISO, KindPublish} {
+	for _, kind := range []Kind{KindInstall, KindDeploy, KindUpdate, KindISO, KindPublish, KindPush} {
 		data, err := json.Marshal(kind)
 		if err != nil {
 			t.Fatal(err)
@@ -259,7 +260,7 @@ func TestCreateInitialState(t *testing.T) {
 
 // INVENTORY: jobs.1.4
 func TestNoOtherKindIsProduced(t *testing.T) {
-	known := map[string]bool{"jobs.KindInstall": true, "jobs.KindDeploy": true, "jobs.KindUpdate": true, "jobs.KindISO": true, "jobs.KindPublish": true}
+	known := map[string]bool{"jobs.KindInstall": true, "jobs.KindDeploy": true, "jobs.KindUpdate": true, "jobs.KindISO": true, "jobs.KindPublish": true, "jobs.KindPush": true}
 	roots := []string{".", "../service", "../deploy", "../httpapi"}
 	pattern := regexp.MustCompile(`jobs\.Kind[A-Za-z]+`)
 	for _, root := range roots {

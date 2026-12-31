@@ -591,6 +591,31 @@ Tests cover ahead, behind, diverged and non-related histories, missing local
 checkouts, unregistered devices, local path and account home fallbacks, target
 wiring, CLI text and JSON output, TUI detail rendering and GUI status rows.
 
+## Managed flake push
+
+`FlakeStatus` carries `canPush`, set only when the local branch has a configured
+upstream (`@{upstream}`). `PushRequest` and `POST /v1/devices/{id}/push` create a
+`push` job on the target or forward to it from a manager. The target applies the
+consent gate, resolves the local checkout, requires the configured upstream and
+runs `git push <remote> HEAD:refs/heads/<branch>`, then verifies the remote head
+with `ls-remote` and logs the pushed revision. Uncommitted files are not
+committed. The CLI exposes `nixconnect push <device>`, the TUI uses `U` and the
+GUI adds a `Push changes` action enabled only by the cached flake status.
+
+## Local flake update
+
+Repository matching canonicalizes `path:`, absolute paths, trailing slashes,
+`.git`, and common GitHub and GitLab HTTPS, SSH and flake forms. Update resolves
+the local checkout and its configured upstream; when the upstream repository and
+branch match the registration, it runs `git pull --ff-only --no-rebase` and
+builds the target wrapper from `path:<local>` while the registration keeps the
+remote repository and branch. A pull failure stops before any build or
+activation. Mismatched or missing checkouts keep the existing remote build path.
+
+Remote settings checks the selected device's flake status; when its local flake
+is ahead of a matching upstream, it runs and waits for a push job before pulling
+the local remote-settings checkout, prompting for the consent password.
+
 ## Test implementation results
 
 Automated Go tests now cover identity, info, discovery, registry, state,

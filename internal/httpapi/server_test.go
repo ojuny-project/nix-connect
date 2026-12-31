@@ -207,6 +207,10 @@ func (f *fakeService) Publish(ctx context.Context, request PublishRequest) (stri
 	return "job", nil
 }
 
+func (f *fakeService) Push(ctx context.Context, id string, request PushRequest) (string, error) {
+	return "job", nil
+}
+
 func (f *fakeService) AuthenticateManagement(ctx context.Context, key string, payload, signature []byte) (string, error) {
 	f.signatureCalls++
 	if f.authorized == nil || !f.authorized[key] || len(signature) == 0 {

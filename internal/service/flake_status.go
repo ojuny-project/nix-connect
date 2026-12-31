@@ -14,10 +14,12 @@ import (
 )
 
 type localFlakeInfo struct {
-	head           string
-	branch         string
-	upstreamURL    string
-	upstreamBranch string
+	head               string
+	branch             string
+	upstreamRemote     string
+	upstreamURL        string
+	upstreamBranch     string
+	upstreamConfigured bool
 }
 
 func (s *Service) flakeStatus(ctx context.Context, record registration.Record) httpapi.FlakeStatus {
@@ -45,6 +47,7 @@ func (s *Service) flakeStatus(ctx context.Context, record registration.Record) h
 	status.LocalBranch = info.branch
 	status.UpstreamURL = info.upstreamURL
 	status.UpstreamBranch = info.upstreamBranch
+	status.CanPush = info.upstreamConfigured
 	status.LocalRevision = info.head
 	if strings.TrimSpace(record.Branch) == "" {
 		status.Comparison = httpapi.FlakeUnavailable
@@ -126,8 +129,10 @@ func (s *Service) readLocalFlake(ctx context.Context, path string) (localFlakeIn
 		ref = strings.TrimSpace(ref)
 		if remote, branch, ok := strings.Cut(ref, "/"); ok && remote != "" {
 			if url, err := s.runStatusGit(ctx, path, "remote", "get-url", remote); err == nil {
+				info.upstreamRemote = remote
 				info.upstreamURL = strings.TrimSpace(url)
 				info.upstreamBranch = branch
+				info.upstreamConfigured = true
 			}
 		}
 	}

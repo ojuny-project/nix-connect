@@ -3,12 +3,15 @@ package gui
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
+	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/pathutil"
 	"github.com/ojuny-project/nix-connect/internal/registration"
 )
@@ -48,8 +51,100 @@ func gitRemoteURL(repository string) string {
 	return value
 }
 
+func canonicalRepository(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	value = gitRemoteURL(value)
+	if filepath.IsAbs(value) || strings.HasPrefix(value, "./") || strings.HasPrefix(value, "../") {
+		return "path:" + filepath.Clean(value)
+	}
+	value = strings.TrimRight(value, "/")
+	value = strings.TrimSuffix(value, ".git")
+	if strings.HasPrefix(value, "git@") {
+		rest := strings.TrimPrefix(value, "git@")
+		if host, path, ok := strings.Cut(rest, ":"); ok {
+			return forgeRepository(host, path)
+		}
+	}
+	if parsed, err := url.Parse(value); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+		return forgeRepository(parsed.Host, parsed.Path)
+	}
+	if scheme, rest, ok := strings.Cut(value, ":"); ok && scheme != "" && rest != "" && !strings.Contains(rest, "://") {
+		return forgeRepository(scheme, rest)
+	}
+	return value
+}
+
+func forgeRepository(host, path string) string {
+	host = strings.ToLower(strings.TrimPrefix(host, "www."))
+	path = strings.Trim(path, "/")
+	path = strings.TrimSuffix(path, ".git")
+	switch host {
+	case "github.com", "github":
+		return "github:" + path
+	case "gitlab.com", "gitlab":
+		return "gitlab:" + path
+	default:
+		return host + "/" + path
+	}
+}
+
 func compareRepository(left, right string) bool {
-	return strings.TrimSuffix(gitRemoteURL(left), "/") == strings.TrimSuffix(gitRemoteURL(right), "/")
+	left = canonicalRepository(left)
+	right = canonicalRepository(right)
+	return left != "" && left == right
+}
+
+func remoteSettingsNeedsPush(status httpapi.FlakeStatus, record registration.Record) bool {
+	if !status.CanPush || status.Comparison != httpapi.FlakeRelated || status.Ahead <= 0 {
+		return false
+	}
+	if status.UpstreamURL == "" || status.UpstreamBranch == "" {
+		return false
+	}
+	if strings.TrimSpace(record.Repository) == "" || strings.TrimSpace(record.Branch) == "" {
+		return false
+	}
+	return status.UpstreamBranch == record.Branch && compareRepository(status.UpstreamURL, record.Repository)
+}
+
+func waitForPushJob(ctx context.Context, client *httpapi.Client, jobID string) error {
+	for {
+		job, err := client.Job(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		switch job.State {
+		case jobs.StateSucceeded:
+			return nil
+		case jobs.StateFailed, jobs.StateCancelled, jobs.StateRolledBack, jobs.StateInterrupted:
+			message := httpapi.CleanError(job.Error)
+			if message == "" {
+				message = string(job.State)
+			}
+			return fmt.Errorf("%s", message)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func prepareRemoteSettings(ctx context.Context, client *httpapi.Client, device httpapi.Device, record registration.Record, push bool, password string) (string, error) {
+	if push {
+		jobID, err := client.Push(ctx, device.ID, httpapi.PushRequest{Password: password})
+		if err != nil {
+			return "", fmt.Errorf("push before remote settings: %w", err)
+		}
+		if err := waitForPushJob(ctx, client, jobID); err != nil {
+			return "", fmt.Errorf("push before remote settings: %w", err)
+		}
+	}
+	return prepareRemoteCheckout(ctx, device, record)
 }
 
 func remoteSettingsArgs(path string) []string {
