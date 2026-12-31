@@ -448,33 +448,34 @@ in
       authorizedKeysFiles = lib.optional (cfg.adminAuthorizedKeyFile != "") cfg.adminAuthorizedKeyFile;
     };
 
-    networking.firewall = lib.mkIf cfg.openFirewall {
-      allowedTCPPorts = [ cfg.infoPort cfg.controlPort cfg.sshPort ];
-    };
-
-    # Allow the nix-connect traffic allowlist on the client VPN interface even
-    # when the host firewall opens the LAN ports only on a specific interface.
-    networking.firewall = lib.mkIf (!serverMode && cfg.serverClient.enable) {
-      interfaces.${vpnInterface} = {
-        allowedTCPPorts = lib.unique [
-          cfg.infoPort
-          cfg.controlPort
-          cfg.sshPort
-          # Remote control and Moonlight/Sunshine ports declared by internal/remote.
-          47984
-          47989
-          47990
-          48010
-        ];
-        allowedUDPPorts = [
-          47998
-          47999
-          48000
-          48002
-          48010
-        ];
-      };
-    };
+    networking.firewall = lib.mkMerge [
+      (lib.mkIf cfg.openFirewall {
+        allowedTCPPorts = [ cfg.infoPort cfg.controlPort cfg.sshPort ];
+      })
+      # Allow the nix-connect traffic allowlist on the client VPN interface even
+      # when the host firewall opens the LAN ports only on a specific interface.
+      (lib.mkIf (!serverMode && cfg.serverClient.enable) {
+        interfaces.${vpnInterface} = {
+          allowedTCPPorts = lib.unique [
+            cfg.infoPort
+            cfg.controlPort
+            cfg.sshPort
+            # Remote control and Moonlight/Sunshine ports declared by internal/remote.
+            47984
+            47989
+            47990
+            48010
+          ];
+          allowedUDPPorts = [
+            47998
+            47999
+            48000
+            48002
+            48010
+          ];
+        };
+      })
+    ];
 
     security.pam.services.${cfg.pamService} = { };
 
