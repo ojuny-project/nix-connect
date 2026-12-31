@@ -345,6 +345,12 @@ in
   config = lib.mkIf cfg.enable {
     users.groups.nix-connect = { };
 
+    # The VPN is managed by nix-connect directly. Keep NetworkManager from
+    # adopting the interface as an external WireGuard profile that desktop VPN
+    # panels expose and can disconnect.
+    networking.networkmanager.unmanaged =
+      lib.optional (serverMode || cfg.serverClient.enable) "interface-name:${vpnInterface}";
+
     boot.kernelModules = lib.mkIf cfg.serverClient.enable [ "wireguard" ];
 
     hardware.uinput.enable = true;
