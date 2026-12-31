@@ -4,6 +4,25 @@ let
   packages = import ./packages.nix { inherit pkgs; };
   sunshineServiceEnabled = (options ? services.sunshine) && config.services.sunshine.enable;
 
+  amfHeaders =
+    pkgs.amf-headers.overrideAttrs (
+      old:
+      if old.version == "1.5.3" then
+        {
+          src = pkgs.fetchFromGitHub {
+            owner = "GPUOpen-LibrariesAndSDKs";
+            repo = "AMF";
+            tag = "v${old.version}";
+            hash = "sha256-A2zO8XE8ndMzjSlbM1QWOvrhFOzfO6x9JTjMVtW2h/g=";
+            sparseCheckout = [ "amf/public/include" ];
+          };
+        }
+      else
+        { }
+    );
+
+  sunshine = pkgs.sunshine.override { amf-headers = amfHeaders; };
+
   registrationRecord = lib.optionalAttrs (cfg.registration.repository != "") {
     repository = cfg.registration.repository;
     branch = cfg.registration.branch;
@@ -324,35 +343,13 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    nixpkgs.overlays = [
-      (
-        final: prev: {
-          amf-headers = prev.amf-headers.overrideAttrs (
-            old:
-            if old.version == "1.5.3" then
-              {
-                src = prev.fetchFromGitHub {
-                  owner = "GPUOpen-LibrariesAndSDKs";
-                  repo = "AMF";
-                  tag = "v${old.version}";
-                  hash = "sha256-A2zO8XE8ndMzjSlbM1QWOvrhFOzfO6x9JTjMVtW2h/g=";
-                  sparseCheckout = [ "amf/public/include" ];
-                };
-              }
-            else
-              { }
-          );
-        }
-      )
-    ];
-
     users.groups.nix-connect = { };
 
     boot.kernelModules = lib.mkIf cfg.serverClient.enable [ "wireguard" ];
 
     hardware.uinput.enable = true;
 
-    services.udev.packages = lib.optional (!sunshineServiceEnabled) pkgs.sunshine;
+    services.udev.packages = lib.optional (!sunshineServiceEnabled) sunshine;
 
     users.groups.uinput.members =
       lib.unique (
@@ -367,7 +364,7 @@ in
     security.wrappers.nixconnect-sunshine = {
       owner = "root";
       group = "root";
-      source = lib.getExe pkgs.sunshine;
+      source = lib.getExe sunshine;
       capabilities = "cap_sys_admin+ep";
     };
 
@@ -450,7 +447,7 @@ in
         pkgs.wl-clipboard
         pkgs.xclip
       ]
-      ++ lib.optional (!sunshineServiceEnabled) pkgs.sunshine
+      ++ lib.optional (!sunshineServiceEnabled) sunshine
       ++ lib.optionals cfg.serverClient.enable [
         pkgs.iproute2
         pkgs.wireguard-tools
