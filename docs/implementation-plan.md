@@ -658,3 +658,26 @@ The nix-connect coverage file was refreshed after test implementation and marks
 232 tests as existing. The remaining `existing: no` entries are mostly VM,
 install, ISO, GUI and failure-path coverage that needs a quiet machine or a
 second node.
+
+## Server mode implementation
+
+Server mode is implemented in a separate server module and programs, alongside
+the LAN-only default module:
+
+- `internal/vpn`: WireGuard key handling, overlay addressing, protocol-aware
+  traffic allowlist including remote control and Moonlight/Sunshine ports,
+  interface and firewall management, VPN local API and server/client managers.
+- `internal/serverdir`: signed directory snapshots and observation stores.
+- `internal/endpoint`: prefer-VPN endpoint resolution with local fallback.
+- `cmd/nixconnect-vpn`: WireGuard server hub, peer persistence, configurable UDP
+  port and public endpoint, and the local VPN API.
+- `cmd/nixconnect-web`: reduced HTTP webUI with home-server header or local PAM
+  login.
+- `nix/module-server.nix` and `nixosModules.server`: server NixOS module with
+  configurable VPN port, public endpoint, CIDR, directory port, traffic entries
+  and webUI settings.
+- Daemon server-mode support: LAN manageability checks with the selected
+  management key, signed join/revoke endpoints, client tunnel lifecycle,
+  server directory discovery and publication, and endpoint projection.
+- Tests: VPN, directory, resolver, web and service server-mode unit tests, plus
+  `nix/tests/server-mode.nix` VM test.

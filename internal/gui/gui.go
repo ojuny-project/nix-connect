@@ -14,9 +14,11 @@ import (
 	gtk "github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
+	"github.com/ojuny-project/nix-connect/internal/clipboard"
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/registration"
+	"github.com/ojuny-project/nix-connect/internal/remote"
 )
 
 type App struct {
@@ -42,6 +44,9 @@ type App struct {
 	lastRefresh         time.Time
 	lastSignature       string
 	bannerError         bool
+	remoteSession       *remote.Session
+	remoteDevice        string
+	remoteClipboard     string
 }
 
 func Run(client *httpapi.Client) error {
@@ -315,6 +320,9 @@ func (a *App) buildActions() gtk.Widgetter {
 		{"share", "dialog-password-symbolic", "Share _key", "Start a push share of the selected management key", a.share},
 		{"receive", "document-save-symbolic", "Recei_ve key", "Import a shared management key", a.receive},
 		{"ssh", "utilities-terminal-symbolic", "_SSH", "Open an SSH session to the selected devices (Ctrl+S)", a.ssh},
+		{"remotein", "video-display-symbolic", "Remote _in", "Remote into the selected device with Sunshine and Moonlight", a.remoteIn},
+		{"cast", "video-display-symbolic", "_Cast to", "Cast this desktop to the selected receiver with Sunshine and Moonlight", a.cast},
+		{"remotestop", "process-stop-symbolic", "Remote sto_p", "Stop the active remote session", a.remoteStop},
 		{"keys", "dialog-password-symbolic", "_Keys", "Manage the management keys held here (Ctrl+K)", a.openKeys},
 		{"trust", "security-high-symbolic", "_Trust", "Review pending pairings, manager keys and targets (Ctrl+T)", a.openTrust},
 	}))
@@ -601,6 +609,14 @@ func (a *App) refreshStatus() {
 		field(a.statusBox, "Job", fallback(device.Job, "-"), "")
 		a.loadRegistration(device)
 		a.appendFlakeStatus(device)
+		if a.remoteSession != nil {
+			section(a.statusBox, "Remote session")
+			field(a.statusBox, "State", fallback(a.remoteSession.State, "-"), "")
+			field(a.statusBox, "Role", fallback(a.remoteSession.Role, "-"), "")
+			if a.remoteSession.PeerAddress != "" {
+				field(a.statusBox, "Peer", a.remoteSession.PeerAddress, "")
+			}
+		}
 		a.appendRemoteSettingsButton(device)
 		if url, ok := webGUIURL(device); ok {
 			field(a.statusBox, "nix-web-gui", url, "nc-mono")
@@ -725,6 +741,9 @@ func (a *App) updateActions() {
 		enabled := a.model.actionAvailable(key)
 		if key == "redeploy" && a.hasManagedSelection() {
 			enabled = true
+		}
+		if key == "remotestop" {
+			enabled = a.remoteSession != nil && a.remoteSession.Active()
 		}
 		button.SetSensitive(enabled)
 	}
@@ -1132,6 +1151,100 @@ func (a *App) ssh() {
 		}
 	}
 	a.setMessage(fmt.Sprintf("SSH opened for %d devices", len(devices)))
+}
+
+func (a *App) remoteIn() {
+	device, ok := a.selectedDevice()
+	if !ok {
+		a.showBanner("Select a device first.", true)
+		return
+	}
+	ctx, cancel := a.withTimeout(30)
+	defer cancel()
+	session, err := a.client.RemoteIn(ctx, device.ID, remote.Request{})
+	if err != nil {
+		a.setError(err)
+		return
+	}
+	a.startRemoteWatch(device.ID, session)
+	a.setMessage("remote in started for " + fallback(device.Hostname, device.ID))
+}
+
+func (a *App) cast() {
+	device, ok := a.selectedDevice()
+	if !ok {
+		a.showBanner("Select a receiver first.", true)
+		return
+	}
+	ctx, cancel := a.withTimeout(30)
+	defer cancel()
+	session, err := a.client.Cast(ctx, device.ID, remote.CastRequest{})
+	if err != nil {
+		a.setError(err)
+		return
+	}
+	a.startRemoteWatch(device.ID, session)
+	a.setMessage("casting to " + fallback(device.Hostname, device.ID))
+}
+
+func (a *App) remoteStop() {
+	if a.remoteDevice == "" {
+		return
+	}
+	ctx, cancel := a.withTimeout(15)
+	defer cancel()
+	if err := a.client.RemoteStop(ctx, a.remoteDevice); err != nil {
+		a.setError(err)
+		return
+	}
+	a.remoteSession = nil
+	a.remoteDevice = ""
+	a.remoteClipboard = ""
+	a.refreshStatus()
+	a.updateActions()
+	a.setMessage("remote session stopped")
+}
+
+func (a *App) startRemoteWatch(deviceID string, session remote.Session) {
+	a.remoteDevice = deviceID
+	copySession := session
+	a.remoteSession = &copySession
+	a.refreshStatus()
+	a.updateActions()
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			status, err := a.client.RemoteStatus(ctx, deviceID)
+			if err == nil && status.Active() && status.State == remote.StateConnected && status.Role == remote.RoleClient {
+				if remoteClip, err := a.client.LocalClipboardGet(ctx); err == nil && remoteClip.Text != "" && remoteClip.Text != a.remoteClipboard {
+					if clipboard.Write(remoteClip.Text) == nil {
+						a.remoteClipboard = remoteClip.Text
+					}
+				}
+				if localClip, err := clipboard.Read(); err == nil && localClip != "" && localClip != a.remoteClipboard {
+					if err := a.client.LocalClipboardSet(ctx, remote.Clipboard{Text: localClip}); err == nil {
+						a.remoteClipboard = localClip
+					}
+				}
+			}
+			cancel()
+			glib.IdleAdd(func() bool {
+				if err != nil {
+					a.setError(err)
+					return false
+				}
+				next := status
+				a.remoteSession = &next
+				a.refreshStatus()
+				a.updateActions()
+				return false
+			})
+			if err != nil || !status.Active() {
+				return
+			}
+			time.Sleep(2 * time.Second)
+		}
+	}()
 }
 
 func (a *App) pair() {

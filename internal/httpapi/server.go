@@ -15,10 +15,13 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/ojuny-project/nix-connect/internal/identity"
+	"github.com/ojuny-project/nix-connect/internal/remote"
+	"github.com/ojuny-project/nix-connect/internal/vpn"
 )
 
 const (
@@ -28,6 +31,17 @@ const (
 	SignatureScope  = "nix-connect-management-v1"
 	SignatureWindow = 2 * time.Minute
 )
+
+type peerAddressKey struct{}
+
+func WithPeerAddress(ctx context.Context, address string) context.Context {
+	return context.WithValue(ctx, peerAddressKey{}, address)
+}
+
+func PeerAddress(ctx context.Context) string {
+	value, _ := ctx.Value(peerAddressKey{}).(string)
+	return value
+}
 
 type peerKey struct{}
 
@@ -95,6 +109,52 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.service.Devices(r.Context()))
+	})
+	mux.HandleFunc("GET /v1/server/descriptor", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(ServerService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: server mode is not available"))
+			return
+		}
+		descriptor, err := service.ServerDescriptor(r.Context())
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, descriptor)
+	})
+	mux.HandleFunc("POST /v1/server/join", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(ServerService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: server mode is not available"))
+			return
+		}
+		var request vpn.JoinRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		response, err := service.ServerJoin(r.Context(), request)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, response)
+	})
+	mux.HandleFunc("POST /v1/server/revoke", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(ServerService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: server mode is not available"))
+			return
+		}
+		var request vpn.RevokeRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		if err := service.ServerRevoke(r.Context(), request); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /v1/discovery/scan", func(w http.ResponseWriter, r *http.Request) {
 		scanner, ok := s.service.(discoveryScanner)
@@ -181,6 +241,123 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, info)
+	})
+	mux.HandleFunc("POST /v1/devices/{id}/remote-in", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(RemoteService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: remote sessions are not available"))
+			return
+		}
+		var request remote.Request
+		if !decode(w, r, &request) {
+			return
+		}
+		session, err := service.RemoteIn(r.Context(), r.PathValue("id"), request)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, session)
+	})
+	mux.HandleFunc("POST /v1/devices/{id}/cast", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(RemoteService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: remote sessions are not available"))
+			return
+		}
+		var request remote.CastRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		session, err := service.Cast(r.Context(), r.PathValue("id"), request)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, session)
+	})
+	mux.HandleFunc("POST /v1/devices/{id}/remote/stop", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(RemoteService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: remote sessions are not available"))
+			return
+		}
+		if err := service.RemoteStop(r.Context(), r.PathValue("id")); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("GET /v1/devices/{id}/remote", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(RemoteService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: remote sessions are not available"))
+			return
+		}
+		session, err := service.RemoteStatus(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, session)
+	})
+	mux.HandleFunc("GET /v1/devices/{id}/remote/clipboard", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(RemoteService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: remote sessions are not available"))
+			return
+		}
+		clipboard, err := service.RemoteClipboardGet(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, clipboard)
+	})
+	mux.HandleFunc("POST /v1/devices/{id}/remote/clipboard", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(RemoteService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: remote sessions are not available"))
+			return
+		}
+		var clipboard remote.Clipboard
+		if !decode(w, r, &clipboard) {
+			return
+		}
+		if err := service.RemoteClipboardSet(r.Context(), r.PathValue("id"), clipboard); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("GET /v1/remote/clipboard", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(RemoteService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: remote sessions are not available"))
+			return
+		}
+		clipboard, err := service.LocalClipboardGet(r.Context())
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, clipboard)
+	})
+	mux.HandleFunc("POST /v1/remote/clipboard", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(RemoteService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: remote sessions are not available"))
+			return
+		}
+		var clipboard remote.Clipboard
+		if !decode(w, r, &clipboard) {
+			return
+		}
+		if err := service.LocalClipboardSet(r.Context(), clipboard); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("GET /v1/devices/{id}/target", func(w http.ResponseWriter, r *http.Request) {
 		info, err := s.service.Target(r.Context(), r.PathValue("id"))
@@ -410,7 +587,7 @@ func (s *Server) Handler() http.Handler {
 
 func publicRequest(r *http.Request) bool {
 	switch r.Method + " " + r.URL.Path {
-	case "GET /v1/status", "GET /v1/devices", "POST /v1/pair/start", "POST /v1/keys/share/claim":
+	case "GET /v1/status", "GET /v1/devices", "GET /v1/server/descriptor", "POST /v1/pair/start", "POST /v1/keys/share/claim":
 		return true
 	}
 	return false
@@ -560,7 +737,14 @@ func (s *Server) ServeTLSListener(ctx context.Context, listener net.Listener, ce
 					peer = identity.Fingerprint(public)
 				}
 			}
-			s.Handler().ServeHTTP(w, r.WithContext(WithPeer(r.Context(), peer)))
+			address := ""
+			if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+				address = strings.Trim(host, "[]")
+			} else {
+				address = strings.Trim(r.RemoteAddr, "[]")
+			}
+			ctx := WithPeerAddress(WithPeer(r.Context(), peer), address)
+			s.Handler().ServeHTTP(w, r.WithContext(ctx))
 		}),
 	}
 	go func() {

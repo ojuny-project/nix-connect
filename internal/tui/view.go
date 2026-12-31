@@ -172,6 +172,8 @@ func (m model) devicesPanel(width int) string {
 		address := device.Address
 		if address == "" {
 			address = "-"
+		} else if device.AddressSource == "server" {
+			address += "*"
 		}
 		kind := device.Kind
 		if kind == "" {
@@ -244,6 +246,16 @@ func (m model) statusPanel(width int) string {
 		body.WriteString(field("Hostname", fallback(device.Hostname, "-")))
 		body.WriteString(field("Model", fallback(device.Model, "-")))
 		body.WriteString(field("Address", fallback(device.Address, "-")))
+		if device.AddressSource != "" {
+			source := device.AddressSource
+			if device.ServerDiscovered {
+				source += ", server-discovered"
+			}
+			if device.Fallback {
+				source += ", local fallback"
+			}
+			body.WriteString(field("Endpoint source", source))
+		}
 		body.WriteString(field("Kind", fallback(device.Kind, "unknown")))
 		body.WriteString(field("SSH port", fmt.Sprintf("%d", device.SSHPort)))
 		body.WriteString(field("Registered", fmt.Sprintf("%t", device.Registered)))
@@ -271,6 +283,16 @@ func (m model) statusPanel(width int) string {
 				body.WriteString(field("Upstream", truncate(fallback(flake.UpstreamURL, "-"), inner-12)))
 				body.WriteString(field("Upstream br", truncate(fallback(flake.UpstreamBranch, "-"), inner-12)))
 				body.WriteString(field("Compare", truncate(flake.ComparisonText(), inner-12)))
+			}
+		}
+		if m.remoteSession != nil {
+			body.WriteString("\n")
+			body.WriteString(tableHeaderStyle.Render("Remote"))
+			body.WriteString("\n")
+			body.WriteString(field("State", fallback(m.remoteSession.State, "-")))
+			body.WriteString(field("Role", fallback(m.remoteSession.Role, "-")))
+			if m.remoteSession.PeerAddress != "" {
+				body.WriteString(field("Peer", truncate(m.remoteSession.PeerAddress, inner-12)))
 			}
 		}
 		body.WriteString("\n")
@@ -330,6 +352,9 @@ func (m model) statusPanel(width int) string {
 	}
 	body.WriteString(field("Keys", fmt.Sprintf("%d", len(m.keys))))
 	body.WriteString(field("Pending", fmt.Sprintf("%d", len(m.pending))))
+	if m.remoteSession != nil {
+		body.WriteString(field("Remote", fallback(m.remoteSession.State, "-")+" "+fallback(m.remoteSession.Role, "")))
+	}
 	return m.panel("Status", body.String(), width)
 }
 
@@ -345,6 +370,7 @@ func (m model) actionsPanel(width int) string {
 		body.WriteString("p publish  U push\n")
 		body.WriteString("s ssh\n")
 		body.WriteString("P pair     t trust\n")
+		body.WriteString("o remote   c cast  C stop\n")
 		body.WriteString("L keys     e redeploy\n")
 		body.WriteString("space mark ! revoke\n")
 		body.WriteString("J jobs     I build ISO\n")
@@ -365,6 +391,7 @@ func (m model) actionsPanel(width int) string {
 	body.WriteString(tableHeaderStyle.Render("CONNECT"))
 	body.WriteString("\n")
 	body.WriteString("P pair            s ssh\n")
+	body.WriteString("o remote in       c cast  C stop\n")
 	body.WriteString("S share key       V receive key\n")
 	body.WriteString("t trust           L keys\n")
 	body.WriteString("\n")

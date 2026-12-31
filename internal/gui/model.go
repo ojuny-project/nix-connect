@@ -211,7 +211,7 @@ func (m *Model) ActiveJobs() (int, *jobs.Job) {
 func (m *Model) Signature() string {
 	var builder strings.Builder
 	for _, device := range m.Devices {
-		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%s:%t:%t:%t:%s:%t:%d;", device.ID, device.Hostname, device.Model, device.Address, device.Kind, device.Managed, device.Online, device.Registered, device.Job, device.WebGUI, device.WebGUIPort)
+		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%s:%t:%t:%t:%s:%t:%d:%s:%t:%s:%s:%t;", device.ID, device.Hostname, device.Model, device.Address, device.Kind, device.Managed, device.Online, device.Registered, device.Job, device.WebGUI, device.WebGUIPort, device.AddressSource, device.ServerDiscovered, device.LocalAddress, device.VPNAddress, device.Fallback)
 	}
 	for _, job := range m.Jobs {
 		fmt.Fprintf(&builder, "j:%s:%s:%s:%s:%d;", job.ID, job.Kind, job.State, job.Phase, job.Updated.UnixNano())
@@ -247,6 +247,8 @@ func (m *Model) actionAvailable(action string) bool {
 		return ok && !device.Self
 	case "ssh":
 		return ok && (device.Managed || device.Self || device.Kind == "live")
+	case "remotein", "cast":
+		return ok && device.Remote && device.Managed && !device.Self
 	case "redeploy":
 		return ok && !device.Self && device.Managed
 	case "push":

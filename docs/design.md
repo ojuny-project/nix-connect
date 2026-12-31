@@ -1,7 +1,9 @@
 # nix-connect design
 
-Status: implemented. Section 24 lists the binding limitations and
-docs/implementation-plan.md tracks the remaining work.
+Status: implemented for LAN mode. Server mode is proposed in
+[docs/server-mode.md](server-mode.md) and is not implemented. Section 24 lists
+the binding limitations and docs/implementation-plan.md tracks the remaining
+work.
 
 This document is the governing design. Code, tests and user documentation follow
 it. A change that contradicts a limitation in section 24 is rejected unless this
@@ -14,6 +16,10 @@ daemon that advertises itself, pairs with administration devices, and exposes
 privileged operations: SSH access, device information, full installation of a
 flake, deploy-rs updates, and flake registration. A CLI with a TUI and a
 graphical client offer the same operations.
+
+An optional server mode, specified in [docs/server-mode.md](server-mode.md), lets
+one owner manage their own devices while away from home. It hosts a private
+management VPN LAN and a reduced webUI integrated into home-server.
 
 It works with generic flakes and with Ojuny templates. Ojuny templates get the
 generated hardware, disko and user modules that the Ojuny installer flow
@@ -37,11 +43,15 @@ produces.
     on wired networking.
 11. Publish a device's prepared flake to a new remote so a pre-installed device
     can be linked to its owner's repository.
+12. Provide an optional single-owner server mode that hosts a private
+    nix-connect VPN LAN and reduced webUI for the owner's own home devices.
 
 ## 3. Non-goals
 
 1. Fleet management, a controller, users, groups or policy.
-2. Public internet, WAN, VPN or cloud operation.
+2. Direct public internet or WAN management outside the private server-mode VPN
+   LAN, or cloud operation. The server-mode VPN is a private management LAN, not
+   a general WAN or internet gateway.
 3. Windows and macOS targets.
 4. Private repositories, GitHub authentication or a credential store.
 5. The handover feature for system integrators.
@@ -51,7 +61,9 @@ produces.
 9. A binary cache or remote build offload. nix-cache-discovery and
    nix-builder-discovery keep their roles.
 10. Editing or extending nix-settings-gui to fit a module shape.
-11. Multi-tenant use, browser access or a web interface.
+11. Multi-tenant use, multi-group fleet operation or managing another owner's
+    devices. Server mode is single-owner, single-key and single-group; its
+    reduced webUI is specified in `docs/server-mode.md`.
 12. Editing the user's flake outside the preparation and publish flows.
 13. Changes to the existing Ojuny `remote-install` and `remote-setup` scripts.
     They stay as they are until nix-connect is validated.
@@ -69,6 +81,10 @@ produces.
 - GTK4 for the graphical client.
 - A live target needs enough memory for the live environment and a target disk
   larger than 8 GiB.
+- Server mode adds the requirements in `docs/server-mode.md`: a server node that
+  is an administration device with its selected management key, WireGuard on
+  participating devices, a configurable server UDP endpoint, a private IPv4
+  overlay CIDR and the home-server webUI integration.
 
 ### 4.2 Git
 
@@ -321,10 +337,19 @@ does not overwrite the normal nix-settings-gui flake path or recents.
 The ports are module options: `services.nix-connect.infoPort` and
 `services.nix-connect.controlPort`.
 
+Server mode adds a configurable WireGuard UDP port, a configurable VPN-only
+directory port and the home-server webUI integration. The VPN port is the only
+server-mode port intended to be reachable from outside the server LAN, through a
+router port forward or public-host firewall rule. Details, including the
+protocol-aware nix-connect traffic allowlist for SSH, remote control and remote
+casting, are in `docs/server-mode.md`.
+
 Firewall rules follow nix-builder-discovery: the ports are opened to private,
 link-local and unique-local prefixes only. A public-IP gate disables discovery
 on networks the user has not explicitly trusted. The info endpoint is public by
-design. The control plane is gated by mTLS and trust.
+design. The control plane is gated by mTLS and trust. Server mode treats the
+private VPN overlay as a management LAN; its firewall and forwarding rules allow
+peer-to-peer overlay traffic only for the nix-connect traffic set.
 
 The public payload is signed with the device identity key. The signature covers
 every byte before the signature field. The timestamp is a replay hint with a
@@ -622,6 +647,17 @@ empty target set does not prune.
 Discovery is event-driven for local state changes. A device starting or stopping
 an install updates its advertised job summary without waiting for the next scan.
 
+Server mode adds a second observation source. The client keeps its normal LAN
+observations and does not scan the VPN subnet. The server discovers its LAN to
+find devices to invite to the VPN, then probes each connected peer's registered
+overlay IP and publishes a signed directory snapshot over the VPN. Clients fetch
+the snapshot and keep server observations separately. Endpoint selection
+prefers the server-observed VPN IP for server-discovered devices when connected,
+falls back to the local LAN IP on failure, and uses the local LAN IP directly
+when the device is not server-discovered. SSH, remote control and remote casting
+use the same resolved endpoint. `docs/server-mode.md` is authoritative for the
+server-mode discovery and directory details.
+
 ## 13. Control API and jobs
 
 ### 13.1 Transport
@@ -675,6 +711,11 @@ requires one.
 - `GET /v1/iso/source`
 - `POST /v1/iso/deploytarget`
 - `POST /v1/publish`
+
+Server mode adds the VPN join, validation and signed directory endpoints
+specified in `docs/server-mode.md`. The device projection also adds additive
+endpoint fields for active address, address source, server-discovered state and
+optional local and VPN addresses.
 
 `GET /v1/devices/{id}/target` includes `flake`: the registered repository and
 branch, local flake path, local branch, upstream URL and branch, local and
@@ -1136,6 +1177,23 @@ The recipient then runs publish to link their own remote.
 - A reboot during the confirmation window bypasses magic rollback.
 - Revoking all management privileges requires polkit for the calling process. A
   non-admin local user cannot trigger it, and it cannot be undone remotely.
+- Server mode treats the private VPN overlay as a management LAN. Membership is
+  bound to the server's selected management key; VPN membership grants network
+  reachability only, not management authority. Management signatures, accepted
+  manager keys, SSH keys and pinned device certificates remain required.
+- The server is the WireGuard hub and sees the nix-connect traffic relayed
+  through it, including SSH, remote control and remote casting when handled by
+  nix-connect. Single-owner, single-key operation is accepted server trust.
+- The server directory is signed and advisory like discovery. It exposes only
+  VPN-discovered peers and VPN addresses, not server LAN addresses, accounts,
+  registrations or logs. A compromised server can misdirect addresses but cannot
+  forge a device TLS certificate.
+- Server-mode traffic policy is a usability and scope boundary, not a security
+  boundary: the overlay carries only nix-connect traffic, has no default route,
+  DNS or NAT, and never acts as an exit node or gateway.
+- The server webUI is reduced, uses home-server local PAM login over private
+  HTTP, is not public and does not expose the raw daemon local socket. VPN
+  membership alone does not authorize webUI mutations.
 
 ## 21. Failure modes
 
@@ -1170,6 +1228,11 @@ The recipient then runs publish to link their own remote.
 | Secure Boot enabled | The deploytarget ISO does not boot |
 | Wi-Fi without nmtui | Device does not appear |
 | Administration device powers off before handoff | Job is lost before the install starts |
+| Server-mode VPN endpoint unreachable | Clients keep local LAN operation and retry; server directory entries expire |
+| Server selected management key changes | Server re-evaluates peers; clients remove VPN configuration on key mismatch |
+| Server no longer manages VPN client | Server removes peer and client removes configuration on next check |
+| Server-mode peer-to-peer forward blocked | SSH, remote control and remote casting to other VPN devices fail |
+| Server-mode remote control/casting ports missing | That traffic is blocked over VPN while other nix-connect ports continue |
 
 ## 22. Testing and CI gates
 
@@ -1198,6 +1261,9 @@ The recipient then runs publish to link their own remote.
 - rollback fallback wrapper and boot generation selection
 - adapter selection and wrapper generation
 - update preflight when the remote lacks the host
+- server-mode primary key join and leave checks, endpoint preference and local
+  fallback, signed directory verification, overlay-only route generation and
+  protocol-aware remote control and remote casting port allowlisting
 
 ### 22.2 VM tests
 
@@ -1222,6 +1288,11 @@ Three-node and ISO tests:
 - admin device shuts down after handoff and the install completes
 - target reboots mid-install and the job does not claim success
 - public info contains no flake URL and no account name
+- server mode auto-discovers and joins a LAN client, serves a signed VPN
+  directory and uses prefer-VPN with local fallback
+- two VPN devices connect to each other by overlay IP for SSH and a test remote
+  control/casting traffic port set
+- server key change or revocation removes the VPN peer and client configuration
 
 ### 22.3 CI gates
 
@@ -1236,6 +1307,9 @@ Three-node and ISO tests:
   `nix-settings-gui/docs/comment-syntax.md` and section 5 of this document
 - a test that no install job opens an SSH session for the duration of disko or
   nixos-install
+- server mode: no generated default route or DNS change, no private key material
+  in the store, directory rejects account/registration/flake fields, and the
+  configured non-default VPN port is honoured
 
 ## 23. Repository layout and module surface
 
@@ -1294,6 +1368,13 @@ NixOS module options:
 - `openFirewall`
 - `package`
 - `gui.enable`, `cli.enable`
+
+Server mode is a separate `nixosModules.server` surface
+(`services.nix-connect.server`), specified in `docs/server-mode.md`. It does not
+change the default module. Its proposed options include a configurable VPN UDP
+listen port, advertised public host and port, overlay CIDR, protocol-aware extra
+nix-connect traffic ports, VPN-only directory port and home-server webUI
+integration.
 
 If the module is exposed through nix-settings-gui, annotated options follow the
 documented shape rules. The CI gate in section 22.3 enforces it.
@@ -1384,9 +1465,44 @@ documented shape rules. The CI gate in section 22.3 enforces it.
 34. An existing `/home` with several top-level user directories and no directory
     matching the installed user stops the install with a named error instead of
     guessing which directory owns the account.
+35. Server mode is single-owner, single-key and single-group. Multi-key,
+    multi-group, fleet policy and multi-tenant operation are out of scope.
+36. The server node must be an administration device holding the private half of
+    its selected management key. Server-mode auto-join uses only that selected
+    key.
+37. The server needs a reachable UDP endpoint through a port forward or open
+    public-host port. The VPN port is configurable. Automatic router port
+    forwarding and NAT traversal are not provided.
+38. The server-mode overlay is hub-and-spoke. The server is a single point of
+    failure and bandwidth bottleneck, and there is no peer-to-peer NAT
+    traversal.
+39. Server-mode auto-join starts from LAN discovery. A device that has never
+    been on the server LAN needs seeded server configuration; remote discovery
+    is not provided.
+40. A selected-key change on the server can disconnect remote devices until they
+    are enrolled under the new key. Clients remove VPN configuration on key
+    mismatch or revocation.
+41. Server-mode clients do not scan the VPN subnet. The server publishes only
+    VPN-discovered peers; server LAN addresses are not in the directory.
+    Endpoint selection prefers the VPN IP when connected, falls back to the
+    local LAN IP and uses the local LAN IP directly when the device is not
+    server-discovered.
+42. The server-mode VPN carries only nix-connect traffic, has no default route,
+    DNS change, NAT, LAN forwarding, exit node or gateway behaviour. Traffic
+    policy is usability and scope, not a security boundary.
+43. Remote control and remote casting traffic travels over peer-to-peer overlay
+    forwarding when handled through nix-connect and requires its protocol-aware
+    TCP/UDP ports in the shared allowlist. Server mode does not implement the
+    remote control/casting feature or its UI.
+44. The server webUI is reduced, uses home-server local PAM login over private
+    HTTP, is not public and excludes SSH, nix-settings-gui, deploytarget ISO
+    build, publish and panic.
 
 ## 25. References
 
+- `docs/server-mode.md`: server mode design, private VPN LAN, auto-join,
+  server directory, endpoint selection, remote control and remote casting
+  traffic, reduced webUI and server-mode limitations.
 - `nix-builder-discovery/docs/design.md`: public plane, trust plane, mTLS,
   identity, pairing, control socket, security model and testing shape.
 - `nix-cache-discovery/README.md`: LAN-only scope, discovery ranges and

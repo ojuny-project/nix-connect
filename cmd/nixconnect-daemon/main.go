@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/registry"
 	"github.com/ojuny-project/nix-connect/internal/service"
 	"github.com/ojuny-project/nix-connect/internal/state"
+	"github.com/ojuny-project/nix-connect/internal/vpn"
 )
 
 const version = "0.1.0"
@@ -90,9 +92,24 @@ func run() error {
 		magicAuto        = flag.Int("magic-auto-timeout", 0, "automatic confirmation timeout")
 		magicManual      = flag.Int("magic-manual-timeout", 0, "manual confirmation timeout")
 		authorizedKeys   = flag.String("authorized-keys-file", "", "file sshd reads for accepted management keys")
+		remoteEnabled    = flag.Bool("remote", false, "enable remote sessions with Sunshine and Moonlight")
+		remoteClipboard  = flag.Bool("remote-clipboard", true, "enable remote clipboard sync")
+		remoteIdle       = flag.Int("remote-idle-timeout", 120, "remote session idle timeout in seconds")
+		remoteCapture    = flag.String("remote-capture", "kms", "Sunshine capture backend")
+		remoteOutput     = flag.String("remote-output", "", "Sunshine output name")
+		remoteHelper     = flag.String("remote-helper", "", "path to nixconnect-session")
+		remoteSunshine   = flag.String("remote-sunshine", "", "path to the Sunshine capability wrapper")
+		remoteMoonlight  = flag.String("remote-moonlight", "", "path to Moonlight")
+		serverMode       = flag.Bool("server-mode", false, "enable server mode on this node")
+		vpnClient        = flag.Bool("vpn-client", false, "auto-join a discovered nix-connect server VPN")
+		vpnSocket        = flag.String("vpn-socket", "", "local nixconnect-vpn socket")
+		vpnInterface     = flag.String("vpn-interface", "", "server-mode WireGuard interface")
+		directoryPort    = flag.Int("server-directory-port", 0, "server-mode directory port")
+		extraTraffic     stringList
 		showVersion      = flag.Bool("version", false, "print the version")
 	)
 	flag.Var(&discoveryRanges, "discovery-range", "CIDR range to scan, repeatable")
+	flag.Var(&extraTraffic, "vpn-extra-traffic", "extra server-mode traffic entry protocol:port, repeatable")
 	flag.Parse()
 
 	if *showVersion {
@@ -147,6 +164,38 @@ func run() error {
 	config.Discovery.Interval = *discoveryEvery
 	config.Discovery.Timeout = *discoveryTimeout
 	config.Discovery.Workers = *discoveryWorkers
+	config.Remote.Enable = *remoteEnabled
+	config.Remote.Clipboard = *remoteClipboard
+	if *remoteIdle > 0 {
+		config.Remote.IdleTimeout = *remoteIdle
+	}
+	config.Remote.Capture = *remoteCapture
+	config.Remote.Output = *remoteOutput
+	config.Server.Enable = *serverMode
+	config.Server.ClientEnable = *vpnClient
+	if *vpnSocket != "" {
+		config.Server.VPNSocket = *vpnSocket
+	}
+	if *vpnInterface != "" {
+		config.Server.VPNInterface = *vpnInterface
+	}
+	if *directoryPort > 0 {
+		config.Server.DirectoryPort = *directoryPort
+	}
+	if len(extraTraffic) > 0 {
+		entries := make([]vpn.TrafficPort, 0, len(extraTraffic))
+		for _, value := range extraTraffic {
+			entry, err := parseTraffic(value)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, entry)
+		}
+		if _, err := vpn.ValidateTrafficPorts(entries); err != nil {
+			return err
+		}
+		config.Server.ExtraTraffic = entries
+	}
 	if *authorizedKeys != "" {
 		config.AuthorizedKeysFile = *authorizedKeys
 	}
@@ -193,15 +242,18 @@ func run() error {
 	}
 
 	core := &service.Service{
-		Store:        store,
-		JobManager:   jobManager,
-		Registry:     peerRegistry,
-		Pairing:      pairingManager,
-		Gate:         gate,
-		AgentSocket:  *agentSocket,
-		Version:      version,
-		Model:        model,
-		DiscoveryTTL: discoveryTTL,
+		Store:           store,
+		JobManager:      jobManager,
+		Registry:        peerRegistry,
+		Pairing:         pairingManager,
+		Gate:            gate,
+		AgentSocket:     *agentSocket,
+		Version:         version,
+		Model:           model,
+		DiscoveryTTL:    discoveryTTL,
+		RemoteHelper:    *remoteHelper,
+		RemoteSunshine:  *remoteSunshine,
+		RemoteMoonlight: *remoteMoonlight,
 	}
 	core.DeployFunc = core.RunDeploy
 	core.UpdateFunc = core.RunUpdate
@@ -210,6 +262,7 @@ func run() error {
 	core.PublishFunc = core.RunPublish
 	core.PushFunc = core.RunPush
 	core.SyncAgent = agentServer.Sync
+	core.InitServerMode()
 	for _, job := range jobManager.List() {
 		if job.State == jobs.StateConfirming {
 			go func(job jobs.Job) {
@@ -220,6 +273,7 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	core.CleanupRemote(context.Background())
 
 	infoHandler := func(w http.ResponseWriter, r *http.Request) {
 		current := hostname
@@ -267,20 +321,35 @@ func run() error {
 		}
 	}()
 
+	if store.Config.Server.Enable && store.Config.Server.DirectoryPort > 0 {
+		directoryServer := &http.Server{
+			Addr:              fmt.Sprintf(":%d", store.Config.Server.DirectoryPort),
+			Handler:           core.ServerDirectoryHandler(),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+		go func() {
+			if err := directoryServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("server directory failed", "error", err)
+			}
+		}()
+	}
+	go core.RunServerMode(ctx)
+
 	ranges, err := discovery.ParseRanges(store.Config.Discovery.Ranges)
 	if err != nil {
 		return err
 	}
 	prober := &discovery.Prober{
-		Ranges:   ranges,
-		Auto:     store.Config.Discovery.Auto,
-		Port:     store.Config.InfoPort,
-		Timeout:  time.Duration(store.Config.Discovery.Timeout) * time.Second,
-		Workers:  store.Config.Discovery.Workers,
-		SelfID:   store.Identity.Fingerprint(),
-		Registry: peerRegistry,
-		Logger:   slog.Default(),
-		TTL:      discoveryTTL,
+		Ranges:            ranges,
+		Auto:              store.Config.Discovery.Auto,
+		ExcludeInterfaces: []string{store.Config.Server.VPNInterface},
+		Port:              store.Config.InfoPort,
+		Timeout:           time.Duration(store.Config.Discovery.Timeout) * time.Second,
+		Workers:           store.Config.Discovery.Workers,
+		SelfID:            store.Identity.Fingerprint(),
+		Registry:          peerRegistry,
+		Logger:            slog.Default(),
+		TTL:               discoveryTTL,
 	}
 	core.ScanFunc = prober.ScanAndPrune
 	go prober.Run(ctx, time.Duration(store.Config.Discovery.Interval)*time.Second)
@@ -310,6 +379,12 @@ func buildInfo(store *state.Store, manager *jobs.Manager, hostname, model, versi
 	if store.Config.MagicRollback.Enable {
 		capabilities = append(capabilities, "magic-rollback")
 	}
+	if store.Config.Remote.Enable {
+		capabilities = append(capabilities, "remote")
+	}
+	if store.Config.Server.Enable {
+		capabilities = append(capabilities, "server")
+	}
 	jobState := ""
 	for _, job := range manager.List() {
 		if job.State == jobs.StateInstalling || job.State == jobs.StateActivating ||
@@ -337,6 +412,21 @@ func buildInfo(store *state.Store, manager *jobs.Manager, hostname, model, versi
 		Timestamp:    time.Now().Unix(),
 		PublicKey:    store.Identity.Public,
 	}
+}
+
+func parseTraffic(value string) (vpn.TrafficPort, error) {
+	protocol, portText, ok := strings.Cut(strings.TrimSpace(value), ":")
+	if !ok {
+		protocol, portText, ok = strings.Cut(strings.TrimSpace(value), "/")
+	}
+	if !ok {
+		return vpn.TrafficPort{}, fmt.Errorf("vpn-extra-traffic: expected protocol:port, got %q", value)
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(portText))
+	if err != nil {
+		return vpn.TrafficPort{}, fmt.Errorf("vpn-extra-traffic: invalid port %q", value)
+	}
+	return vpn.TrafficPort{Port: port, Protocol: strings.ToLower(strings.TrimSpace(protocol))}, nil
 }
 
 func localAddresses() []string {

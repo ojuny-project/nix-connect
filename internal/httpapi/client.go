@@ -22,7 +22,9 @@ import (
 
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/pairing"
+	"github.com/ojuny-project/nix-connect/internal/remote"
 	"github.com/ojuny-project/nix-connect/internal/trust"
+	"github.com/ojuny-project/nix-connect/internal/vpn"
 )
 
 type Client struct {
@@ -45,13 +47,42 @@ func NewLocal(socketPath string) *Client {
 // this device holds; every request carries a signature so the target can
 // authorize the caller without trusting its identity certificate.
 func NewRemote(address string, tlsConfig *tls.Config, signers []ssh.Signer) *Client {
-	base := address
+	return NewRemoteWithFallback([]string{address}, tlsConfig, signers)
+}
+
+// NewRemoteWithFallback builds a control-plane client that dials the addresses
+// in order until one accepts the connection.
+func NewRemoteWithFallback(addresses []string, tlsConfig *tls.Config, signers []ssh.Signer) *Client {
+	if len(addresses) == 0 {
+		addresses = []string{""}
+	}
+	base := addresses[0]
 	if !strings.HasPrefix(base, "https://") && !strings.HasPrefix(base, "http://") {
 		base = "https://" + base
 	}
+	fallback := append([]string(nil), addresses...)
+	transport := &http.Transport{
+		TLSClientConfig: tlsConfig,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			dialer := &net.Dialer{}
+			var lastErr error
+			for _, address := range fallback {
+				trimmed := strings.TrimPrefix(strings.TrimPrefix(address, "https://"), "http://")
+				connection, err := dialer.DialContext(ctx, "tcp", trimmed)
+				if err == nil {
+					return connection, nil
+				}
+				lastErr = err
+			}
+			if lastErr == nil {
+				lastErr = errors.New("httpapi: no reachable address")
+			}
+			return nil, lastErr
+		},
+	}
 	return &Client{
 		base:    base,
-		http:    &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig}},
+		http:    &http.Client{Transport: transport},
 		signers: signers,
 	}
 }
@@ -66,6 +97,22 @@ func (c *Client) Devices(ctx context.Context) ([]Device, error) {
 	var result []Device
 	err := c.do(ctx, http.MethodGet, "/v1/devices", nil, &result)
 	return result, err
+}
+
+func (c *Client) ServerDescriptor(ctx context.Context) (vpn.Descriptor, error) {
+	var result vpn.Descriptor
+	err := c.do(ctx, http.MethodGet, "/v1/server/descriptor", nil, &result)
+	return result, err
+}
+
+func (c *Client) ServerJoin(ctx context.Context, id string, request vpn.JoinRequest) (vpn.JoinResponse, error) {
+	var result vpn.JoinResponse
+	err := c.do(ctx, http.MethodPost, "/v1/server/join", request, &result)
+	return result, err
+}
+
+func (c *Client) ServerRevoke(ctx context.Context, id string, request vpn.RevokeRequest) error {
+	return c.do(ctx, http.MethodPost, "/v1/server/revoke", request, nil)
 }
 
 func (c *Client) InspectFlake(ctx context.Context, request FlakeInspectRequest) (FlakeInfo, error) {
@@ -124,6 +171,48 @@ func (c *Client) Target(ctx context.Context, id string) (TargetInfo, error) {
 	var result TargetInfo
 	err := c.do(ctx, http.MethodGet, "/v1/devices/"+segment(id)+"/target", nil, &result)
 	return result, err
+}
+
+func (c *Client) RemoteIn(ctx context.Context, id string, request remote.Request) (remote.Session, error) {
+	var result remote.Session
+	err := c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/remote-in", request, &result)
+	return result, err
+}
+
+func (c *Client) Cast(ctx context.Context, id string, request remote.CastRequest) (remote.Session, error) {
+	var result remote.Session
+	err := c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/cast", request, &result)
+	return result, err
+}
+
+func (c *Client) RemoteStop(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/remote/stop", nil, nil)
+}
+
+func (c *Client) RemoteStatus(ctx context.Context, id string) (remote.Session, error) {
+	var result remote.Session
+	err := c.do(ctx, http.MethodGet, "/v1/devices/"+segment(id)+"/remote", nil, &result)
+	return result, err
+}
+
+func (c *Client) RemoteClipboardGet(ctx context.Context, id string) (remote.Clipboard, error) {
+	var result remote.Clipboard
+	err := c.do(ctx, http.MethodGet, "/v1/devices/"+segment(id)+"/remote/clipboard", nil, &result)
+	return result, err
+}
+
+func (c *Client) RemoteClipboardSet(ctx context.Context, id string, request remote.Clipboard) error {
+	return c.do(ctx, http.MethodPost, "/v1/devices/"+segment(id)+"/remote/clipboard", request, nil)
+}
+
+func (c *Client) LocalClipboardGet(ctx context.Context) (remote.Clipboard, error) {
+	var result remote.Clipboard
+	err := c.do(ctx, http.MethodGet, "/v1/remote/clipboard", nil, &result)
+	return result, err
+}
+
+func (c *Client) LocalClipboardSet(ctx context.Context, request remote.Clipboard) error {
+	return c.do(ctx, http.MethodPost, "/v1/remote/clipboard", request, nil)
 }
 
 func (c *Client) RedeployKeys(ctx context.Context, id string, request RedeployRequest) error {

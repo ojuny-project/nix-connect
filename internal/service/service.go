@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/ojuny-project/nix-connect/internal/consent"
 	"github.com/ojuny-project/nix-connect/internal/deploy"
+	"github.com/ojuny-project/nix-connect/internal/endpoint"
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/identity"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
@@ -32,8 +32,10 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/pairing"
 	"github.com/ojuny-project/nix-connect/internal/registration"
 	"github.com/ojuny-project/nix-connect/internal/registry"
+	"github.com/ojuny-project/nix-connect/internal/serverdir"
 	"github.com/ojuny-project/nix-connect/internal/state"
 	"github.com/ojuny-project/nix-connect/internal/trust"
+	"github.com/ojuny-project/nix-connect/internal/vpn"
 )
 
 const (
@@ -48,21 +50,24 @@ const (
 )
 
 type Service struct {
-	Store        *state.Store
-	JobManager   *jobs.Manager
-	Registry     *registry.Registry
-	Pairing      *pairing.Manager
-	Gate         *consent.Gate
-	AgentSocket  string
-	Version      string
-	Hostname     string
-	HostnameFunc func() string
-	Model        string
-	Logger       *slog.Logger
-	EngineRunner deploy.Runner
-	InstallRoot  string
-	PublishRoot  string
-	DiscoveryTTL time.Duration
+	Store           *state.Store
+	JobManager      *jobs.Manager
+	Registry        *registry.Registry
+	Pairing         *pairing.Manager
+	Gate            *consent.Gate
+	AgentSocket     string
+	Version         string
+	Hostname        string
+	HostnameFunc    func() string
+	Model           string
+	Logger          *slog.Logger
+	EngineRunner    deploy.Runner
+	InstallRoot     string
+	PublishRoot     string
+	DiscoveryTTL    time.Duration
+	RemoteHelper    string
+	RemoteSunshine  string
+	RemoteMoonlight string
 
 	DeployFunc  func(ctx context.Context, jobID, targetID string, request httpapi.DeployRequest) error
 	UpdateFunc  func(ctx context.Context, jobID, targetID string, request httpapi.UpdateRequest) error
@@ -79,6 +84,17 @@ type Service struct {
 
 	shareMutex sync.Mutex
 	shares     map[string]shareSession
+
+	sessionMutex  sync.Mutex
+	activeSession *activeRemoteSession
+
+	ServerDirectory *serverdir.Store
+	VPNServer       *vpn.Client
+	ClientVPN       *vpn.ClientManager
+	Resolver        *endpoint.Resolver
+
+	serverMutex   sync.Mutex
+	serverContact time.Time
 }
 
 type remoteJob struct {
@@ -139,30 +155,90 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 		SSHPort:    s.Store.Config.SSHPort,
 		WebGUI:     s.Store.Config.WebGUI,
 		WebGUIPort: s.Store.Config.WebGUIPort,
+		Remote:     s.Store.Config.Remote.Enable,
 		Registered: s.Store.Registration.Registered(),
 		Managed:    true,
 		Self:       true,
 		Online:     true,
 	}}
 	seen := map[string]bool{s.Store.Identity.Fingerprint(): true}
+	localPeers := make(map[string]registry.Peer)
 	for _, peer := range s.Registry.List() {
-		seen[peer.Payload.ID] = true
-		result = append(result, httpapi.Device{
-			ID:         peer.Payload.ID,
-			ShortID:    shortID(peer.Payload.ID),
-			Hostname:   peer.Payload.Hostname,
-			Model:      peer.Payload.Model,
-			Address:    peer.Address,
-			Kind:       peer.Payload.Kind,
-			Job:        peer.Payload.Job,
-			SSHPort:    peer.Payload.SSHPort,
-			WebGUI:     peer.Payload.WebGUI,
-			WebGUIPort: peer.Payload.WebGUIPort,
-			Registered: peer.Payload.Registered,
-			Managed:    s.Store.Trust.HasTarget(peer.Payload.ID),
-			Online:     true,
-			LastSeen:   peer.LastSeen,
-		})
+		localPeers[peer.Payload.ID] = peer
+	}
+	localIDs := make([]string, 0, len(localPeers))
+	for id := range localPeers {
+		localIDs = append(localIDs, id)
+	}
+	sort.Strings(localIDs)
+	for _, id := range localIDs {
+		peer := localPeers[id]
+		seen[id] = true
+		device := httpapi.Device{
+			ID:           peer.Payload.ID,
+			ShortID:      shortID(peer.Payload.ID),
+			Hostname:     peer.Payload.Hostname,
+			Model:        peer.Payload.Model,
+			Address:      peer.Address,
+			Kind:         peer.Payload.Kind,
+			Job:          peer.Payload.Job,
+			SSHPort:      peer.Payload.SSHPort,
+			WebGUI:       peer.Payload.WebGUI,
+			WebGUIPort:   peer.Payload.WebGUIPort,
+			Remote:       hasCapability(peer.Payload.Capabilities, "remote"),
+			Registered:   peer.Payload.Registered,
+			Managed:      s.Store.Trust.HasTarget(peer.Payload.ID),
+			Online:       true,
+			LastSeen:     peer.LastSeen,
+			LocalAddress: peer.Address,
+		}
+		if resolved, ok := s.resolveEndpoint(id); ok {
+			device.Address = resolved.Address
+			device.AddressSource = resolved.Source
+			device.ServerDiscovered = resolved.ServerDiscovered
+			device.LocalAddress = resolved.LocalAddress
+			device.VPNAddress = resolved.VPNAddress
+			device.Fallback = resolved.Fallback
+		}
+		result = append(result, device)
+	}
+	if s.ServerDirectory != nil && s.ServerConnected() {
+		for _, observation := range s.ServerDirectory.ListAll() {
+			id := observation.Payload.ID
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			device := httpapi.Device{
+				ID:               id,
+				ShortID:          shortID(id),
+				Hostname:         observation.Payload.Hostname,
+				Model:            observation.Payload.Model,
+				Address:          observation.Address,
+				Kind:             observation.Payload.Kind,
+				Job:              observation.Payload.Job,
+				SSHPort:          observation.Payload.SSHPort,
+				WebGUI:           observation.Payload.WebGUI,
+				WebGUIPort:       observation.Payload.WebGUIPort,
+				Remote:           hasCapability(observation.Payload.Capabilities, "remote"),
+				Registered:       observation.Payload.Registered,
+				Managed:          s.Store.Trust.HasTarget(id),
+				Online:           true,
+				LastSeen:         observation.LastSeen,
+				AddressSource:    endpoint.SourceServer,
+				ServerDiscovered: true,
+				VPNAddress:       observation.Address,
+			}
+			if resolved, ok := s.resolveEndpoint(id); ok {
+				device.Address = resolved.Address
+				device.AddressSource = resolved.Source
+				device.ServerDiscovered = resolved.ServerDiscovered
+				device.LocalAddress = resolved.LocalAddress
+				device.VPNAddress = resolved.VPNAddress
+				device.Fallback = resolved.Fallback
+			}
+			result = append(result, device)
+		}
 	}
 	for _, target := range s.Store.Trust.ListTargets() {
 		if seen[target.Fingerprint] {
@@ -562,11 +638,16 @@ func (s *Service) shareAddress(address string) string {
 				short = short[:8]
 			}
 			if peer.Payload.Hostname == address || peer.Payload.ID == address || short == address {
-				port := peer.Payload.ControlPort
+				resolved, ok := s.resolveEndpoint(peer.Payload.ID)
+				if !ok {
+					resolved.Address = peer.Address
+					resolved.Payload = peer.Payload
+				}
+				port := resolved.Payload.ControlPort
 				if port == 0 {
 					port = 5061
 				}
-				return net.JoinHostPort(peer.Address, strconv.Itoa(port))
+				return net.JoinHostPort(resolved.Address, strconv.Itoa(port))
 			}
 		}
 	}
@@ -881,7 +962,7 @@ func (s *Service) SSH(ctx context.Context, id string) (httpapi.SSHInfo, error) {
 			AgentSocket: s.AgentSocket,
 		}, nil
 	}
-	peer, ok := s.Registry.Get(id)
+	resolved, ok := s.resolveEndpoint(id)
 	if !ok {
 		if !s.Store.Trust.HasTarget(id) {
 			return httpapi.SSHInfo{}, fmt.Errorf("service: device %q is not managed", id)
@@ -890,12 +971,22 @@ func (s *Service) SSH(ctx context.Context, id string) (httpapi.SSHInfo, error) {
 	}
 	// A live ISO may be seeded with this manager's key, so it can be reached
 	// before it is recorded as a target. Installed devices must be paired.
-	if !s.Store.Trust.HasTarget(id) && peer.Payload.Kind != "live" {
+	if !s.Store.Trust.HasTarget(id) && resolved.Payload.Kind != "live" {
 		return httpapi.SSHInfo{}, fmt.Errorf("service: device %q is not managed", id)
 	}
-	port := peer.Payload.SSHPort
-	account := peer.Payload.Account
-	if client, err := s.remoteClient(id); err == nil {
+	host := resolved.Address
+	if resolved.Source == endpoint.SourceServer && resolved.LocalAddress != "" {
+		controlPort := resolved.Payload.ControlPort
+		if controlPort == 0 {
+			controlPort = s.Store.Config.ControlPort
+		}
+		if !reachableHost(host, controlPort) {
+			host = resolved.LocalAddress
+		}
+	}
+	port := resolved.Payload.SSHPort
+	account := resolved.Payload.Account
+	if client, err := s.remoteClientAt(id, host, resolved.Payload.ControlPort, true); err == nil {
 		statusContext, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
 		status, statusErr := client.Status(statusContext)
 		cancel()
@@ -916,11 +1007,23 @@ func (s *Service) SSH(ctx context.Context, id string) (httpapi.SSHInfo, error) {
 		port = s.Store.Config.SSHPort
 	}
 	return httpapi.SSHInfo{
-		Host:        peer.Address,
+		Host:        host,
 		User:        account,
 		Port:        port,
 		AgentSocket: s.AgentSocket,
 	}, nil
+}
+
+func reachableHost(host string, port int) bool {
+	if port <= 0 {
+		port = 5061
+	}
+	connection, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = connection.Close()
+	return true
 }
 
 func (s *Service) Jobs(ctx context.Context) []jobs.Job {
@@ -1467,7 +1570,7 @@ func (s *Service) syncAgent() error {
 }
 
 func (s *Service) remoteClient(targetID string) (*httpapi.Client, error) {
-	peer, ok := s.Registry.Get(targetID)
+	resolved, ok := s.resolveEndpoint(targetID)
 	if !ok {
 		return nil, fmt.Errorf("service: unknown device %q", targetID)
 	}
@@ -1479,34 +1582,23 @@ func (s *Service) remoteClient(targetID string) (*httpapi.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	expected := peer.Payload.ID
-	config := &tls.Config{
-		Certificates:       []tls.Certificate{certificate},
-		InsecureSkipVerify: true,
-		MinVersion:         tls.VersionTLS13,
-		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-			if len(rawCerts) == 0 {
-				return errors.New("service: target presented no certificate")
-			}
-			targetCertificate, err := x509.ParseCertificate(rawCerts[0])
-			if err != nil {
-				return err
-			}
-			public, ok := targetCertificate.PublicKey.(ed25519.PublicKey)
-			if !ok {
-				return errors.New("service: target certificate is not Ed25519")
-			}
-			if identity.Fingerprint(public) != expected {
-				return errors.New("service: target identity does not match discovery")
-			}
-			return nil
-		},
+	port := resolved.Payload.ControlPort
+	if port == 0 {
+		port = s.Store.Config.ControlPort
 	}
-	port := peer.Payload.ControlPort
 	if port == 0 {
 		port = 5061
 	}
-	return httpapi.NewRemote(net.JoinHostPort(peer.Address, strconv.Itoa(port)), config, signers), nil
+	config := s.pinnedTLSConfig(targetID)
+	config.Certificates = []tls.Certificate{certificate}
+	addresses := []string{net.JoinHostPort(resolved.Address, strconv.Itoa(port))}
+	if resolved.LocalAddress != "" && resolved.LocalAddress != resolved.Address {
+		addresses = append(addresses, net.JoinHostPort(resolved.LocalAddress, strconv.Itoa(port)))
+	}
+	if resolved.Source == endpoint.SourceServer && resolved.Fallback {
+		addresses = []string{net.JoinHostPort(resolved.LocalAddress, strconv.Itoa(port)), net.JoinHostPort(resolved.VPNAddress, strconv.Itoa(port))}
+	}
+	return httpapi.NewRemoteWithFallback(addresses, config, signers), nil
 }
 
 func (s *Service) remoteJobsPath() string {
@@ -1607,9 +1699,13 @@ func (s *Service) autoConfirm(targetID, jobID string, client *httpapi.Client, mo
 }
 
 func (s *Service) checkTargetSSH(targetID string, status httpapi.Status) error {
-	peer, ok := s.Registry.Get(targetID)
+	resolved, ok := s.resolveEndpoint(targetID)
 	if !ok {
 		return fmt.Errorf("service: unknown device %q", targetID)
+	}
+	host := resolved.Address
+	if resolved.Source == endpoint.SourceServer && resolved.LocalAddress != "" && !reachableHost(host, status.ControlPort) {
+		host = resolved.LocalAddress
 	}
 	account := status.Account
 	if account == "" {
@@ -1635,7 +1731,7 @@ func (s *Service) checkTargetSSH(targetID string, status httpapi.Status) error {
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         10 * time.Second,
 	}
-	connection, err := ssh.Dial("tcp", net.JoinHostPort(peer.Address, strconv.Itoa(port)), config)
+	connection, err := ssh.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(port)), config)
 	if err != nil {
 		return err
 	}
@@ -1728,6 +1824,15 @@ func (s *Service) model() string {
 		return s.Model
 	}
 	return ModelName()
+}
+
+func hasCapability(capabilities []string, name string) bool {
+	for _, capability := range capabilities {
+		if capability == name {
+			return true
+		}
+	}
+	return false
 }
 
 func shortID(fingerprint string) string {

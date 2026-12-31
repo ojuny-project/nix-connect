@@ -12,6 +12,7 @@ import (
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
+	"github.com/ojuny-project/nix-connect/internal/remote"
 )
 
 type scriptedService struct {
@@ -27,6 +28,8 @@ type scriptedService struct {
 	updateReq          httpapi.UpdateRequest
 	unregisterPassword string
 	publishReq         httpapi.PublishRequest
+	remoteSession      remote.Session
+	remoteStopped      bool
 }
 
 func (s *scriptedService) Status(context.Context) httpapi.Status {

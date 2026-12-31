@@ -23,16 +23,17 @@ const (
 )
 
 type Prober struct {
-	Ranges   []netip.Prefix
-	Auto     bool
-	Port     int
-	Timeout  time.Duration
-	Workers  int
-	SelfID   string
-	Gate     func() bool
-	Registry *registry.Registry
-	Logger   *slog.Logger
-	TTL      time.Duration
+	Ranges            []netip.Prefix
+	Auto              bool
+	ExcludeInterfaces []string
+	Port              int
+	Timeout           time.Duration
+	Workers           int
+	SelfID            string
+	Gate              func() bool
+	Registry          *registry.Registry
+	Logger            *slog.Logger
+	TTL               time.Duration
 }
 
 func (p *Prober) Scan(ctx context.Context) int {
@@ -166,7 +167,7 @@ func (p *Prober) probe(ctx context.Context, address netip.Addr) bool {
 func (p *Prober) targets() []netip.Addr {
 	prefixes := append([]netip.Prefix(nil), p.Ranges...)
 	if p.Auto {
-		prefixes = append(prefixes, PrimaryPrefixes()...)
+		prefixes = append(prefixes, PrimaryPrefixesExcluding(p.ExcludeInterfaces)...)
 	}
 
 	seen := make(map[netip.Addr]struct{})
@@ -215,13 +216,24 @@ func enumerate(prefix netip.Prefix, add func(netip.Addr) bool) {
 }
 
 func PrimaryPrefixes() []netip.Prefix {
+	return PrimaryPrefixesExcluding(nil)
+}
+
+func PrimaryPrefixesExcluding(excluded []string) []netip.Prefix {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
+	skip := make(map[string]bool, len(excluded))
+	for _, name := range excluded {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			skip[name] = true
+		}
+	}
 	result := make([]netip.Prefix, 0, 4)
 	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || skip[iface.Name] {
 			continue
 		}
 		addresses, err := iface.Addrs()

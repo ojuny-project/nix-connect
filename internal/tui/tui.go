@@ -12,10 +12,12 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/ojuny-project/nix-connect/internal/clipboard"
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/pairing"
 	"github.com/ojuny-project/nix-connect/internal/pathutil"
+	"github.com/ojuny-project/nix-connect/internal/remote"
 	"github.com/ojuny-project/nix-connect/internal/trust"
 )
 
@@ -27,35 +29,38 @@ var (
 )
 
 type model struct {
-	client       *httpapi.Client
-	devices      []httpapi.Device
-	status       httpapi.Status
-	err          error
-	cursor       int
-	detail       bool
-	detailInfo   *httpapi.TargetInfo
-	detailID     string
-	pushDeviceID string
-	form         *form
-	message      string
-	trustView    bool
-	keysView     bool
-	managers     []trust.Manager
-	targets      []trust.Target
-	keys         []httpapi.KeyInfo
-	pending      []pairing.Request
-	trustCursor  int
-	keyCursor    int
-	marked       map[string]bool
-	confirm      string
-	pairTarget   string
-	pair         *httpapi.PairResponse
-	share        *httpapi.KeyShareStartResponse
-	jobsView     bool
-	jobList      []jobs.Job
-	jobCursor    int
-	width        int
-	height       int
+	client          *httpapi.Client
+	devices         []httpapi.Device
+	status          httpapi.Status
+	err             error
+	cursor          int
+	detail          bool
+	detailInfo      *httpapi.TargetInfo
+	detailID        string
+	pushDeviceID    string
+	form            *form
+	message         string
+	trustView       bool
+	keysView        bool
+	managers        []trust.Manager
+	targets         []trust.Target
+	keys            []httpapi.KeyInfo
+	pending         []pairing.Request
+	trustCursor     int
+	keyCursor       int
+	marked          map[string]bool
+	confirm         string
+	pairTarget      string
+	pair            *httpapi.PairResponse
+	share           *httpapi.KeyShareStartResponse
+	jobsView        bool
+	jobList         []jobs.Job
+	jobCursor       int
+	width           int
+	height          int
+	remoteSession   *remote.Session
+	remoteDevice    string
+	remoteClipboard string
 }
 
 type formChoice struct {
@@ -114,6 +119,71 @@ type targetMsg struct {
 	deviceID string
 	info     httpapi.TargetInfo
 	err      error
+}
+
+type remoteMsg struct {
+	device        string
+	session       remote.Session
+	lastClipboard string
+	err           error
+}
+
+type remotePollTick struct {
+	device string
+}
+
+func startRemoteIn(client *httpapi.Client, device string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		session, err := client.RemoteIn(ctx, device, remote.Request{})
+		return remoteMsg{device: device, session: session, err: err}
+	}
+}
+
+func startCast(client *httpapi.Client, device string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		session, err := client.Cast(ctx, device, remote.CastRequest{})
+		return remoteMsg{device: device, session: session, err: err}
+	}
+}
+
+func stopRemote(client *httpapi.Client, device string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := client.RemoteStop(ctx, device); err != nil {
+			return remoteMsg{device: device, err: err}
+		}
+		return remoteMsg{device: device, session: remote.Session{State: remote.StateEnded}, err: nil}
+	}
+}
+
+func pollRemote(client *httpapi.Client, device, lastClipboard string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		session, err := client.RemoteStatus(ctx, device)
+		if err != nil {
+			return remoteMsg{device: device, lastClipboard: lastClipboard, err: err}
+		}
+		updated := lastClipboard
+		if session.Active() && session.State == remote.StateConnected && session.Role == remote.RoleClient {
+			if remoteClip, err := client.LocalClipboardGet(ctx); err == nil && remoteClip.Text != "" && remoteClip.Text != updated {
+				if clipboard.Write(remoteClip.Text) == nil {
+					updated = remoteClip.Text
+				}
+			}
+			if localClip, err := clipboard.Read(); err == nil && localClip != "" && localClip != updated {
+				if err := client.LocalClipboardSet(ctx, remote.Clipboard{Text: localClip}); err == nil {
+					updated = localClip
+				}
+			}
+		}
+		return remoteMsg{device: device, session: session, lastClipboard: updated, err: nil}
+	}
 }
 
 func Run(client *httpapi.Client) error {
@@ -883,6 +953,29 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				m.detailInfo = &info
 			}
 		}
+	case remoteMsg:
+		m.remoteDevice = message.device
+		m.remoteClipboard = message.lastClipboard
+		if message.err != nil {
+			m.err = message.err
+			return m, nil
+		}
+		m.err = nil
+		session := message.session
+		m.remoteSession = &session
+		if session.Active() && m.client != nil {
+			return m, tea.Batch(
+				pollRemote(m.client, message.device, message.lastClipboard),
+				tea.Tick(time.Second, func(time.Time) tea.Msg { return remotePollTick{device: message.device} }),
+			)
+		}
+	case remotePollTick:
+		if m.client != nil && m.remoteDevice == message.device && m.remoteSession != nil && m.remoteSession.Active() {
+			return m, tea.Batch(
+				pollRemote(m.client, message.device, m.remoteClipboard),
+				tea.Tick(time.Second, func(time.Time) tea.Msg { return remotePollTick{device: message.device} }),
+			)
+		}
 	case actionMsg:
 		if message.err != nil {
 			m.err = message.err
@@ -1091,6 +1184,37 @@ func (m model) updateList(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 			response.Code,
 			fallback(device.Hostname, device.ID),
 		)
+	case "o":
+		m.confirm = ""
+		device, ok := m.selected()
+		if !ok || m.client == nil {
+			return m, nil
+		}
+		if !device.Remote || device.Self {
+			m.err = fmt.Errorf("remote in requires a managed device with remote sessions enabled")
+			return m, nil
+		}
+		m.message = "starting remote in to " + fallback(device.Hostname, device.ID)
+		return m, startRemoteIn(m.client, device.ID)
+	case "c":
+		m.confirm = ""
+		device, ok := m.selected()
+		if !ok || m.client == nil {
+			return m, nil
+		}
+		if !device.Remote || device.Self {
+			m.err = fmt.Errorf("cast requires a managed receiver with remote sessions enabled")
+			return m, nil
+		}
+		m.message = "starting cast to " + fallback(device.Hostname, device.ID)
+		return m, startCast(m.client, device.ID)
+	case "C":
+		m.confirm = ""
+		if m.client == nil || m.remoteDevice == "" {
+			return m, nil
+		}
+		m.message = "stopping remote session"
+		return m, stopRemote(m.client, m.remoteDevice)
 	case "s":
 		m.confirm = ""
 		device, ok := m.selected()

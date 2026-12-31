@@ -26,6 +26,42 @@ let
       port = settings.port or 8787;
     };
 
+  remoteFlags =
+    if cfg.remote.enable then
+      [
+        "--remote=true"
+        "--remote-clipboard=${lib.boolToString cfg.remote.clipboard}"
+        "--remote-idle-timeout" (toString cfg.remote.idleTimeout)
+        "--remote-capture" cfg.remote.capture
+        "--remote-output" cfg.remote.output
+        "--remote-helper" "${packages.nixconnect-session}/bin/nixconnect-session"
+        "--remote-sunshine" "${config.security.wrappers.nixconnect-sunshine}/bin/nixconnect-sunshine"
+        "--remote-moonlight" "${pkgs.moonlight-qt}/bin/moonlight"
+      ]
+    else [ "--remote=false" ];
+
+  serverConfig = if cfg ? server then cfg.server else { };
+  serverVPN = serverConfig.vpn or { };
+  serverMode = serverConfig.enable or false;
+  vpnInterface =
+    if serverMode then serverVPN.interface or "nixconnect0" else cfg.serverClient.vpnInterface;
+  serverFlags =
+    lib.optionals serverMode (
+      [
+        "--server-mode"
+        "--vpn-socket" (serverConfig.socket or "/run/nix-connect/vpn.sock")
+        "--vpn-interface" vpnInterface
+        "--server-directory-port" (toString (serverConfig.directoryPort or 5062))
+      ]
+      ++ lib.concatMap (
+        entry: [ "--vpn-extra-traffic" "${entry.protocol}:${toString entry.port}" ]
+      ) (serverVPN.extraTraffic or [ ])
+    )
+    ++ lib.optionals (!serverMode && cfg.serverClient.enable) [
+      "--vpn-client"
+      "--vpn-interface" vpnInterface
+    ];
+
   daemonArguments = [
     "--state-dir" cfg.stateDir
     "--info-port" (toString cfg.infoPort)
@@ -48,7 +84,7 @@ let
     "--magic-mode" cfg.magicRollback.mode
     "--magic-auto-timeout" (toString cfg.magicRollback.automaticTimeout)
     "--magic-manual-timeout" (toString cfg.magicRollback.manualTimeout)
-  ] ++ lib.concatMap (range: [ "--discovery-range" range ]) cfg.discovery.ranges;
+  ] ++ remoteFlags ++ serverFlags ++ lib.concatMap (range: [ "--discovery-range" range ]) cfg.discovery.ranges;
 in
 {
   options.services.nix-connect = {
@@ -194,6 +230,47 @@ in
       default = true;
     };
 
+    serverClient = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable daemon-side automatic join and directory use for a discovered nix-connect server VPN.";
+      };
+      vpnInterface = lib.mkOption {
+        type = lib.types.str;
+        default = "nixconnect0";
+        description = "WireGuard interface used for the server-mode VPN client.";
+      };
+    };
+
+    remote = {
+      enable = lib.mkEnableOption "remote sessions with Sunshine and Moonlight";
+
+      clipboard = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable UTF-8 text clipboard sync for remote-in sessions.";
+      };
+
+      idleTimeout = lib.mkOption {
+        type = lib.types.int;
+        default = 120;
+        description = "Seconds without a connected client before a Sunshine session stops.";
+      };
+
+      capture = lib.mkOption {
+        type = lib.types.enum [ "kms" "auto" "wlr" "portal" ];
+        default = "kms";
+        description = "Sunshine capture backend.";
+      };
+
+      output = lib.mkOption {
+        type = lib.types.str;
+        default = "";
+        description = "Sunshine output name. Empty uses Sunshine's automatic selection.";
+      };
+    };
+
     adminAuthorizedKey = lib.mkOption {
       type = lib.types.str;
       default = "";
@@ -235,6 +312,37 @@ in
 
   config = lib.mkIf cfg.enable {
     users.groups.nix-connect = { };
+
+    boot.kernelModules = lib.mkIf cfg.serverClient.enable [ "wireguard" ];
+
+    assertions = lib.mkIf cfg.remote.enable [
+      {
+        assertion = !(options ? services.sunshine) || !config.services.sunshine.enable;
+        message = "services.nix-connect.remote.enable and services.sunshine.enable are mutually exclusive. Disable services.sunshine (or the Moonlight and Sunshine patch host switch).";
+      }
+    ];
+
+    hardware.uinput.enable = lib.mkIf cfg.remote.enable true;
+
+    services.udev.packages = lib.mkIf cfg.remote.enable [ pkgs.sunshine ];
+
+    users.groups.uinput.members = lib.mkIf cfg.remote.enable (
+      lib.unique (
+        lib.mapAttrsToList (name: _: name) (lib.filterAttrs (_: user: user.isNormalUser) config.users.users)
+        ++ cfg.members
+        ++ [ cfg.initialAccount ]
+      )
+    );
+
+    programs.moonlight-qt.enable = lib.mkIf cfg.remote.enable true;
+    services.pipewire.enable = lib.mkIf cfg.remote.enable (lib.mkDefault true);
+
+    security.wrappers.nixconnect-sunshine = lib.mkIf cfg.remote.enable {
+      owner = "root";
+      group = "root";
+      source = lib.getExe pkgs.sunshine;
+      capabilities = "cap_sys_admin+ep";
+    };
 
     security.polkit.enable = true;
 
@@ -309,6 +417,17 @@ in
 
     environment.systemPackages =
       lib.optional cfg.cli.enable cfg.cliPackage
-      ++ lib.optional cfg.gui.enable cfg.guiPackage;
+      ++ lib.optional cfg.gui.enable cfg.guiPackage
+      ++ lib.optionals cfg.remote.enable [
+        packages.nixconnect-session
+        pkgs.sunshine
+        pkgs.wl-clipboard
+        pkgs.xclip
+      ]
+      ++ lib.optionals cfg.serverClient.enable [
+        pkgs.iproute2
+        pkgs.wireguard-tools
+        pkgs.nftables
+      ];
   };
 }

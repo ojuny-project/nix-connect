@@ -23,12 +23,14 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/identity"
 	"github.com/ojuny-project/nix-connect/internal/registration"
 	"github.com/ojuny-project/nix-connect/internal/trust"
+	"github.com/ojuny-project/nix-connect/internal/vpn"
 )
 
 const (
 	ConfigFile             = "config.json"
 	RegistrationFile       = "registration.json"
 	TrustFile              = "trust.json"
+	ServerAssociationFile  = "server.json"
 	AdminKeyFile           = "admin_ssh.key"
 	AdminPublicKeyFile     = "admin_ssh.pub"
 	AuthorizedManagersFile = "admin_authorized_keys"
@@ -57,6 +59,44 @@ type MagicRollbackConfig struct {
 	ManualTimeout    int    `json:"manualTimeout"`
 }
 
+type RemoteConfig struct {
+	Enable      bool   `json:"enable"`
+	Clipboard   bool   `json:"clipboard"`
+	IdleTimeout int    `json:"idleTimeout"`
+	Capture     string `json:"capture"`
+	Output      string `json:"output"`
+}
+
+type ServerModeConfig struct {
+	Enable           bool              `json:"enable"`
+	ClientEnable     bool              `json:"clientEnable"`
+	VPNInterface     string            `json:"vpnInterface"`
+	VPNSocket        string            `json:"vpnSocket"`
+	DirectoryPort    int               `json:"directoryPort"`
+	ExtraTraffic     []vpn.TrafficPort `json:"extraTraffic,omitempty"`
+	MaintainInterval int               `json:"maintainInterval"`
+}
+
+// ServerAssociation is the client-side record of a server VPN join.
+type ServerAssociation struct {
+	ServerID              string            `json:"serverId"`
+	ServerIdentityKey     string            `json:"serverIdentityKey"`
+	PrimaryKeyFingerprint string            `json:"primaryKeyFingerprint"`
+	VPNPublicKey          string            `json:"vpnPublicKey"`
+	EndpointHost          string            `json:"endpointHost"`
+	EndpointPort          int               `json:"endpointPort"`
+	OverlayAddress        string            `json:"overlayAddress"`
+	OverlayCIDR           string            `json:"overlayCidr"`
+	ServerAddress         string            `json:"serverAddress"`
+	DirectoryPort         int               `json:"directoryPort"`
+	InfoPort              int               `json:"infoPort"`
+	ControlPort           int               `json:"controlPort"`
+	SSHPort               int               `json:"sshPort"`
+	Traffic               []vpn.TrafficPort `json:"traffic,omitempty"`
+	ClientPrivateKey      string            `json:"clientPrivateKey"`
+	JoinedAt              time.Time         `json:"joinedAt"`
+}
+
 type Config struct {
 	Kind               string              `json:"kind"`
 	InfoPort           int                 `json:"infoPort"`
@@ -73,6 +113,8 @@ type Config struct {
 	AuthorizedKeysFile string              `json:"authorizedKeysFile,omitempty"`
 	ISOSource          string              `json:"isoSource,omitempty"`
 	MagicRollback      MagicRollbackConfig `json:"magicRollback"`
+	Remote             RemoteConfig        `json:"remote"`
+	Server             ServerModeConfig    `json:"server"`
 }
 
 func DefaultConfig() Config {
@@ -97,6 +139,17 @@ func DefaultConfig() Config {
 			Mode:             "automatic",
 			AutomaticTimeout: 60,
 			ManualTimeout:    600,
+		},
+		Remote: RemoteConfig{
+			Clipboard:   true,
+			IdleTimeout: 120,
+			Capture:     "kms",
+		},
+		Server: ServerModeConfig{
+			VPNInterface:     vpn.DefaultInterface,
+			VPNSocket:        "/run/nix-connect/vpn.sock",
+			DirectoryPort:    vpn.DefaultDirectoryPort,
+			MaintainInterval: 10,
 		},
 	}
 }
@@ -148,6 +201,24 @@ func (c *Config) Normalize() {
 	if c.MagicRollback.ManualTimeout <= 0 {
 		c.MagicRollback.ManualTimeout = defaults.MagicRollback.ManualTimeout
 	}
+	if c.Remote.IdleTimeout <= 0 {
+		c.Remote.IdleTimeout = defaults.Remote.IdleTimeout
+	}
+	if c.Remote.Capture == "" {
+		c.Remote.Capture = defaults.Remote.Capture
+	}
+	if c.Server.VPNInterface == "" {
+		c.Server.VPNInterface = defaults.Server.VPNInterface
+	}
+	if c.Server.VPNSocket == "" {
+		c.Server.VPNSocket = "/run/nix-connect/vpn.sock"
+	}
+	if c.Server.DirectoryPort <= 0 {
+		c.Server.DirectoryPort = defaults.Server.DirectoryPort
+	}
+	if c.Server.MaintainInterval <= 0 {
+		c.Server.MaintainInterval = defaults.Server.MaintainInterval
+	}
 }
 
 // KeyInfo describes one management key held by this device.
@@ -159,11 +230,12 @@ type KeyInfo struct {
 }
 
 type Store struct {
-	Dir          string
-	Config       Config
-	Identity     *identity.Identity
-	Registration registration.Record
-	Trust        *trust.Store
+	Dir               string
+	Config            Config
+	Identity          *identity.Identity
+	Registration      registration.Record
+	ServerAssociation ServerAssociation
+	Trust             *trust.Store
 
 	keys     map[string]ed25519.PrivateKey
 	added    map[string]time.Time
@@ -206,6 +278,9 @@ func Open(dir string) (*Store, error) {
 	if err := store.loadRegistration(); err != nil {
 		return nil, err
 	}
+	if err := store.loadServerAssociation(); err != nil {
+		return nil, err
+	}
 	if err := store.loadTrust(); err != nil {
 		return nil, err
 	}
@@ -239,6 +314,45 @@ func (s *Store) SaveConfig() error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	return writeJSON(filepath.Join(s.Dir, ConfigFile), s.Config, 0o600)
+}
+
+func (s *Store) loadServerAssociation() error {
+	path := filepath.Join(s.Dir, ServerAssociationFile)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &s.ServerAssociation); err != nil {
+		return fmt.Errorf("state: parse %s: %w", ServerAssociationFile, err)
+	}
+	return nil
+}
+
+// SaveServerAssociation persists the client server association with restricted permissions.
+func (s *Store) SaveServerAssociation(association ServerAssociation) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	path := filepath.Join(s.Dir, ServerAssociationFile)
+	if err := writeJSON(path, association, 0o600); err != nil {
+		return err
+	}
+	s.ServerAssociation = association
+	return nil
+}
+
+// ClearServerAssociation removes the persisted client server association.
+func (s *Store) ClearServerAssociation() error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	path := filepath.Join(s.Dir, ServerAssociationFile)
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	s.ServerAssociation = ServerAssociation{}
+	return nil
 }
 
 func (s *Store) loadManagementKeys() error {

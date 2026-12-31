@@ -20,6 +20,8 @@ service-user split are open. The governing design is
 - `nixconnect-daemon`: discovery, identity, pairing, registration and jobs.
 - `nixconnect`: the CLI. Running it with no arguments opens the TUI.
 - `nixconnect-gui`: the GTK4 client.
+- `nixconnect-vpn`: the server-mode WireGuard VPN hub.
+- `nixconnect-web`: the reduced server-mode webUI, integrated with home-server authentication.
 
 The frontends are clients of the daemon and require it at runtime.
 
@@ -344,6 +346,7 @@ path unchanged.
 ## Documentation
 
 - [Design](docs/design.md)
+- [Server mode design](docs/server-mode.md)
 - [Implementation plan](docs/implementation-plan.md)
 
 ## License

@@ -9,8 +9,10 @@ import (
 	"github.com/ojuny-project/nix-connect/internal/jobs"
 	"github.com/ojuny-project/nix-connect/internal/pairing"
 	"github.com/ojuny-project/nix-connect/internal/registration"
+	"github.com/ojuny-project/nix-connect/internal/remote"
 	"github.com/ojuny-project/nix-connect/internal/state"
 	"github.com/ojuny-project/nix-connect/internal/trust"
+	"github.com/ojuny-project/nix-connect/internal/vpn"
 )
 
 // CleanError removes internal package prefixes from user-facing text.
@@ -35,21 +37,33 @@ type Status struct {
 }
 
 type Device struct {
-	ID         string    `json:"id"`
-	ShortID    string    `json:"shortId"`
-	Hostname   string    `json:"hostname"`
-	Model      string    `json:"model,omitempty"`
-	Address    string    `json:"address,omitempty"`
-	Kind       string    `json:"kind,omitempty"`
-	Job        string    `json:"job,omitempty"`
-	SSHPort    int       `json:"sshPort,omitempty"`
-	WebGUI     bool      `json:"webGui,omitempty"`
-	WebGUIPort int       `json:"webGuiPort,omitempty"`
-	Registered bool      `json:"registered"`
-	Managed    bool      `json:"managed"`
-	Self       bool      `json:"self"`
-	Online     bool      `json:"online"`
-	LastSeen   time.Time `json:"lastSeen,omitempty"`
+	ID               string    `json:"id"`
+	ShortID          string    `json:"shortId"`
+	Hostname         string    `json:"hostname"`
+	Model            string    `json:"model,omitempty"`
+	Address          string    `json:"address,omitempty"`
+	Kind             string    `json:"kind,omitempty"`
+	Job              string    `json:"job,omitempty"`
+	SSHPort          int       `json:"sshPort,omitempty"`
+	WebGUI           bool      `json:"webGui,omitempty"`
+	WebGUIPort       int       `json:"webGuiPort,omitempty"`
+	Remote           bool      `json:"remote,omitempty"`
+	Registered       bool      `json:"registered"`
+	Managed          bool      `json:"managed"`
+	Self             bool      `json:"self"`
+	Online           bool      `json:"online"`
+	LastSeen         time.Time `json:"lastSeen,omitempty"`
+	AddressSource    string    `json:"addressSource,omitempty"`
+	ServerDiscovered bool      `json:"serverDiscovered,omitempty"`
+	LocalAddress     string    `json:"localAddress,omitempty"`
+	VPNAddress       string    `json:"vpnAddress,omitempty"`
+	Fallback         bool      `json:"fallback,omitempty"`
+}
+
+type ServerService interface {
+	ServerDescriptor(ctx context.Context) (vpn.Descriptor, error)
+	ServerJoin(ctx context.Context, request vpn.JoinRequest) (vpn.JoinResponse, error)
+	ServerRevoke(ctx context.Context, request vpn.RevokeRequest) error
 }
 
 type RegisterRequest struct {
@@ -277,6 +291,17 @@ type PublishRequest struct {
 type ManagementSignature struct {
 	Key       string `json:"key"`
 	Signature string `json:"signature"`
+}
+
+type RemoteService interface {
+	RemoteIn(ctx context.Context, id string, request remote.Request) (remote.Session, error)
+	Cast(ctx context.Context, id string, request remote.CastRequest) (remote.Session, error)
+	RemoteStop(ctx context.Context, id string) error
+	RemoteStatus(ctx context.Context, id string) (remote.Session, error)
+	RemoteClipboardGet(ctx context.Context, id string) (remote.Clipboard, error)
+	RemoteClipboardSet(ctx context.Context, id string, request remote.Clipboard) error
+	LocalClipboardGet(ctx context.Context) (remote.Clipboard, error)
+	LocalClipboardSet(ctx context.Context, request remote.Clipboard) error
 }
 
 type Service interface {

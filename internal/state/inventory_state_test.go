@@ -359,6 +359,13 @@ func TestMagicRollbackSchemaKeys(t *testing.T) {
 	}
 }
 
+func TestRemoteConfigDefaults(t *testing.T) {
+	config := DefaultConfig().Remote
+	if config.Enable || !config.Clipboard || config.IdleTimeout != 120 || config.Capture != "kms" {
+		t.Fatalf("unexpected remote defaults: %+v", config)
+	}
+}
+
 // INVENTORY: state.5.4
 func TestConfigRoundTrip(t *testing.T) {
 	store, directory := openStore(t)
@@ -378,6 +385,8 @@ func TestConfigRoundTrip(t *testing.T) {
 		AuthorizedKeysFile: filepath.Join(directory, "authorized"),
 		ISOSource:          "github:example/iso",
 		MagicRollback:      MagicRollbackConfig{Enable: false, Mode: "manual", AutomaticTimeout: 45, ManualTimeout: 900},
+		Remote:             RemoteConfig{Enable: false, Clipboard: true, IdleTimeout: 120, Capture: "kms"},
+		Server:             DefaultConfig().Server,
 	}
 	if err := store.SaveConfig(); err != nil {
 		t.Fatal(err)

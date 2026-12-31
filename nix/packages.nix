@@ -17,16 +17,20 @@ let
     git
     gnugrep
     gnused
+    iproute2
     mkpasswd
+    nftables
     nix
     nixos-anywhere
     nixos-install-tools
     openssh
     pamtester
     parted
+    procps
     rsync
     sudo
     util-linux
+    wireguard-tools
     xfsprogs
   ];
 
@@ -74,7 +78,7 @@ in
     subPackages = [ "cmd/nixconnect-daemon" ];
     doCheck = true;
     checkPhase = ''
-      go test ./internal/...
+      go test ./internal/... ./cmd/nixconnect-session ./cmd/nixconnect-vpn ./cmd/nixconnect-web
     '';
     env = {
       CGO_ENABLED = "1";
@@ -120,6 +124,30 @@ in
         $out/share/applications/org.ojuny.NixConnect.desktop
     '';
     postFixup = wrapRuntime;
+  });
+
+  nixconnect-session = pkgs.buildGoModule (common // {
+    pname = "nixconnect-session";
+    subPackages = [ "cmd/nixconnect-session" ];
+    meta = {
+      mainProgram = "nixconnect-session";
+    };
+  });
+
+  nixconnect-vpn = pkgs.buildGoModule (common // {
+    pname = "nixconnect-vpn";
+    subPackages = [ "cmd/nixconnect-vpn" ];
+    meta = {
+      mainProgram = "nixconnect-vpn";
+    };
+  });
+
+  nixconnect-web = pkgs.buildGoModule (common // {
+    pname = "nixconnect-web";
+    subPackages = [ "cmd/nixconnect-web" ];
+    meta = {
+      mainProgram = "nixconnect-web";
+    };
   });
 
   nixconnect-monitor = pkgs.writeShellApplication {

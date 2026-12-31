@@ -121,6 +121,14 @@ func (g *Gate) AuthorizePolkit(ctx context.Context, action string, pid int) erro
 	return nil
 }
 
+// PAMAuthenticate checks only the local PAM password, without sudo shortcuts.
+func (g *Gate) PAMAuthenticate(ctx context.Context, account, password string) (bool, error) {
+	if !accountPattern.MatchString(account) || password == "" {
+		return false, nil
+	}
+	return g.pamAuthenticate(ctx, account, password)
+}
+
 func (g *Gate) pamAuthenticate(ctx context.Context, account, password string) (bool, error) {
 	service := g.Service
 	if service == "" {

@@ -12,9 +12,12 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
+	"github.com/ojuny-project/nix-connect/internal/clipboard"
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/pathutil"
+	"github.com/ojuny-project/nix-connect/internal/remote"
 	"github.com/ojuny-project/nix-connect/internal/tui"
 )
 
@@ -52,6 +55,12 @@ func Run(args []string) error {
 		return info(ctx, client, arguments)
 	case "ssh":
 		return ssh(ctx, client, arguments)
+	case "remote-in":
+		return remoteIn(ctx, client, arguments)
+	case "cast":
+		return castCommand(ctx, client, arguments)
+	case "remote":
+		return remoteCommand(ctx, client, arguments)
 	case "jobs":
 		return listJobs(ctx, client, arguments)
 	case "job":
@@ -106,6 +115,10 @@ Commands:
   devices                         list discovered devices
   info <device>                   show one device
   ssh [-c CMD] <device>           open a session, or run one command
+  remote-in <device>              remote into an existing graphical session or TTY
+  cast <device>                   cast this desktop to a managed receiver
+  remote status <device>          show the active remote session
+  remote stop <device>            stop the active remote session
   jobs [--json]                   list jobs
   job [--error] <job>             show a job, or only its error
   confirm <job>                   confirm a pending deployment
@@ -768,6 +781,89 @@ func passwordValue(value string, stdin bool) (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(string(data), "\r\n"), nil
+}
+
+func remoteIn(ctx context.Context, client *httpapi.Client, args []string) error {
+	if len(args) != 1 {
+		return errors.New("nixconnect: remote-in requires a device")
+	}
+	session, err := client.RemoteIn(ctx, args[0], remote.Request{})
+	if err != nil {
+		return err
+	}
+	if err := printJSON(session); err != nil {
+		return err
+	}
+	return waitRemoteSession(ctx, client, args[0], true)
+}
+
+func castCommand(ctx context.Context, client *httpapi.Client, args []string) error {
+	if len(args) != 1 {
+		return errors.New("nixconnect: cast requires a receiver device")
+	}
+	session, err := client.Cast(ctx, args[0], remote.CastRequest{})
+	if err != nil {
+		return err
+	}
+	if err := printJSON(session); err != nil {
+		return err
+	}
+	return waitRemoteSession(ctx, client, args[0], false)
+}
+
+func remoteCommand(ctx context.Context, client *httpapi.Client, args []string) error {
+	if len(args) != 2 {
+		return errors.New("nixconnect: remote status|stop <device>")
+	}
+	switch args[0] {
+	case "status":
+		session, err := client.RemoteStatus(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		return printJSON(session)
+	case "stop":
+		return client.RemoteStop(ctx, args[1])
+	default:
+		return errors.New("nixconnect: remote status|stop <device>")
+	}
+}
+
+func waitRemoteSession(ctx context.Context, client *httpapi.Client, device string, bridge bool) error {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	var lastRemote, lastLocal string
+	for {
+		status, err := client.RemoteStatus(ctx, device)
+		if err != nil {
+			return err
+		}
+		if !status.Active() {
+			if status.Error != "" {
+				return errors.New(status.Error)
+			}
+			return nil
+		}
+		if bridge && status.State == remote.StateConnected {
+			if remoteClip, err := client.LocalClipboardGet(ctx); err == nil && remoteClip.Text != "" && remoteClip.Text != lastRemote {
+				if clipboard.Write(remoteClip.Text) == nil {
+					lastRemote = remoteClip.Text
+					lastLocal = remoteClip.Text
+				}
+			}
+			if localClip, err := clipboard.Read(); err == nil && localClip != "" && localClip != lastLocal {
+				if err := client.LocalClipboardSet(ctx, remote.Clipboard{Text: localClip}); err == nil {
+					lastLocal = localClip
+					lastRemote = localClip
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
 }
 
 func printJSON(value any, errs ...error) error {

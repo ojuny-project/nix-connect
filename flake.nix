@@ -181,6 +181,7 @@
       lib.mkBinary = mkBinary;
 
       nixosModules.default = import ./nix/module.nix;
+      nixosModules.server = import ./nix/module-server.nix;
 
       nixosConfigurations.deploytarget = nixpkgs.lib.nixosSystem {
         system = "x86_64-linux";
