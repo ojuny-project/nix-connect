@@ -50,25 +50,28 @@ const (
 )
 
 type Service struct {
-	Store           *state.Store
-	JobManager      *jobs.Manager
-	Registry        *registry.Registry
-	Pairing         *pairing.Manager
-	Gate            *consent.Gate
-	AgentSocket     string
-	Version         string
-	Hostname        string
-	HostnameFunc    func() string
-	Model           string
-	Logger          *slog.Logger
-	EngineRunner    deploy.Runner
-	InstallRoot     string
-	PublishRoot     string
-	DiscoveryTTL    time.Duration
-	RemoteHelper    string
-	RemoteSunshine  string
-	RemoteMoonlight string
-	RemoteChooser   string
+	Store               *state.Store
+	JobManager          *jobs.Manager
+	Registry            *registry.Registry
+	Pairing             *pairing.Manager
+	Gate                *consent.Gate
+	AgentSocket         string
+	Version             string
+	Hostname            string
+	HostnameFunc        func() string
+	Model               string
+	Logger              *slog.Logger
+	EngineRunner        deploy.Runner
+	InstallRoot         string
+	PublishRoot         string
+	DiscoveryTTL        time.Duration
+	RemoteHelper        string
+	RemoteSunshine      string
+	RemoteMoonlight     string
+	RemoteChooser       string
+	RemoteXdotool       string
+	RemoteXprop         string
+	RemoteFontconfigLib string
 
 	DeployFunc  func(ctx context.Context, jobID, targetID string, request httpapi.DeployRequest) error
 	UpdateFunc  func(ctx context.Context, jobID, targetID string, request httpapi.UpdateRequest) error

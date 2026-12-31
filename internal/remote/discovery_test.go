@@ -3,6 +3,7 @@ package remote
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -32,5 +33,31 @@ func TestDisplayOutputs(t *testing.T) {
 	}
 	if !DisplayPresent(root) {
 		t.Fatal("display not detected")
+	}
+}
+
+func TestDiscoveryEnvironmentIncludesXDG(t *testing.T) {
+	discovery := Discovery{
+		RuntimeDir:        "/run/user/1000",
+		WaylandDisplay:    "wayland-0",
+		XDGDataDirs:       "/nix/store/fonts/share",
+		XDGConfigDirs:     "/etc/xdg",
+		XDGCurrentDesktop: "mango:wlroots",
+		XDGSessionType:    "wayland",
+		XDGSessionDesktop: "ojuny",
+	}
+	joined := strings.Join(discovery.Environment(), "\n")
+	for _, expected := range []string{
+		"XDG_RUNTIME_DIR=/run/user/1000",
+		"WAYLAND_DISPLAY=wayland-0",
+		"XDG_DATA_DIRS=/nix/store/fonts/share",
+		"XDG_CONFIG_DIRS=/etc/xdg",
+		"XDG_CURRENT_DESKTOP=mango:wlroots",
+		"XDG_SESSION_TYPE=wayland",
+		"XDG_SESSION_DESKTOP=ojuny",
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing %q in environment:\n%s", expected, joined)
+		}
 	}
 }

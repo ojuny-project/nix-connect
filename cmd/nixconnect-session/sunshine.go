@@ -42,6 +42,8 @@ func runSunshine(args []string) error {
 	capture := set.String("capture", "kms", "Sunshine capture backend")
 	output := set.String("output", "", "Sunshine output name")
 	chooser := set.String("chooser", "wlr-chooser", "output chooser for multi-output hosts")
+	fontconfigLib := set.String("fontconfig-lib", "", "libfontconfig directory for the output chooser")
+	focusCommand := set.String("focus-command", "", "compositor command that reports the focused output")
 	idleSeconds := set.Int("idle-timeout", remote.DefaultIdle, "idle timeout in seconds")
 	stateDir := set.String("state-dir", "", "persistent Sunshine state directory")
 	sunshineBin := set.String("sunshine-bin", "nixconnect-sunshine", "Sunshine binary or capability wrapper")
@@ -129,7 +131,7 @@ func runSunshine(args []string) error {
 		cancel()
 	}()
 
-	selectedOutput, err := resolveSunshineOutput(ctx, *output, *chooser, "/sys/class/drm")
+	selectedOutput, err := resolveSunshineOutput(ctx, *output, *chooser, *fontconfigLib, *focusCommand, "/sys/class/drm")
 	if err != nil {
 		return err
 	}

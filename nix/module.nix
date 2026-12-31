@@ -38,6 +38,9 @@ let
     "--remote-sunshine" "${config.security.wrapperDir}/nixconnect-sunshine"
     "--remote-moonlight" "${pkgs.moonlight-qt}/bin/moonlight"
     "--remote-chooser" "${pkgs.wlr-utils}/bin/wlr-chooser"
+    "--remote-xdotool" "${pkgs.xdotool}/bin/xdotool"
+    "--remote-xprop" "${pkgs.xprop}/bin/xprop"
+    "--remote-fontconfig-lib" "${pkgs.fontconfig.lib}/lib"
   ];
 
   serverConfig = if cfg ? server then cfg.server else { };

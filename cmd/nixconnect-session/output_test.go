@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -35,7 +35,7 @@ func TestResolveSunshineOutputSingleOutput(t *testing.T) {
 	root := t.TempDir()
 	writeDrmOutput(t, root, "DP-1", "connected", "enabled")
 	writeDrmOutput(t, root, "HDMI-A-1", "disconnected", "disabled")
-	output, err := resolveSunshineOutput(context.Background(), "", "", root)
+	output, err := resolveSunshineOutput(context.Background(), "", "", "", "", root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestResolveSunshineOutputMultipleOutputsChooser(t *testing.T) {
 	writeDrmOutput(t, root, "DP-1", "connected", "enabled")
 	writeDrmOutput(t, root, "HDMI-A-1", "connected", "enabled")
 	chooser := writeChooser(t, "#!/bin/sh\nprintf '%s\\n' '{\"name\":\"HDMI-A-1\",\"type\":\"screen\"}'\n")
-	output, err := resolveSunshineOutput(context.Background(), "", chooser, root)
+	output, err := resolveSunshineOutput(context.Background(), "", chooser, "", "", root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,14 +62,14 @@ func TestResolveSunshineOutputAvailableOverride(t *testing.T) {
 	root := t.TempDir()
 	writeDrmOutput(t, root, "DP-1", "connected", "enabled")
 	writeDrmOutput(t, root, "HDMI-A-1", "connected", "enabled")
-	output, err := resolveSunshineOutput(context.Background(), "DP-1", "", root)
+	output, err := resolveSunshineOutput(context.Background(), "DP-1", "", "", "", root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if output != "DP-1" {
 		t.Fatalf("unexpected output %q", output)
 	}
-	if _, err := resolveSunshineOutput(context.Background(), "DP-2", "", root); err == nil {
+	if _, err := resolveSunshineOutput(context.Background(), "DP-2", "", "", "", root); err == nil {
 		t.Fatal("missing output accepted")
 	}
 }
@@ -79,9 +79,35 @@ func TestResolveSunshineOutputCancelledChooser(t *testing.T) {
 	writeDrmOutput(t, root, "DP-1", "connected", "enabled")
 	writeDrmOutput(t, root, "HDMI-A-1", "connected", "enabled")
 	chooser := writeChooser(t, "#!/bin/sh\nexit 1\n")
-	_, err := resolveSunshineOutput(context.Background(), "", chooser, root)
-	if err == nil || !strings.Contains(err.Error(), "cancelled") {
+	_, err := resolveSunshineOutput(context.Background(), "", chooser, "", "", root)
+	if !errors.Is(err, errOutputCancelled) {
 		t.Fatalf("unexpected error %v", err)
+	}
+}
+
+func TestResolveSunshineOutputFocusedFallback(t *testing.T) {
+	root := t.TempDir()
+	writeDrmOutput(t, root, "DP-1", "connected", "enabled")
+	writeDrmOutput(t, root, "DP-2", "connected", "enabled")
+	focus := writeChooser(t, "#!/bin/sh\nprintf '%s\\n' '{\"monitor\":\"DP-2\"}'\n")
+	output, err := resolveSunshineOutput(context.Background(), "", "/nonexistent/chooser", "", focus, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output != "DP-2" {
+		t.Fatalf("unexpected output %q", output)
+	}
+}
+
+func TestChooseSunshineOutputSetsFontconfigLibraryPath(t *testing.T) {
+	t.Setenv("LD_LIBRARY_PATH", "")
+	chooser := writeChooser(t, "#!/bin/sh\nprintf '{\"name\":\"%s\",\"type\":\"screen\"}\\n' \"$LD_LIBRARY_PATH\"\n")
+	output, err := chooseSunshineOutput(context.Background(), chooser, "/custom/fontconfig/lib")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output != "/custom/fontconfig/lib" {
+		t.Fatalf("unexpected output %q", output)
 	}
 }
 

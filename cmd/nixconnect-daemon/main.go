@@ -102,6 +102,9 @@ func run() error {
 		remoteSunshine   = flag.String("remote-sunshine", "", "path to the Sunshine capability wrapper")
 		remoteMoonlight  = flag.String("remote-moonlight", "", "path to Moonlight")
 		remoteChooser    = flag.String("remote-chooser", "", "path to wlr-chooser for multi-output selection")
+		remoteXdotool    = flag.String("remote-xdotool", "", "path to xdotool for receiver window focus")
+		remoteXprop      = flag.String("remote-xprop", "", "path to xprop for gamescope receiver focus")
+		remoteFontconfig = flag.String("remote-fontconfig-lib", "", "libfontconfig directory for wlr-chooser fonts")
 		serverMode       = flag.Bool("server-mode", false, "enable server mode on this node")
 		vpnClient        = flag.Bool("vpn-client", false, "auto-join a discovered nix-connect server VPN")
 		vpnSocket        = flag.String("vpn-socket", "", "local nixconnect-vpn socket")
@@ -245,19 +248,22 @@ func run() error {
 	}
 
 	core := &service.Service{
-		Store:           store,
-		JobManager:      jobManager,
-		Registry:        peerRegistry,
-		Pairing:         pairingManager,
-		Gate:            gate,
-		AgentSocket:     *agentSocket,
-		Version:         version,
-		Model:           model,
-		DiscoveryTTL:    discoveryTTL,
-		RemoteHelper:    *remoteHelper,
-		RemoteSunshine:  *remoteSunshine,
-		RemoteMoonlight: *remoteMoonlight,
-		RemoteChooser:   *remoteChooser,
+		Store:               store,
+		JobManager:          jobManager,
+		Registry:            peerRegistry,
+		Pairing:             pairingManager,
+		Gate:                gate,
+		AgentSocket:         *agentSocket,
+		Version:             version,
+		Model:               model,
+		DiscoveryTTL:        discoveryTTL,
+		RemoteHelper:        *remoteHelper,
+		RemoteSunshine:      *remoteSunshine,
+		RemoteMoonlight:     *remoteMoonlight,
+		RemoteChooser:       *remoteChooser,
+		RemoteXdotool:       *remoteXdotool,
+		RemoteXprop:         *remoteXprop,
+		RemoteFontconfigLib: *remoteFontconfig,
 	}
 	core.DeployFunc = core.RunDeploy
 	core.UpdateFunc = core.RunUpdate

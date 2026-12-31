@@ -125,6 +125,20 @@ func (s *Service) remoteChooser() string {
 	return "wlr-chooser"
 }
 
+func (s *Service) remoteXdotool() string {
+	if s.RemoteXdotool != "" {
+		return s.RemoteXdotool
+	}
+	return "xdotool"
+}
+
+func (s *Service) remoteXprop() string {
+	if s.RemoteXprop != "" {
+		return s.RemoteXprop
+	}
+	return "xprop"
+}
+
 func (s *Service) resetRemoteSession(ctx context.Context) {
 	s.sessionMutex.Lock()
 	active := s.activeSession
@@ -601,8 +615,10 @@ func (s *Service) startRemoteServer(ctx context.Context, request remote.Request,
 		"--capture", s.Store.Config.Remote.Capture,
 		"--output", s.Store.Config.Remote.Output,
 		"--chooser", s.remoteChooser(),
+		"--fontconfig-lib", s.RemoteFontconfigLib,
 		"--idle-timeout", strconv.Itoa(s.Store.Config.Remote.IdleTimeout),
 		"--sunshine-bin", s.remoteSunshine(),
+		"--focus-command", discovery.FocusOutputCommand,
 	}, request.Pin, true)
 	if err != nil {
 		return remote.Session{}, err
@@ -642,8 +658,10 @@ func (s *Service) startRemoteServerForCast(ctx context.Context, request remote.C
 		"--capture", s.Store.Config.Remote.Capture,
 		"--output", s.Store.Config.Remote.Output,
 		"--chooser", s.remoteChooser(),
+		"--fontconfig-lib", s.RemoteFontconfigLib,
 		"--idle-timeout", strconv.Itoa(s.Store.Config.Remote.IdleTimeout),
 		"--sunshine-bin", s.remoteSunshine(),
+		"--focus-command", discovery.FocusOutputCommand,
 	}, request.Pin, true)
 	if err != nil {
 		return nil, err
@@ -680,6 +698,8 @@ func (s *Service) startLocalMoonlight(ctx context.Context, request remote.Reques
 		"--port", strconv.Itoa(remote.BasePort),
 		"--app", app,
 		"--moonlight-bin", s.remoteMoonlight(),
+		"--xdotool", s.remoteXdotool(),
+		"--xprop", s.remoteXprop(),
 	}, request.Pin, false)
 	if err != nil {
 		return nil, err

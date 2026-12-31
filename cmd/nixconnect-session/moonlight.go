@@ -25,6 +25,8 @@ func runMoonlight(args []string) error {
 	port := set.Int("port", remote.BasePort, "Sunshine base port")
 	app := set.String("app", remote.DefaultApp, "Moonlight app name")
 	moonlightBin := set.String("moonlight-bin", "moonlight", "Moonlight binary")
+	xdotool := set.String("xdotool", "xdotool", "path to xdotool for window focus")
+	xprop := set.String("xprop", "xprop", "path to xprop for gamescope focus properties")
 	pinTimeout := set.Int("pin-timeout", 30, "time to wait for a pairing pin")
 	hostTimeout := set.Int("host-timeout", 180, "seconds to wait for Sunshine to start")
 	if err := set.Parse(args); err != nil {
@@ -113,8 +115,9 @@ func runMoonlight(args []string) error {
 	statusMutex.Lock()
 	streaming = true
 	statusMutex.Unlock()
-	go focusMoonlightWindow(ctx, command.Process.Pid)
+	stopFocus := focusMoonlightWindow(ctx, *xdotool, *xprop)
 	err = command.Wait()
+	stopFocus()
 	statusMutex.Lock()
 	streaming = false
 	statusMutex.Unlock()
@@ -205,32 +208,223 @@ func moonlightPair(ctx context.Context, binary, host, pin string) error {
 	}
 }
 
-func focusMoonlightWindow(ctx context.Context, pid int) {
-	time.Sleep(2 * time.Second)
-	if os.Getenv("DISPLAY") == "" {
-		return
+const steamGameAppID = "1313033548"
+
+type moonlightFocus struct {
+	xdotool     string
+	xprop       string
+	window      string
+	windowXID   string
+	steam       bool
+	previous    string
+	hadPrevious bool
+}
+
+func focusMoonlightWindow(ctx context.Context, xdotool, xprop string) func() {
+	xdotool = commandPath(xdotool)
+	xprop = commandPath(xprop)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if xdotool == "" && xprop == "" {
+			return
+		}
+		window := waitForMoonlightWindow(ctx, stop, xdotool)
+		if window == "" {
+			return
+		}
+		focus := newMoonlightFocus(ctx, xdotool, xprop, window)
+		focus.apply(ctx)
+		defer func() {
+			restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			focus.restore(restoreCtx)
+		}()
+		settle := time.NewTicker(500 * time.Millisecond)
+		defer settle.Stop()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			case <-settle.C:
+				focus.apply(ctx)
+			}
+		}
+		select {
+		case <-stop:
+		case <-ctx.Done():
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(stop)
+			<-done
+		})
 	}
-	path, err := exec.LookPath("xdotool")
+}
+
+func commandPath(value string) string {
+	if value == "" {
+		return ""
+	}
+	path, err := exec.LookPath(value)
 	if err != nil {
-		return
+		return ""
 	}
-	findCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
+	return path
+}
+
+func waitForMoonlightWindow(ctx context.Context, stop <-chan struct{}, xdotool string) string {
+	if xdotool == "" {
+		return ""
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if window := findMoonlightWindow(ctx, xdotool); window != "" {
+			return window
+		}
+		if time.Now().After(deadline) {
+			return ""
+		}
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-stop:
+			return ""
+		case <-ticker.C:
+		}
+	}
+}
+
+func findMoonlightWindow(ctx context.Context, xdotool string) string {
 	for _, matcher := range [][]string{
 		{"search", "--onlyvisible", "--class", "moonlight"},
+		{"search", "--onlyvisible", "--class", "Moonlight"},
 		{"search", "--onlyvisible", "--name", "Moonlight"},
 	} {
-		output, err := exec.CommandContext(findCtx, path, matcher...).Output()
+		searchCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		output, err := exec.CommandContext(searchCtx, xdotool, matcher...).Output()
+		cancel()
 		if err != nil {
 			continue
 		}
-		fields := strings.Fields(string(output))
-		if len(fields) == 0 {
+		if window, ok := windowIDFromXdotool(string(output)); ok {
+			return window
+		}
+	}
+	return ""
+}
+
+func windowIDFromXdotool(output string) (string, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		token := strings.TrimSpace(line)
+		if token == "" {
 			continue
 		}
-		_ = exec.CommandContext(findCtx, path, "windowactivate", "--sync", fields[0]).Run()
+		if _, err := strconv.ParseUint(token, 10, 64); err == nil {
+			return token, true
+		}
+	}
+	return "", false
+}
+
+func newMoonlightFocus(ctx context.Context, xdotool, xprop, window string) *moonlightFocus {
+	focus := &moonlightFocus{xdotool: xdotool, xprop: xprop, window: window}
+	if id, err := strconv.ParseUint(window, 10, 64); err == nil {
+		focus.windowXID = fmt.Sprintf("0x%x", id)
+	} else {
+		focus.windowXID = window
+	}
+	if xprop != "" && gamescopeSteamMode(ctx, xprop) {
+		focus.steam = true
+		if previous, ok := readXpropValue(ctx, xprop, "-root", "GAMESCOPECTRL_BASELAYER_WINDOW"); ok {
+			focus.previous = previous
+			focus.hadPrevious = true
+		}
+	}
+	return focus
+}
+
+func gamescopeSteamMode(ctx context.Context, xprop string) bool {
+	raw, err := exec.CommandContext(ctx, xprop, "-root", "GAMESCOPECTRL_BASELAYER_APPID").Output()
+	if err != nil {
+		return false
+	}
+	text := string(raw)
+	return strings.Contains(text, "GAMESCOPECTRL_BASELAYER_APPID") &&
+		!strings.Contains(text, "not found") &&
+		!strings.Contains(text, "no such atom")
+}
+
+func (f *moonlightFocus) apply(ctx context.Context) {
+	if f == nil {
 		return
 	}
+	if f.steam && f.xprop != "" {
+		_ = setXpropCardinal(ctx, f.xprop, f.windowXID, "STEAM_GAME", steamGameAppID)
+		_ = setXpropCardinal(ctx, f.xprop, "root", "GAMESCOPECTRL_BASELAYER_WINDOW", f.window)
+		return
+	}
+	if f.xdotool != "" {
+		_ = exec.CommandContext(ctx, f.xdotool, "windowactivate", "--sync", f.window).Run()
+		_ = exec.CommandContext(ctx, f.xdotool, "windowraise", f.window).Run()
+	}
+}
+
+func (f *moonlightFocus) restore(ctx context.Context) {
+	if f == nil || !f.steam || f.xprop == "" {
+		return
+	}
+	current, ok := readXpropValue(ctx, f.xprop, "-root", "GAMESCOPECTRL_BASELAYER_WINDOW")
+	if !ok || current != f.window {
+		return
+	}
+	if f.hadPrevious {
+		_ = setXpropCardinal(ctx, f.xprop, "root", "GAMESCOPECTRL_BASELAYER_WINDOW", f.previous)
+		return
+	}
+	_ = exec.CommandContext(ctx, f.xprop, "-root", "-remove", "GAMESCOPECTRL_BASELAYER_WINDOW").Run()
+}
+
+func readXpropValue(ctx context.Context, xprop string, args ...string) (string, bool) {
+	output, err := exec.CommandContext(ctx, xprop, args...).Output()
+	if err != nil {
+		return "", false
+	}
+	return parseXpropValue(string(output))
+}
+
+func parseXpropValue(output string) (string, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, "not found") || strings.Contains(line, "no such atom") {
+			return "", false
+		}
+		_, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if value != "" {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+func setXpropCardinal(ctx context.Context, xprop, target, name, value string) error {
+	args := []string{"-root"}
+	if target != "root" {
+		args = []string{"-id", target}
+	}
+	args = append(args, "-f", name, "32c", "-set", name, value)
+	return exec.CommandContext(ctx, xprop, args...).Run()
 }
 
 func prepareMoonlightConfig() func() {

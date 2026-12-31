@@ -13,18 +13,25 @@ import (
 )
 
 type Discovery struct {
-	Account        string
-	UID            int
-	SessionID      string
-	SessionType    string
-	Graphical      bool
-	WaylandDisplay string
-	Display        string
-	XAuthority     string
-	RuntimeDir     string
-	DBusAddress    string
-	PulseServer    string
-	HasDisplay     bool
+	Account                string
+	UID                    int
+	SessionID              string
+	SessionType            string
+	Graphical              bool
+	WaylandDisplay         string
+	Display                string
+	XAuthority             string
+	RuntimeDir             string
+	DBusAddress            string
+	PulseServer            string
+	XDGDataDirs            string
+	XDGConfigDirs          string
+	XDGCurrentDesktop      string
+	XDGSessionType         string
+	XDGSessionDesktop      string
+	FocusOutputCommand     string
+	MangoInstanceSignature string
+	HasDisplay             bool
 }
 
 type Command func(ctx context.Context, name string, args ...string) (string, error)
@@ -157,6 +164,14 @@ func scanProcEnvironment(uid int, result *Discovery) {
 		if owner != uid {
 			continue
 		}
+		if result.FocusOutputCommand == "" {
+			if executable, err := os.Readlink(filepath.Join(pidDir, "exe")); err == nil && filepath.Base(executable) == "mango" {
+				candidate := filepath.Join(filepath.Dir(executable), "mmsg")
+				if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+					result.FocusOutputCommand = candidate
+				}
+			}
+		}
 		raw, err := os.ReadFile(filepath.Join(pidDir, "environ"))
 		if err != nil {
 			continue
@@ -186,6 +201,30 @@ func scanProcEnvironment(uid int, result *Discovery) {
 			case "PULSE_SERVER":
 				if result.PulseServer == "" {
 					result.PulseServer = value
+				}
+			case "XDG_DATA_DIRS":
+				if result.XDGDataDirs == "" {
+					result.XDGDataDirs = value
+				}
+			case "XDG_CONFIG_DIRS":
+				if result.XDGConfigDirs == "" {
+					result.XDGConfigDirs = value
+				}
+			case "XDG_CURRENT_DESKTOP":
+				if result.XDGCurrentDesktop == "" {
+					result.XDGCurrentDesktop = value
+				}
+			case "XDG_SESSION_TYPE":
+				if result.XDGSessionType == "" {
+					result.XDGSessionType = value
+				}
+			case "XDG_SESSION_DESKTOP":
+				if result.XDGSessionDesktop == "" {
+					result.XDGSessionDesktop = value
+				}
+			case "MANGO_INSTANCE_SIGNATURE":
+				if result.MangoInstanceSignature == "" {
+					result.MangoInstanceSignature = value
 				}
 			}
 		}
@@ -270,6 +309,12 @@ func (d Discovery) Environment() []string {
 	add("XAUTHORITY", d.XAuthority)
 	add("DBUS_SESSION_BUS_ADDRESS", d.DBusAddress)
 	add("PULSE_SERVER", d.PulseServer)
+	add("XDG_DATA_DIRS", d.XDGDataDirs)
+	add("XDG_CONFIG_DIRS", d.XDGConfigDirs)
+	add("XDG_CURRENT_DESKTOP", d.XDGCurrentDesktop)
+	add("XDG_SESSION_TYPE", d.XDGSessionType)
+	add("XDG_SESSION_DESKTOP", d.XDGSessionDesktop)
+	add("MANGO_INSTANCE_SIGNATURE", d.MangoInstanceSignature)
 	return env
 }
 
