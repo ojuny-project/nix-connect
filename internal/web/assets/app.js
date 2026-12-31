@@ -95,7 +95,7 @@
     return api(path, { method: "POST", body: body || {} });
   }
 
-  async function loadAll(showLoading) {
+  async function loadAll(showLoading, quiet, refreshTarget) {
     if (showLoading) {
       document.getElementById("view").innerHTML = '<div class="loading">Loading...</div>';
     }
@@ -126,12 +126,12 @@
           state.selectedDeviceId = null;
           state.targetInfo = null;
           state.targetInfoId = null;
-        } else {
+        } else if (refreshTarget !== false || state.targetInfoId !== state.selectedDeviceId) {
           await loadTargetInfo(state.selectedDeviceId);
         }
       }
     } catch (error) {
-      toast(error.message, true);
+      if (!quiet) toast(error.message, true);
     }
     render();
   }
@@ -662,7 +662,29 @@
     return card("Jobs", "Deploy, update, ISO, publish and push jobs", table);
   }
 
-  function render() {
+  let renderedSignature = "";
+
+  function currentSignature() {
+    return JSON.stringify([
+      state.section,
+      state.status,
+      state.devices,
+      state.vpn,
+      state.keys,
+      state.managers,
+      state.targets,
+      state.pending,
+      state.jobs,
+      state.selectedDeviceId,
+      state.targetInfoId,
+      state.targetInfo,
+    ]);
+  }
+
+  function render(force) {
+    const signature = currentSignature();
+    if (!force && signature === renderedSignature) return;
+    renderedSignature = signature;
     const meta = titles[state.section] || titles.overview;
     document.getElementById("page-title").textContent = meta[0];
     document.getElementById("page-subtitle").textContent = meta[1];
@@ -1060,12 +1082,26 @@
     });
   });
 
+  let refreshTimer = null;
+
+  function scheduleRefresh() {
+    window.clearTimeout(refreshTimer);
+    refreshTimer = window.setTimeout(async function () {
+      try {
+        await loadAll(false, true, false);
+      } finally {
+        scheduleRefresh();
+      }
+    }, 2000);
+  }
+
   (async function start() {
     try {
       const session = await api("/api/session");
       state.csrfToken = session.csrfToken || "";
       state.user = session.user || document.body.dataset.user || "";
       await loadAll(true);
+      scheduleRefresh();
     } catch (error) {
       toast(error.message, true);
       document.getElementById("view").innerHTML = empty("Session expired. Reload to sign in again.");

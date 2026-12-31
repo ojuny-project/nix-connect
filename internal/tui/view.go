@@ -109,11 +109,14 @@ func (m model) viewHome() string {
 		leftWidth := bodyWidth * 55 / 100
 		rightWidth := bodyWidth - leftWidth - 1
 		left := m.devicesPanel(leftWidth)
-		right := lipgloss.JoinVertical(
-			lipgloss.Left,
-			m.statusPanel(rightWidth),
-			m.actionsPanel(rightWidth),
-		)
+		used := strings.Count(strings.Join(parts, "\n"), "\n") + 1
+		status := m.statusPanel(rightWidth)
+		statusHeight := strings.Count(status, "\n") + 1
+		actions := m.actionsPanelHeight(rightWidth, m.terminalHeight()-used-statusHeight)
+		right := status
+		if actions != "" {
+			right = lipgloss.JoinVertical(lipgloss.Left, status, actions)
+		}
 		parts = append(parts, lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right))
 	} else {
 		parts = append(parts,
@@ -409,52 +412,53 @@ func (m model) statusPanel(width int) string {
 }
 
 func (m model) actionsPanel(width int) string {
+	return m.actionsPanelHeight(width, 0)
+}
+
+func (m model) actionsPanelHeight(width, maxHeight int) string {
 	inner := width - 4
 	if inner < 24 {
 		inner = 24
 	}
-	var body strings.Builder
-	if inner < 46 {
-		body.WriteString("d deploy   u update\n")
-		body.WriteString("n register x unregister\n")
-		body.WriteString("p publish  U push\n")
-		body.WriteString("s ssh      o remote in\n")
-		body.WriteString("c cast     C stop\n")
-		body.WriteString("P pair     t trust\n")
-		body.WriteString("L keys     S share  V receive\n")
-		body.WriteString("e redeploy space mark\n")
-		body.WriteString("! revoke   K rotate  R reset\n")
-		body.WriteString("J jobs     I build ISO\n")
-		body.WriteString("r refresh  enter details\n")
-		body.WriteString("q quit")
-		return m.panel("Actions", body.String(), width)
+	var lines []string
+	if inner < 47 {
+		lines = []string{
+			"d deploy   u update",
+			"n register x unregister",
+			"p publish  U push",
+			"s ssh      o remote in",
+			"c cast     C stop",
+			"P pair     t trust",
+			"L keys     S share  V receive",
+			"e redeploy space mark",
+			"! revoke   K rotate  R reset",
+			"J jobs     I build ISO",
+			"r refresh  enter details",
+			"q quit",
+		}
+	} else {
+		lines = []string{
+			"d deploy          u update           p publish",
+			"n register        x unregister       U push",
+			"e re-deploy keys  space mark         ! revoke",
+			"P pair            S share key        V receive key",
+			"L keys            t trust            o remote in",
+			"s ssh             c cast             C remote stop",
+			"J jobs            I build ISO        r refresh",
+			"K rotate key      R reset            enter details",
+			"q quit",
+		}
 	}
-	body.WriteString(tableHeaderStyle.Render("MANAGE"))
-	body.WriteString("\n")
-	body.WriteString("d deploy          u update\n")
-	body.WriteString("n register        x unregister\n")
-	body.WriteString("p publish         U push upstream\n")
-	body.WriteString("e re-deploy keys  space mark\n")
-	body.WriteString("! revoke\n")
-	body.WriteString("\n")
-	body.WriteString(tableHeaderStyle.Render("KEYS"))
-	body.WriteString("\n")
-	body.WriteString("P pair            S share key\n")
-	body.WriteString("V receive key     L keys\n")
-	body.WriteString("t trust\n")
-	body.WriteString("\n")
-	body.WriteString(tableHeaderStyle.Render("CONNECT"))
-	body.WriteString("\n")
-	body.WriteString("s ssh             o remote in\n")
-	body.WriteString("c cast            C remote stop\n")
-	body.WriteString("\n")
-	body.WriteString(tableHeaderStyle.Render("SYSTEM"))
-	body.WriteString("\n")
-	body.WriteString("J jobs            I build ISO\n")
-	body.WriteString("K rotate key      R reset\n")
-	body.WriteString("r refresh         enter details\n")
-	body.WriteString("q quit")
-	return m.panel("Actions", body.String(), width)
+	if maxHeight > 0 {
+		maxBody := maxHeight - 3
+		if maxBody <= 0 {
+			return ""
+		}
+		if len(lines) > maxBody {
+			lines = lines[:maxBody]
+		}
+	}
+	return m.panel("Actions", strings.Join(lines, "\n"), width)
 }
 
 func (m model) viewJobsScreen() string {

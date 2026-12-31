@@ -147,6 +147,25 @@ func (s *Service) Status(ctx context.Context) httpapi.Status {
 	}
 }
 
+func (s *Service) vpnDevicePeers(ctx context.Context) map[string]vpn.Peer {
+	result := make(map[string]vpn.Peer)
+	if !s.Store.Config.Server.Enable || s.VPNServer == nil {
+		return result
+	}
+	statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	status, err := s.VPNServer.Status(statusCtx)
+	if err != nil {
+		return result
+	}
+	for _, peer := range status.Peers {
+		if peer.ID != "" {
+			result[peer.ID] = peer
+		}
+	}
+	return result
+}
+
 func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 	s.pruneDiscovery()
 	result := []httpapi.Device{{
@@ -301,6 +320,27 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 			LocalAddress:     record.LocalAddress,
 			VPNAddress:       record.VPNAddress,
 		})
+	}
+	vpnPeers := s.vpnDevicePeers(ctx)
+	for index := range result {
+		peer, ok := vpnPeers[result[index].ID]
+		if !ok {
+			continue
+		}
+		if peer.Address != "" {
+			result[index].VPNAddress = peer.Address
+			if result[index].Address == "" {
+				result[index].Address = peer.Address
+				result[index].AddressSource = endpoint.SourceServer
+				result[index].ServerDiscovered = true
+			}
+		}
+		if peer.Connected {
+			result[index].Online = true
+			if peer.LastHandshake.After(result[index].LastSeen) {
+				result[index].LastSeen = peer.LastHandshake
+			}
+		}
 	}
 	sort.Slice(result[1:], func(i, j int) bool {
 		left := result[1+i]

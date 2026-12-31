@@ -584,6 +584,9 @@ func TestWindowSizeAndAdaptiveLayout(t *testing.T) {
 	if !strings.Contains(wide, "Devices") || !strings.Contains(wide, "Status") || !strings.Contains(wide, "Actions") {
 		t.Fatalf("wide view is missing panels:\n%s", wide)
 	}
+	if lines := strings.Count(wide, "\n") + 1; lines > value.height {
+		t.Fatalf("wide view is %d lines for a %d line terminal:\n%s", lines, value.height, wide)
+	}
 }
 
 func TestDashboardCountsAndEmptyPeers(t *testing.T) {

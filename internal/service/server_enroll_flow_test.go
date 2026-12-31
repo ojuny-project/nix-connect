@@ -114,6 +114,20 @@ func TestJoinDiscoveredServersEnrollsManagerDevice(t *testing.T) {
 	if !serverStore.IsManagerDevice(clientStore.Identity.Fingerprint()) {
 		t.Fatal("server did not remember the manager device")
 	}
+	enrolledAddress := peers[0].Address
+	listedVPNAddress := false
+	for _, device := range server.Devices(ctx) {
+		if device.ID != clientStore.Identity.Fingerprint() {
+			continue
+		}
+		if device.VPNAddress != enrolledAddress {
+			t.Fatalf("device vpn address %q, want %q", device.VPNAddress, enrolledAddress)
+		}
+		listedVPNAddress = true
+	}
+	if !listedVPNAddress {
+		t.Fatal("enrolled manager device missing from device list")
+	}
 	server.Registry = registry.New()
 	found := false
 	for _, device := range server.Devices(ctx) {
