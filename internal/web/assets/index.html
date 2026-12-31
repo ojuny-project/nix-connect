@@ -21,7 +21,6 @@
         <button type="button" data-section="overview" class="active">Overview</button>
         <button type="button" data-section="devices">Devices</button>
         <button type="button" data-section="vpn">VPN</button>
-        <button type="button" data-section="pairings">Pairing</button>
         <button type="button" data-section="keys">Keys</button>
         <button type="button" data-section="trust">Trust</button>
         <button type="button" data-section="jobs">Jobs</button>
@@ -50,6 +49,21 @@
       <div id="toast" class="toast" hidden></div>
       <div id="view" class="view"><div class="loading">Loading...</div></div>
     </main>
+  </div>
+  <div id="modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-title"></h2>
+          <p id="modal-subtitle" class="muted"></p>
+        </div>
+        <button id="modal-close" class="button ghost small" type="button" aria-label="Close">Close</button>
+      </div>
+      <form id="modal-form">
+        <div id="modal-body" class="modal-body"></div>
+        <div id="modal-actions" class="modal-actions"></div>
+      </form>
+    </div>
   </div>
   <script src="/assets/app.js" defer></script>
 </body>

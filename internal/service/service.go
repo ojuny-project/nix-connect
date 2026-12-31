@@ -202,7 +202,7 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 		}
 		result = append(result, device)
 	}
-	if s.ServerDirectory != nil && s.ServerConnected() {
+	if s.ServerDirectory != nil && (s.ServerConnected() || s.Store.Config.Server.Enable) {
 		for _, observation := range s.ServerDirectory.ListAll() {
 			id := observation.Payload.ID
 			if id == "" || seen[id] {

@@ -202,6 +202,32 @@ func (h *Handler) Handler() http.Handler {
 	mux.HandleFunc("POST /api/jobs/{id}/confirm", h.mutate(func(r *http.Request) error {
 		return h.Daemon.Confirm(r.Context(), r.PathValue("id"))
 	}))
+	mux.HandleFunc("GET /api/devices/{id}/target", h.read(func(r *http.Request) (any, error) {
+		return h.Daemon.Target(r.Context(), r.PathValue("id"))
+	}))
+	mux.HandleFunc("POST /api/devices/{id}/register", h.mutate(func(r *http.Request) error {
+		var request httpapi.RegisterRequest
+		if err := decode(r, &request); err != nil {
+			return err
+		}
+		return h.Daemon.Register(r.Context(), r.PathValue("id"), request)
+	}))
+	mux.HandleFunc("POST /api/devices/{id}/unregister", h.mutate(func(r *http.Request) error {
+		var request httpapi.UnregisterRequest
+		if err := decodeOptional(r, &request); err != nil {
+			return err
+		}
+		return h.Daemon.Unregister(r.Context(), r.PathValue("id"), request.Password)
+	}))
+	mux.HandleFunc("POST /api/keys/select", h.mutate(func(r *http.Request) error {
+		var request struct {
+			Fingerprint string `json:"fingerprint"`
+		}
+		if err := decode(r, &request); err != nil {
+			return err
+		}
+		return h.Daemon.SelectKey(r.Context(), request.Fingerprint)
+	}))
 	mux.HandleFunc("POST /api/keys/{id}/select", h.mutate(func(r *http.Request) error {
 		return h.Daemon.SelectKey(r.Context(), r.PathValue("id"))
 	}))
@@ -249,6 +275,19 @@ func decode(r *http.Request, out any) error {
 		return errors.New("web: missing body")
 	}
 	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(out)
+}
+
+func decodeOptional(r *http.Request, out any) error {
+	if r.Body == nil {
+		return nil
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(out); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func (h *Handler) themeCSS(w http.ResponseWriter, r *http.Request) {

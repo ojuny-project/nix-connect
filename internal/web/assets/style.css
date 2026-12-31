@@ -26,7 +26,7 @@ code, .mono { font-family: "JetBrains Mono", "Cascadia Code", monospace; font-si
 .muted { color: var(--muted, #d8dee9); }
 .hidden { display: none !important; }
 
-.layout { display: flex; min-height: 100vh; }
+.layout { display: flex; min-height: 100vh; width: 100%; }
 
 .sidebar {
   position: sticky;
@@ -48,8 +48,12 @@ code, .mono { font-family: "JetBrains Mono", "Cascadia Code", monospace; font-si
   width: 2.1rem;
   height: 2.1rem;
   border-radius: 0.65rem;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 1;
+  text-align: center;
   background: var(--accent, #81a1c1);
   color: var(--accent-text, #2e3440);
   font-weight: 800;
@@ -84,8 +88,12 @@ code, .mono { font-family: "JetBrains Mono", "Cascadia Code", monospace; font-si
   width: 1.9rem;
   height: 1.9rem;
   border-radius: 999px;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 1;
+  text-align: center;
   background: var(--surface-2, #434c5e);
   color: var(--text-strong, #eceff4);
   font-weight: 700;
@@ -96,7 +104,7 @@ code, .mono { font-family: "JetBrains Mono", "Cascadia Code", monospace; font-si
 .account-user span { display: block; font-size: 0.75rem; color: var(--muted, #d8dee9); }
 .account form { margin: 0; }
 
-.content { flex: 1 1 auto; min-width: 0; padding: 2rem 2rem 2.5rem; max-width: 1240px; }
+.content { flex: 1 1 auto; min-width: 0; width: 100%; padding: 2rem 2rem 2.5rem; max-width: none; }
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: 1.35rem; }
 .page-header p { margin-top: 0.3rem; font-size: 0.88rem; }
 .view { display: flex; flex-direction: column; gap: 1.1rem; }
@@ -183,6 +191,29 @@ label.field { display: flex; flex-direction: column; gap: 0.32rem; font-size: 0.
 .login-card form { display: flex; flex-direction: column; gap: 0.8rem; }
 .login-card .button { width: 100%; padding: 0.6rem 0.8rem; }
 .login-foot { margin-top: 1rem; font-size: 0.76rem; color: var(--muted, #d8dee9); text-align: center; }
+
+.device-row { cursor: pointer; }
+.device-row:hover { background: var(--surface-2, #434c5e); }
+.device-row.selected { background: color-mix(in srgb, var(--accent, #81a1c1) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent, #81a1c1); }
+.device-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem 1.25rem; }
+.device-detail .kv { grid-template-columns: minmax(100px, auto) 1fr; }
+.action-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border, #4c566a); }
+
+.modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; padding: 1.25rem; }
+.modal { width: min(100%, 42rem); max-height: min(85vh, 48rem); overflow: auto; background: var(--panel, #3b4252); border: 1px solid var(--border, #4c566a); border-radius: 14px; box-shadow: var(--shadow); }
+.modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1.1rem 1.25rem 0.75rem; border-bottom: 1px solid var(--border, #4c566a); }
+.modal-header h2 { margin: 0; }
+.modal-header p { margin-top: 0.2rem; font-size: 0.83rem; }
+.modal-body { padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: 0.85rem; }
+.modal-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; padding: 0.85rem 1.25rem 1.1rem; border-top: 1px solid var(--border, #4c566a); }
+.modal .form-grid { grid-template-columns: 1fr; }
+.modal .form-grid.two { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.modal .inline-form { align-items: flex-end; }
+.checkbox-field { display: flex; align-items: center; gap: 0.5rem; font-size: 0.86rem; color: var(--text, #e5e9f0); }
+.checkbox-field input { width: auto; accent-color: var(--accent, #81a1c1); }
+.copy-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.copy-line code { overflow-wrap: anywhere; }
+.key-selected { background: color-mix(in srgb, var(--success, #a3be8c) 14%, transparent); }
 
 @media (max-width: 860px) {
   .layout { flex-direction: column; }

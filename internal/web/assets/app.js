@@ -13,18 +13,19 @@
     targets: [],
     pending: [],
     jobs: [],
-    lastShare: null,
-    lastReceivedKey: null,
+    selectedDeviceId: null,
+    targetInfo: null,
+    targetInfoId: null,
+    modalSubmit: null,
     lastPair: null,
   };
 
   const titles = {
     overview: ["Overview", "Server status and VPN summary"],
-    devices: ["Devices", "Devices known to the server and their active endpoints"],
+    devices: ["Devices", "Select a device to view details and actions"],
     vpn: ["VPN", "WireGuard hub status and connected peers"],
-    pairings: ["Pairing", "Pending manager requests and new pairing starts"],
     keys: ["Keys", "Management keys held by this server"],
-    trust: ["Trust", "Accepted managers and managed targets"],
+    trust: ["Trust", "Pending management pairings, accepted managers and targets"],
     jobs: ["Jobs", "Local and remote jobs tracked by the daemon"],
   };
 
@@ -42,7 +43,7 @@
   }
 
   function formatDate(value) {
-    if (!value || value.startsWith("0001-")) return "-";
+    if (!value || String(value).startsWith("0001-")) return "-";
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "-";
     return date.toLocaleString();
@@ -90,17 +91,8 @@
     return data;
   }
 
-  async function callWithConsent(path, body) {
-    try {
-      return await api(path, { method: "POST", body: body });
-    } catch (error) {
-      if (!/password|consent|sudo|wheel|authorized/i.test(error.message)) {
-        throw error;
-      }
-      const password = window.prompt("The target needs a sudo password. Enter it for this request (leave empty to cancel):");
-      if (password === null) throw error;
-      return api(path, { method: "POST", body: Object.assign({}, body, { password: password }) });
-    }
+  async function post(path, body) {
+    return api(path, { method: "POST", body: body || {} });
   }
 
   async function loadAll(showLoading) {
@@ -126,10 +118,31 @@
       state.targets = results[5] || [];
       state.pending = results[6] || [];
       state.jobs = results[7] || [];
+      if (state.selectedDeviceId) {
+        const exists = state.devices.some(function (device) {
+          return device.id === state.selectedDeviceId;
+        });
+        if (!exists) {
+          state.selectedDeviceId = null;
+          state.targetInfo = null;
+          state.targetInfoId = null;
+        } else {
+          await loadTargetInfo(state.selectedDeviceId);
+        }
+      }
     } catch (error) {
       toast(error.message, true);
     }
     render();
+  }
+
+  async function loadTargetInfo(id) {
+    try {
+      state.targetInfo = await api("/api/devices/" + encodeURIComponent(id) + "/target");
+    } catch (error) {
+      state.targetInfo = null;
+    }
+    state.targetInfoId = id;
   }
 
   function badge(text, tone) {
@@ -166,6 +179,81 @@
     );
   }
 
+  function kv(rows) {
+    return (
+      '<dl class="kv">' +
+      rows
+        .map(function (row) {
+          return "<dt>" + esc(row[0]) + "</dt><dd>" + (row[1] || "-") + "</dd>";
+        })
+        .join("") +
+      "</dl>"
+    );
+  }
+
+  function field(label, name, value, type, attrs) {
+    return (
+      '<label class="field">' +
+      esc(label) +
+      '<input name="' +
+      attr(name) +
+      '" type="' +
+      attr(type || "text") +
+      '" value="' +
+      attr(value == null ? "" : value) +
+      '" ' +
+      (attrs || "") +
+      "></label>"
+    );
+  }
+
+  function selectField(label, name, value, options) {
+    return (
+      '<label class="field">' +
+      esc(label) +
+      '<select name="' +
+      attr(name) +
+      '">' +
+      options
+        .map(function (option) {
+          const selected = String(option) === String(value) ? " selected" : "";
+          return '<option value="' + attr(option) + '"' + selected + ">" + esc(option) + "</option>";
+        })
+        .join("") +
+      "</select></label>"
+    );
+  }
+
+  function openModal(config) {
+    document.getElementById("modal-title").textContent = config.title || "";
+    document.getElementById("modal-subtitle").textContent = config.subtitle || "";
+    document.getElementById("modal-body").innerHTML = config.body || "";
+    document.getElementById("modal-actions").innerHTML = config.actions || "";
+    state.modalSubmit = config.onSubmit || null;
+    const form = document.getElementById("modal-form");
+    form.dataset.modal = "1";
+    document.getElementById("modal").classList.remove("hidden");
+    const first = document.querySelector("#modal-body input, #modal-body select, #modal-body textarea");
+    if (first) first.focus();
+  }
+
+  function closeModal() {
+    document.getElementById("modal").classList.add("hidden");
+    document.getElementById("modal-body").innerHTML = "";
+    document.getElementById("modal-actions").innerHTML = "";
+    state.modalSubmit = null;
+  }
+
+  function infoModal(title, subtitle, bodyHtml) {
+    openModal({
+      title: title,
+      subtitle: subtitle,
+      body: bodyHtml,
+      actions: '<button class="button" type="button" data-action="close-modal">Close</button>',
+      onSubmit: null,
+    });
+  }
+
   function renderOverview() {
     const status = state.status || {};
     const vpn = state.vpn || {};
@@ -187,87 +275,67 @@
       card(
         "Server",
         "nix-connect daemon identity",
-        '<dl class="kv"><dt>Hostname</dt><dd>' +
-          esc(status.hostname || "-") +
-          "</dd><dt>Fingerprint</dt><dd class=\"mono\">" +
-          esc(status.id || "-") +
-          "</dd><dt>Selected key</dt><dd class=\"mono\">" +
-          esc(status.selectedKey || "-") +
-          "</dd><dt>Info / control</dt><dd>" +
-          esc((status.infoPort || 0) + " / " + (status.controlPort || 0)) +
-          "</dd></dl>"
+        kv([
+          ["Hostname", esc(status.hostname || "-")],
+          ["Fingerprint", '<span class="mono">' + esc(status.id || "-") + "</span>"],
+          ["Selected key", '<span class="mono">' + esc(status.selectedKey || "-") + "</span>"],
+          ["Info / control", esc((status.infoPort || 0) + " / " + (status.controlPort || 0))],
+        ])
       ) +
       card(
         "VPN",
         vpn.enabled ? "Server hub health" : "Server mode is off",
-        '<dl class="kv"><dt>Interface</dt><dd>' +
-          esc(vpn.interface || "-") +
-          "</dd><dt>Overlay</dt><dd>" +
-          esc(vpn.cidr || "-") +
-          "</dd><dt>Server address</dt><dd>" +
-          esc(vpn.serverAddress || "-") +
-          "</dd><dt>Directory port</dt><dd>" +
-          esc((state.status && state.status.serverDirectoryPort) || "-") +
-          "</dd></dl>"
+        kv([
+          ["Interface", esc(vpn.interface || "-")],
+          ["Overlay", esc(vpn.cidr || "-")],
+          ["Server address", esc(vpn.serverAddress || "-")],
+          ["Public endpoint", esc((vpn.publicHost || "-") + ":" + (vpn.publicPort || vpn.listenPort || "-"))],
+        ])
       ) +
       "</div>";
     return details + cards;
   }
 
+  function selectedDevice() {
+    if (!state.selectedDeviceId) return null;
+    return (
+      state.devices.find(function (device) {
+        return device.id === state.selectedDeviceId;
+      }) || null
+    );
+  }
+
+  function addressSummary(device) {
+    let text = '<span class="mono">' + esc(device.address || "-") + "</span>";
+    if (device.addressSource === "server") text += " " + badge("VPN", "accent");
+    else if (device.addressSource === "local") text += " " + badge("LAN", "muted");
+    if (device.serverDiscovered) text += " " + badge("server-discovered", "accent");
+    if (device.fallback) text += " " + badge("local fallback", "warning");
+    if (device.localAddress && device.localAddress !== device.address) {
+      text += '<div class="muted">LAN: <span class="mono">' + esc(device.localAddress) + "</span></div>";
+    }
+    if (device.vpnAddress && device.vpnAddress !== device.address) {
+      text += '<div class="muted">VPN: <span class="mono">' + esc(device.vpnAddress) + "</span></div>";
+    }
+    return text;
+  }
+
   function renderDevices() {
-    const options = state.devices
-      .filter(function (device) {
-        return device.id;
-      })
-      .map(function (device) {
-        return (
-          '<option value="' +
-          attr(device.id) +
-          '">' +
-          esc(device.hostname || shortId(device.id)) +
-          "</option>"
-        );
-      })
-      .join("");
     const rows = state.devices
       .map(function (device) {
-        const address = device.address || "-";
-        const source =
-          device.addressSource === "server"
-            ? badge("VPN", "accent")
-            : device.addressSource === "local"
-            ? badge("LAN", "muted")
-            : "";
-        const discovered = device.serverDiscovered ? badge("server-discovered", "accent") : "";
-        const webGui =
-          device.webGui && device.webGuiPort > 0
-            ? '<a class="button small ghost" href="http://' +
-              attr(device.address) +
-              ":" +
-              attr(device.webGuiPort) +
-              '" target="_blank" rel="noreferrer">Web GUI</a>'
-            : "";
-        const update =
-          device.managed && !device.self
-            ? '<button class="button small" type="button" data-action="update-device" data-id="' +
-              attr(device.id) +
-              '" data-name="' +
-              attr(device.hostname || shortId(device.id)) +
-              '">Update</button>'
-            : "";
+        const selected = device.id === state.selectedDeviceId ? " selected" : "";
         return (
-          "<tr><td><strong>" +
+          '<tr class="device-row' +
+          selected +
+          '" data-action="select-device" data-id="' +
+          attr(device.id) +
+          '" tabindex="0"><td><strong>' +
           esc(device.hostname || "-") +
           '</strong><div class="muted mono">' +
           esc(shortId(device.id)) +
-          '</div></td><td><span class="mono">' +
-          esc(address) +
-          "</span> " +
-          source +
-          " " +
-          discovered +
-          (device.fallback ? " " + badge("local fallback", "warning") : "") +
-          '</td><td>' +
+          "</div></td><td>" +
+          addressSummary(device) +
+          "</td><td>" +
           esc(device.kind || "-") +
           "</td><td>" +
           (device.managed ? badge("managed", "success") : badge("unmanaged", "muted")) +
@@ -275,33 +343,82 @@
           (device.online ? badge("online", "success") : badge("offline", "muted")) +
           "</td><td>" +
           esc(formatDate(device.lastSeen)) +
-          '</td><td><div class="actions">' +
-          update +
-          webGui +
-          "</div></td></tr>"
+          "</td></tr>"
         );
       })
       .join("");
     const table = rows
-      ? '<div class="table-wrap"><table><thead><tr><th>Device</th><th>Address</th><th>Kind</th><th>State</th><th>Online</th><th>Last seen</th><th></th></tr></thead><tbody>' +
+      ? '<div class="table-wrap"><table><thead><tr><th>Device</th><th>Address</th><th>Kind</th><th>State</th><th>Online</th><th>Last seen</th></tr></thead><tbody>' +
         rows +
         "</tbody></table></div>"
       : empty("No devices discovered yet.");
-    const deploy =
-      card(
-        "Deploy a flake",
-        "Deploy a repository to a live or installed device",
-        '<form id="deploy-form" class="form-grid">' +
-          '<label class="field">Device<select name="id">' +
-          options +
-          "</select></label>" +
-          '<label class="field">Repository<input name="repository" type="text" placeholder="github:owner/repo" required></label>' +
-          '<label class="field">Branch<input name="branch" type="text" value="main" required></label>' +
-          '<label class="field">Host attribute<input name="host" type="text" placeholder="host" required></label>' +
-          '<button class="button" type="submit">Deploy</button>' +
-          "</form>"
+    const listCard = card(
+      "Devices",
+      "Devices discovered on the LAN and through the server VPN. Select one to manage it.",
+      table
+    );
+    const device = selectedDevice();
+    if (!device) {
+      return (
+        listCard +
+        card("Actions", "Select a device above", empty("Select a device row above to see its details and actions."))
       );
-    return card("Devices", state.devices.length + " known device(s)", table) + deploy;
+    }
+    const info = state.targetInfoId === device.id ? state.targetInfo : null;
+    const registration = info && info.registration ? info.registration : {};
+    const flake = info && info.flake ? info.flake : {};
+    const registrationRows = [];
+    if (registration.repository) registrationRows.push(["Repository", '<span class="mono">' + esc(registration.repository) + "</span>"]);
+    if (registration.branch) registrationRows.push(["Branch", esc(registration.branch)]);
+    if (registration.host) registrationRows.push(["Host", esc(registration.host)]);
+    if (registration.account) registrationRows.push(["Account", esc(registration.account)]);
+    if (registration.sshUser || registration.sshPort) {
+      registrationRows.push(["SSH", esc((registration.sshUser || "-") + " :" + (registration.sshPort || "-"))]);
+    }
+    if (flake.comparison) {
+      registrationRows.push(["Flake", esc(flake.comparison + (flake.error ? ": " + flake.error : ""))]);
+    }
+    const details =
+      '<div class="device-detail">' +
+      kv([
+        ["Device", esc(device.hostname || "-") + ' <span class="muted mono">' + esc(shortId(device.id)) + "</span>"],
+        ["Fingerprint", '<span class="mono">' + esc(device.id) + "</span>"],
+        ["Address", esc(device.address || "-")],
+        ["Source", esc(device.addressSource || "-")],
+        ["LAN address", '<span class="mono">' + esc(device.localAddress || "-") + "</span>"],
+        ["VPN address", '<span class="mono">' + esc(device.vpnAddress || "-") + "</span>"],
+        ["Server-discovered", device.serverDiscovered ? "yes" : "no"],
+        ["Kind", esc(device.kind || "-")],
+        ["State", device.managed ? "managed" : "unmanaged"],
+        ["Registered", device.registered ? "yes" : "no"],
+        ["Online", device.online ? "yes" : "no"],
+        ["Last seen", esc(formatDate(device.lastSeen))],
+      ]) +
+      "</div>";
+    const registrationBlock = registrationRows.length
+      ? '<div style="margin-top:1rem">' + kv(registrationRows) + "</div>"
+      : "";
+    const actionButtons =
+      '<div class="action-bar">' +
+      '<button class="button" type="button" data-action="device-deploy">Deploy</button>' +
+      '<button class="button" type="button" data-action="device-update">Update</button>' +
+      '<button class="button ghost" type="button" data-action="device-register">Register</button>' +
+      '<button class="button ghost" type="button" data-action="device-unregister">Unregister</button>' +
+      (device.self ? "" : '<button class="button ghost" type="button" data-action="device-pair">Pair</button>') +
+      (device.webGui && device.webGuiPort > 0 && device.address
+        ? '<a class="button ghost" href="http://' +
+          attr(device.address) +
+          ":" +
+          attr(device.webGuiPort) +
+          '" target="_blank" rel="noreferrer">Web GUI</a>'
+        : "") +
+      "</div>";
+    const actionsCard = card(
+      "Selected device actions",
+      device.hostname || shortId(device.id),
+      details + registrationBlock + actionButtons
+    );
+    return listCard + actionsCard;
   }
 
   function renderVPN() {
@@ -341,157 +458,62 @@
     return card("VPN", "WireGuard hub and connected peers", details + table);
   }
 
-  function renderPairings() {
-    const pendingRows = state.pending
-      .map(function (request) {
-        return (
-          "<tr><td class=\"mono\">" +
-          esc(shortId(request.id)) +
-          "</td><td>" +
-          esc(request.hostname || "-") +
-          '<div class="muted mono">' +
-          esc(shortId(request.peerId)) +
-          "</div></td><td class=\"mono\">" +
-          esc(request.code || "-") +
-          "</td><td>" +
-          esc(formatDate(request.expires)) +
-          '</td><td><button class="button small" type="button" data-action="confirm-pair" data-id="' +
-          attr(request.id) +
-          '" data-code="' +
-          attr(request.code || "") +
-          '">Confirm</button></td></tr>'
-        );
-      })
-      .join("");
-    const pendingTable = pendingRows
-      ? '<div class="table-wrap"><table><thead><tr><th>Request</th><th>Device</th><th>Code</th><th>Expires</th><th></th></tr></thead><tbody>' +
-        pendingRows +
-        "</tbody></table></div>"
-      : empty("No pending pairing requests.");
-    const deviceOptions = state.devices
-      .filter(function (device) {
-        return device.id && !device.self;
-      })
-      .map(function (device) {
-        return (
-          '<option value="' +
-          attr(device.id) +
-          '">' +
-          esc(device.hostname || shortId(device.id)) +
-          " (" +
-          esc(shortId(device.id)) +
-          ")</option>"
-        );
-      })
-      .join("");
-    const pairForm =
-      '<form id="pair-start-form" class="inline-form">' +
-      '<label class="field">Device<select name="peerId">' +
-      (deviceOptions || '<option value="">No devices</option>') +
-      "</select></label>" +
-      '<button class="button" type="submit" ' +
-      (deviceOptions ? "" : "disabled") +
-      ">Start pairing</button></form>";
-    const pairResult = state.lastPair
-      ? '<div class="alert">Pairing request ' +
-        esc(state.lastPair.id || "") +
-        " code " +
-        '<strong class="mono">' +
-        esc(state.lastPair.code || "-") +
-        "</strong>" +
-        (state.lastPair.paired ? " (already accepted)" : " - confirm it on the target, then confirm here.") +
-        "</div>"
-      : "";
-    const managerKeyForm =
-      card(
-        "Accept a manager key",
-        "Receive a management key shared from the local nix-connect GUI or CLI",
-        '<form id="receive-key-form" class="form-grid">' +
-          '<label class="field">Source device or address<input name="address" type="text" placeholder="hostname or IP:port" required></label>' +
-          '<label class="field">One-time secret<input name="secret" type="text" placeholder="secret from key share" required></label>' +
-          '<button class="button" type="submit">Receive key</button>' +
-          "</form>" +
-          (state.lastReceivedKey
-            ? '<div class="alert">Received key from ' +
-              esc(state.lastReceivedKey.source || state.lastReceivedKey.sourceId || "unknown source") +
-              " (fingerprint " +
-              esc(state.lastReceivedKey.publicKey || "-") +
-              "). Comparison code: <strong class=\"mono\">" +
-              esc(state.lastReceivedKey.code || "-") +
-              "</strong></div>"
-            : "")
-      );
-    return (
-      card("Pending pairings", "Manager keys waiting for local confirmation", pendingTable) +
-      card("Start pairing", "Ask another discovered device to accept this server as a manager", pairForm + pairResult) +
-      managerKeyForm
-    );
-  }
-
   function renderKeys() {
     const rows = state.keys
       .map(function (key) {
         const selected = key.selected
           ? badge("selected", "accent")
-          : '<button class="button small ghost" type="button" data-action="select-key" data-id="' +
+          : '<button class="button small" type="button" data-action="select-key" data-id="' +
             attr(key.fingerprint) +
-            '">Select</button>';
+            '">Use as primary key</button>';
         return (
-          "<tr><td class=\"mono\">" +
+          '<tr class="' +
+          (key.selected ? "key-selected" : "") +
+          '"><td class="mono">' +
           esc(key.fingerprint) +
           "</td><td>" +
           selected +
           "</td><td>" +
           esc(formatDate(key.addedAt)) +
           '</td><td><code class="mono">' +
-          esc(String(key.publicKey || "").slice(0, 42)) +
-          (String(key.publicKey || "").length > 42 ? "..." : "") +
+          esc(String(key.publicKey || "").slice(0, 48)) +
+          (String(key.publicKey || "").length > 48 ? "..." : "") +
           "</code></td></tr>"
         );
       })
       .join("");
     const table = rows
-      ? '<div class="table-wrap"><table><thead><tr><th>Fingerprint</th><th>State</th><th>Added</th><th>Public key</th></tr></thead><tbody>' +
+      ? '<div class="table-wrap"><table><thead><tr><th>Fingerprint</th><th>Primary key</th><th>Added</th><th>Public key</th></tr></thead><tbody>' +
         rows +
         "</tbody></table></div>"
       : empty("No management keys.");
     const actions =
       '<div class="form-row">' +
+      '<button class="button ghost" type="button" data-action="open-receive-key">Receive shared key</button>' +
       '<button class="button" type="button" data-action="rotate-key">Rotate key</button>' +
       '<button class="button ghost" type="button" data-action="share-key">Share selected key</button>' +
       "</div>";
-    const share = state.lastShare
-      ? '<div class="alert">Share started. Secret: <strong class="mono">' +
-        esc(state.lastShare.secret || "") +
-        '</strong><br>Comparison code: <strong class="mono">' +
-        esc(state.lastShare.code || "") +
-        "</strong><br>On the other device run <code>nixconnect key receive &lt;this-server&gt; " +
-        esc(state.lastShare.secret || "") +
-        "</code></div>"
-      : "";
-    return (
-      card("Management keys", "Keys held by this server; the selected key is the primary key", table, actions) +
-      share +
-      card(
-        "Receive shared key",
-        "Import a key shared by another nix-connect device",
-        '<form id="receive-key-form" class="form-grid">' +
-          '<label class="field">Source device or address<input name="address" type="text" placeholder="hostname or IP:port" required></label>' +
-          '<label class="field">One-time secret<input name="secret" type="text" required></label>' +
-          '<button class="button" type="submit">Receive key</button>' +
-          "</form>" +
-          (state.lastReceivedKey
-            ? '<div class="alert">Imported key from ' +
-              esc(state.lastReceivedKey.source || state.lastReceivedKey.sourceId || "unknown") +
-              ". Verify code <strong class=\"mono\">" +
-              esc(state.lastReceivedKey.code || "-") +
-              "</strong> with the source device.</div>"
-            : "")
-      )
+    return card(
+      "Management keys",
+      "Keys held by this server. The selected key is the primary key used for pairing and server-mode membership.",
+      table,
+      actions
     );
   }
 
   function renderTrust() {
+    const pending = state.pending || [];
+    const pendingCard = card(
+      "Pending management pairings",
+      "Accept a manager key request sent to this server",
+      pending.length
+        ? '<p class="muted" style="margin-bottom:0.75rem">' +
+          esc(pending.length) +
+          " pending request(s). Compare the code with the manager device before accepting.</p>" +
+          '<button class="button" type="button" data-action="open-pending">Accept manager key...</button>'
+        : empty("No pending management pairing requests."),
+      ""
+    );
     const managerRows = state.managers
       .map(function (manager) {
         return (
@@ -537,6 +559,7 @@
         "</tbody></table></div>"
       : empty("No managed targets.");
     return (
+      pendingCard +
       card("Accepted managers", "Manager keys allowed to manage this server", managers) +
       card("Managed targets", "Devices this server manages", targets)
     );
@@ -597,48 +620,317 @@
     const view = document.getElementById("view");
     if (state.section === "devices") view.innerHTML = renderDevices();
     else if (state.section === "vpn") view.innerHTML = renderVPN();
-    else if (state.section === "pairings") view.innerHTML = renderPairings();
     else if (state.section === "keys") view.innerHTML = renderKeys();
     else if (state.section === "trust") view.innerHTML = renderTrust();
     else if (state.section === "jobs") view.innerHTML = renderJobs();
     else view.innerHTML = renderOverview();
   }
 
+  function deviceModal(device, title, subtitle, body, submitLabel, onSubmit, danger) {
+    openModal({
+      title: title,
+      subtitle: subtitle || device.hostname || shortId(device.id),
+      body: body,
+      actions:
+        '<button class="button ghost" type="button" data-action="close-modal">Cancel</button>' +
+        '<button class="button' +
+        (danger ? " danger" : "") +
+        '" type="submit">' +
+        esc(submitLabel) +
+        "</button>",
+      onSubmit: onSubmit,
+    });
+  }
+
+  function openDeploy(device, info) {
+    const registration = (info && info.registration) || {};
+    deviceModal(
+      device,
+      "Deploy flake",
+      "Deploy a repository to " + (device.hostname || shortId(device.id)),
+      '<div class="form-grid">' +
+        field("Repository", "repository", registration.repository || "", "text", 'placeholder="github:owner/repo" required') +
+        field("Branch", "branch", registration.branch || "main", "text", "required") +
+        field("Host attribute", "host", registration.host || device.hostname || "", "text", "required") +
+        field("Account", "account", registration.account || device.account || "", "text", "") +
+        field("Disk (live targets)", "disk", "", "text", 'placeholder="/dev/sda"') +
+        field("Sudo password", "password", "", "password", 'autocomplete="current-password"') +
+        "</div>",
+      "Deploy",
+      async function (values) {
+        const id = device.id;
+        delete values.id;
+        const result = await post("/api/devices/" + encodeURIComponent(id) + "/deploy", values);
+        toast("Deploy job " + (result.job || "started"));
+        closeModal();
+        await loadAll(false);
+      }
+    );
+  }
+
+  function openUpdate(device, info) {
+    const magic = (state.status && state.status.magicRollback) || {};
+    const registration = (info && info.registration) || {};
+    const summary =
+      registration.repository
+        ? '<div class="alert">Current registration: <code class="mono">' + esc(registration.repository) + "</code> on branch <strong>" + esc(registration.branch || "-") + "</strong> for host <strong>" + esc(registration.host || "-") + "</strong>.</div>"
+        : '<div class="alert">No registration is known for this device. Register it before updating.</div>';
+    deviceModal(
+      device,
+      "Update device",
+      "Pull the registered flake and activate it on " + (device.hostname || shortId(device.id)),
+      summary +
+        '<div class="form-grid two">' +
+        selectField("Confirmation mode", "mode", magic.mode || "automatic", ["automatic", "manual"]) +
+        field("Timeout (seconds)", "timeout", magic.automaticTimeout || 60, "number", 'min="1"') +
+        field("Sudo password", "password", "", "password", 'autocomplete="current-password"') +
+        "</div>" +
+        '<label class="checkbox-field"><input type="checkbox" name="magicRollback" value="1" ' +
+        (magic.enable === false ? "" : "checked") +
+        "> Use magic rollback</label>",
+      "Update",
+      async function (values) {
+        const id = device.id;
+        const body = { password: values.password || "" };
+        if (values.mode) body.mode = values.mode;
+        if (values.timeout) body.timeout = Number(values.timeout);
+        body.magicRollback = values.magicRollback === "1";
+        const result = await post("/api/devices/" + encodeURIComponent(id) + "/update", body);
+        toast("Update job " + (result.job || "started"));
+        closeModal();
+        await loadAll(false);
+      }
+    );
+  }
+
+  function openRegister(device, info) {
+    const registration = (info && info.registration) || {};
+    deviceModal(
+      device,
+      "Register device",
+      "Attach " + (device.hostname || shortId(device.id)) + " to a repository and host",
+      '<div class="form-grid">' +
+        field("Repository", "repository", registration.repository || "", "text", 'placeholder="github:owner/repo" required') +
+        field("Branch", "branch", registration.branch || "main", "text", "required") +
+        field("Host attribute", "host", registration.host || device.hostname || "", "text", "required") +
+        field("Account", "account", registration.account || device.account || "", "text", "") +
+        field("SSH user", "sshUser", registration.sshUser || cfgFallback(device.sshUser || ""), "text", "") +
+        field("SSH port", "sshPort", registration.sshPort || device.sshPort || 22, "number", 'min="1" max="65535"') +
+        field("Sudo password", "password", "", "password", 'autocomplete="current-password"') +
+        "</div>",
+      "Register",
+      async function (values) {
+        const id = device.id;
+        const body = {
+          repository: values.repository,
+          branch: values.branch,
+          host: values.host,
+          account: values.account || "",
+          sshUser: values.sshUser || "",
+          sshPort: Number(values.sshPort || 0),
+          password: values.password || "",
+        };
+        await post("/api/devices/" + encodeURIComponent(id) + "/register", body);
+        toast("Device registered");
+        closeModal();
+        await loadAll(false);
+      }
+    );
+  }
+
+  function cfgFallback(value) {
+    return value || "";
+  }
+
+  function openUnregister(device, info) {
+    const registration = (info && info.registration) || {};
+    const summary = registration.repository
+      ? '<div class="alert">Unregistering removes the repository association <code class="mono">' + esc(registration.repository) + "</code> (branch " + esc(registration.branch || "-") + ", host " + esc(registration.host || "-") + "). Updates will stop until the device is registered again.</div>"
+      : '<div class="alert">This device is not currently registered.</div>';
+    deviceModal(
+      device,
+      "Unregister device",
+      device.hostname || shortId(device.id),
+      summary + '<div class="form-grid">' + field("Sudo password", "password", "", "password", 'autocomplete="current-password"') + "</div>",
+      "Unregister",
+      async function (values) {
+        await post("/api/devices/" + encodeURIComponent(device.id) + "/unregister", { password: values.password || "" });
+        toast("Device unregistered");
+        closeModal();
+        await loadAll(false);
+      },
+      true
+    );
+  }
+
+  function openPair(device) {
+    deviceModal(
+      device,
+      "Pair device",
+      "Ask " + (device.hostname || shortId(device.id)) + " to accept this server's selected management key",
+      '<p class="muted">The target must confirm the pairing locally. Both devices show the same short code to compare.</p>',
+      "Start pairing",
+      async function () {
+        const response = await post("/api/pair/start", { peerId: device.id });
+        closeModal();
+        if (response.paired) {
+          toast("Device paired");
+        } else {
+          infoModal(
+            "Pairing started",
+            device.hostname || shortId(device.id),
+            '<div class="alert">Request <span class="mono">' +
+              esc(response.id || "-") +
+              '</span><br>Code: <strong class="mono">' +
+              esc(response.code || "-") +
+              "</strong><br>Confirm it on the target device, then return here and pair again or confirm when it appears in the target's requests.</div>"
+          );
+        }
+        await loadAll(false);
+      }
+    );
+  }
+
+  function openPending() {
+    if (!state.pending.length) {
+      toast("No pending management pairing requests.");
+      return;
+    }
+    const body = state.pending
+      .map(function (request) {
+        return (
+          '<div class="card" style="margin:0"><div class="card-header"><div><h2>' +
+          esc(request.hostname || "Unknown device") +
+          '</h2><p class="muted mono">' +
+          esc(request.peerId || request.id) +
+          '</p></div></div>' +
+          kv([
+            ["Request", '<span class="mono">' + esc(request.id) + "</span>"],
+            ["Comparison code", '<strong class="mono">' + esc(request.code || "-") + "</strong>"],
+            ["Expires", esc(formatDate(request.expires))],
+          ]) +
+          '<div class="action-bar"><button class="button" type="button" data-action="confirm-pair" data-id="' +
+          attr(request.id) +
+          '" data-code="' +
+          attr(request.code || "") +
+          '">Accept manager key</button></div></div>'
+        );
+      })
+      .join("");
+    openModal({
+      title: "Accept manager key",
+      subtitle: "Compare the code with the managing device before accepting",
+      body: body,
+      actions: '<button class="button ghost" type="button" data-action="close-modal">Cancel</button>',
+      onSubmit: null,
+    });
+  }
+
+  function openReceiveKey() {
+    openModal({
+      title: "Receive shared manager key",
+      subtitle: "Claim a one-time key share from the local nix-connect GUI or CLI",
+      body:
+        '<div class="form-grid">' +
+        field("Source device or address", "address", "", "text", 'placeholder="hostname or IP:port" required') +
+        field("One-time secret", "secret", "", "text", 'placeholder="secret printed by nix-connect key share" required') +
+        "</div>" +
+        '<p class="muted">The key is imported into this server key set without changing the selected key. Compare the returned code with the source device.</p>',
+      actions:
+        '<button class="button ghost" type="button" data-action="close-modal">Cancel</button>' +
+        '<button class="button" type="submit">Receive key</button>',
+      onSubmit: async function (values) {
+        const response = await post("/api/keys/share/receive", {
+          address: values.address,
+          secret: values.secret,
+        });
+        closeModal();
+        infoModal(
+          "Management key received",
+          response.source || response.sourceId || "shared key",
+          '<div class="alert">Imported key from <strong>' +
+            esc(response.source || response.sourceId || "unknown") +
+            '</strong>.<br>Public key:<br><code class="mono">' +
+            esc(response.publicKey || "-") +
+            '</code><br>Comparison code: <strong class="mono">' +
+            esc(response.code || "-") +
+            "</strong><br>Verify this code matches the source device, then select the key under Keys if it should be primary.</div>"
+        );
+        await loadAll(false);
+      },
+    });
+  }
+
   async function action(name, id, data) {
     try {
-      if (name === "select-key") {
-        await api("/api/keys/" + encodeURIComponent(id) + "/select", { method: "POST" });
-        toast("Key selected");
+      if (name === "close-modal") {
+        closeModal();
+      } else if (name === "select-device") {
+        state.selectedDeviceId = id;
+        state.targetInfo = null;
+        state.targetInfoId = null;
+        await loadTargetInfo(id);
+        render();
+      } else if (name === "open-pending") {
+        openPending();
+      } else if (name === "open-receive-key") {
+        openReceiveKey();
+      } else if (name === "device-deploy" || name === "device-update" || name === "device-register" || name === "device-unregister" || name === "device-pair") {
+        const device = selectedDevice();
+        if (!device) return;
+        const info = state.targetInfoId === device.id ? state.targetInfo : null;
+        if (name === "device-deploy") openDeploy(device, info);
+        else if (name === "device-update") openUpdate(device, info);
+        else if (name === "device-register") openRegister(device, info);
+        else if (name === "device-unregister") openUnregister(device, info);
+        else if (name === "device-pair") openPair(device);
+      } else if (name === "select-key") {
+        await post("/api/keys/select", { fingerprint: id });
+        toast("Primary key changed");
+        await loadAll(false);
       } else if (name === "rotate-key") {
-        const result = await api("/api/keys/rotate", { method: "POST" });
+        const result = await post("/api/keys/rotate");
         toast("Rotated to " + (result.fingerprint || "new key"));
+        await loadAll(false);
       } else if (name === "share-key") {
-        state.lastShare = await api("/api/keys/share/start", { method: "POST" });
-        toast("Key share started");
+        const share = await post("/api/keys/share/start");
+        infoModal(
+          "Key share started",
+          "Single-use secret, expires in five minutes",
+          '<div class="alert">Source: <strong>' +
+            esc((state.status && state.status.hostname) || "-") +
+            '</strong><br>One-time secret: <code class="mono">' +
+            esc(share.secret || "") +
+            '</code><br>Comparison code: <strong class="mono">' +
+            esc(share.code || "") +
+            '</strong><br>On the other device run <code>nixconnect key receive &lt;this-server&gt; ' +
+            esc(share.secret || "") +
+            "</code></div>"
+        );
       } else if (name === "remove-manager") {
         if (!window.confirm("Remove this manager key?")) return;
-        await api("/api/managers/" + encodeURIComponent(id) + "/remove", { method: "POST" });
+        await post("/api/managers/" + encodeURIComponent(id) + "/remove");
         toast("Manager removed");
+        await loadAll(false);
       } else if (name === "remove-target") {
         if (!window.confirm("Remove this managed target?")) return;
-        await api("/api/targets/" + encodeURIComponent(id) + "/remove", { method: "POST" });
+        await post("/api/targets/" + encodeURIComponent(id) + "/remove");
         toast("Target removed");
+        await loadAll(false);
       } else if (name === "confirm-pair") {
-        await api("/api/pair/confirm", { method: "POST", body: { id: id, code: data } });
-        toast("Pairing confirmed");
-      } else if (name === "update-device") {
-        const result = await callWithConsent("/api/devices/" + encodeURIComponent(id) + "/update", {});
-        toast("Update job " + (result.job || "started"));
+        await post("/api/pair/confirm", { id: id, code: data });
+        closeModal();
+        toast("Management pairing accepted");
+        await loadAll(false);
       } else if (name === "confirm-job") {
-        await api("/api/jobs/" + encodeURIComponent(id) + "/confirm", { method: "POST" });
+        await post("/api/jobs/" + encodeURIComponent(id) + "/confirm");
         toast("Job confirmed");
+        await loadAll(false);
       } else if (name === "cancel-job") {
-        await api("/api/jobs/" + encodeURIComponent(id) + "/cancel", { method: "POST" });
+        await post("/api/jobs/" + encodeURIComponent(id) + "/cancel");
         toast("Job cancelled");
-      } else {
-        return;
+        await loadAll(false);
       }
-      await loadAll(false);
     } catch (error) {
       toast(error.message, true);
     }
@@ -659,35 +951,31 @@
     }
   });
 
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") closeModal();
+    if ((event.key === "Enter" || event.key === " ") && event.target.matches("tr[data-action]")) {
+      event.preventDefault();
+      event.target.click();
+    }
+  });
+
   document.addEventListener("submit", async function (event) {
     const form = event.target;
-    if (!form || !form.id) return;
+    if (!form || form.id !== "modal-form") return;
     event.preventDefault();
+    if (!state.modalSubmit) return;
     const values = Object.fromEntries(new FormData(form).entries());
     try {
-      if (form.id === "deploy-form") {
-        const id = values.id;
-        delete values.id;
-        const result = await callWithConsent("/api/devices/" + encodeURIComponent(id) + "/deploy", values);
-        toast("Deploy job " + (result.job || "started"));
-      } else if (form.id === "pair-start-form") {
-        state.lastPair = await api("/api/pair/start", { method: "POST", body: { peerId: values.peerId } });
-        toast("Pairing started");
-      } else if (form.id === "receive-key-form") {
-        state.lastReceivedKey = await api("/api/keys/share/receive", {
-          method: "POST",
-          body: { address: values.address, secret: values.secret },
-        });
-        toast("Management key received");
-      } else {
-        return;
-      }
-      await loadAll(false);
+      await state.modalSubmit(values);
     } catch (error) {
       toast(error.message, true);
     }
   });
 
+  document.getElementById("modal").addEventListener("click", function (event) {
+    if (event.target.id === "modal") closeModal();
+  });
+  document.getElementById("modal-close").addEventListener("click", closeModal);
   document.getElementById("refresh").addEventListener("click", function () {
     loadAll(false);
   });
