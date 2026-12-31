@@ -78,6 +78,42 @@ func TestRemoteSettingsAvailabilityRejectsUnmanagedDevice(t *testing.T) {
 	}
 }
 
+func TestPrepareRemoteCheckoutDiscardsLocalChangesBeforeSyncing(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	remote := gitRepo(t, "main")
+	device := httpapi.Device{ID: "abcdef", ShortID: "abcd1234", Hostname: "target"}
+	record := registration.Record{Repository: "path:" + remote, Branch: "main"}
+	path, err := prepareRemoteCheckout(context.Background(), device, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "flake.nix"), []byte("local edit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "local-only.nix"), []byte("local only"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, path, "local-commit.nix", "local commit")
+	commitFile(t, remote, "flake.nix", "upstream")
+	if _, err := prepareRemoteCheckout(context.Background(), device, record); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(path, "flake.nix"))
+	if err != nil || string(content) != "upstream" {
+		t.Fatalf("remote checkout did not match upstream: %q %v", content, err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "local-only.nix")); !os.IsNotExist(err) {
+		t.Fatalf("untracked change was kept: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "local-commit.nix")); !os.IsNotExist(err) {
+		t.Fatalf("local commit was kept: %v", err)
+	}
+}
+
 func TestRemoteSettingsNeedsPush(t *testing.T) {
 	record := registration.Record{Repository: "https://github.com/owner/repo.git", Branch: "main"}
 	status := httpapi.FlakeStatus{

@@ -330,7 +330,8 @@ and branch. When unavailable it is disabled and its tooltip lists every missing
 requirement.
 
 Activating it prepares `~/repos/remote/<hostname>-<shortID>` from the selected
-device's registration: it clones when absent, fast-forward pulls when the origin
+device's registration: it clones when absent, discards local uncommitted,
+untracked and unpushed changes and syncs to the remote branch when the origin
 URL and branch match, and replaces the checkout when the URL or branch differs.
 If the selected device's local flake is ahead of its matching upstream, the
 device first runs a push job and waits for it before the local checkout pulls,

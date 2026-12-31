@@ -298,8 +298,9 @@ device's registration has a repository and branch; otherwise it is disabled and
 its tooltip names every missing requirement. The registration is read through
 the existing target endpoint for the self device and managed peers and is not
 added to the public discovery payload. The action prepares
-`~/repos/remote/<hostname>-<shortID>` by cloning when absent, fast-forward
-pulling when the origin URL and branch match, or replacing the checkout when
+`~/repos/remote/<hostname>-<shortID>` by cloning when absent, discarding local
+uncommitted, untracked and unpushed changes and resetting to the fetched remote
+branch when the origin URL and branch match, or replacing the checkout when
 the URL or branch differs. If the selected device's local flake is ahead of its
 matching upstream, it first runs a push job on that device and waits for it,
 prompting for the sudo password when the consent gate needs one, then pulls on

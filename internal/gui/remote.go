@@ -302,7 +302,13 @@ func prepareRemoteCheckout(ctx context.Context, device httpapi.Device, record re
 		}
 		return destination, nil
 	}
-	if _, err := runGit(ctx, destination, "pull", "--ff-only"); err != nil {
+	if _, err := runGit(ctx, destination, "fetch", "origin", branch); err != nil {
+		return "", err
+	}
+	if _, err := runGit(ctx, destination, "clean", "-fd"); err != nil {
+		return "", err
+	}
+	if _, err := runGit(ctx, destination, "reset", "--hard", "FETCH_HEAD"); err != nil {
 		return "", err
 	}
 	return destination, nil

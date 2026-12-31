@@ -614,7 +614,9 @@ activation. Mismatched or missing checkouts keep the existing remote build path.
 
 Remote settings checks the selected device's flake status; when its local flake
 is ahead of a matching upstream, it runs and waits for a push job before pulling
-the local remote-settings checkout, prompting for the consent password.
+the local remote-settings checkout, prompting for the consent password. Local
+uncommitted, untracked and unpushed changes in the remote-settings checkout are
+discarded before the checkout is reset to the fetched remote branch.
 
 ## Test implementation results
 
