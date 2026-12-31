@@ -10,13 +10,30 @@ let
   extraUDPPorts = map (entry: entry.port) (lib.filter (entry: entry.protocol == "udp") cfg.vpn.extraTraffic);
 
   # Follow the host Stylix base16 palette when it is enabled. The embedded Nord
-  # palette in nixconnect-web is used when no theme file is present. The base16
-  # scheme attrs also carry a __functor entry, so keep only string colour values.
+  # palette in nixconnect-web is used when no theme file is present.
   stylixColors =
     if (config.stylix.enable or false) then
       lib.filterAttrs (_: value: lib.isString value) (config.lib.stylix.colors or { })
     else
       { };
+  base16Keys = [
+    "base00"
+    "base01"
+    "base02"
+    "base03"
+    "base04"
+    "base05"
+    "base06"
+    "base07"
+    "base08"
+    "base09"
+    "base0A"
+    "base0B"
+    "base0C"
+    "base0D"
+    "base0E"
+    "base0F"
+  ];
   hex = value: "#${lib.removePrefix "#" value}";
   themeCss =
     if stylixColors == { } then
@@ -26,7 +43,10 @@ let
         :root {
           color-scheme: ${config.stylix.polarity or "dark"};
         ${lib.concatStrings (
-          lib.mapAttrsToList (name: value: "  --${name}: ${hex value};\n") stylixColors
+          map (
+            name:
+            lib.optionalString (lib.hasAttr name stylixColors) "  --${name}: ${hex stylixColors.${name}};\n"
+          ) base16Keys
         )}
           --bg: var(--base00);
           --panel: var(--base01);

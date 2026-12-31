@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -27,6 +28,7 @@ var assetsFS embed.FS
 
 var (
 	assetFiles      fs.FS
+	assetVersion    string
 	defaultThemeCSS string
 	indexTemplate   *template.Template
 	loginTemplate   *template.Template
@@ -47,6 +49,8 @@ func init() {
 	defaultThemeCSS = read("theme.css")
 	indexTemplate = template.Must(template.New("index").Parse(read("index.html")))
 	loginTemplate = template.Must(template.New("login").Parse(read("login.html")))
+	sum := sha256.Sum256([]byte(read("style.css") + read("app.js") + read("theme.css")))
+	assetVersion = hex.EncodeToString(sum[:4])
 }
 
 type Authenticator interface {
@@ -153,7 +157,11 @@ func (h *Handler) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", h.logout)
 	mux.HandleFunc("GET /", h.page)
 	mux.HandleFunc("GET /theme.css", h.themeCSS)
-	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(assetFiles))))
+	fileServer := http.FileServer(http.FS(assetFiles))
+	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		fileServer.ServeHTTP(w, r)
+	})))
 	mux.HandleFunc("GET /api/session", h.apiSession)
 	mux.HandleFunc("GET /api/status", h.read(func(r *http.Request) (any, error) {
 		return h.Daemon.Status(r.Context())
@@ -308,10 +316,12 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) renderLogin(w http.ResponseWriter, message string, status int) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = loginTemplate.Execute(w, map[string]string{
-		"Title": h.Title,
-		"Error": message,
+		"Title":        h.Title,
+		"Error":        message,
+		"AssetVersion": assetVersion,
 	})
 }
 
@@ -371,10 +381,12 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	_ = indexTemplate.Execute(w, map[string]string{
-		"Title":   h.Title,
-		"User":    value.User,
-		"Initial": initialOf(value.User),
+		"Title":        h.Title,
+		"User":         value.User,
+		"Initial":      initialOf(value.User),
+		"AssetVersion": assetVersion,
 	})
 }
 
@@ -440,6 +452,7 @@ func (h *Handler) mutateJSON(fn func(*http.Request) (any, error)) http.HandlerFu
 
 func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(value)
 }
 
