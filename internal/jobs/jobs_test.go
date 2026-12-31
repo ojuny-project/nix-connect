@@ -214,3 +214,31 @@ func TestLoadKeepsQueued(t *testing.T) {
 		t.Fatalf("queued job changed state: %+v", got)
 	}
 }
+
+func TestLoadKeepsResumableActivation(t *testing.T) {
+	directory := t.TempDir()
+	manager, err := New(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := manager.Create(KindUpdate, "owner", "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Update(job.ID, func(job *Job) {
+		job.Revision = "/nix/store/new-system"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.SetState(job.ID, StateActivating); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := reopened.Get(job.ID)
+	if !ok || got.State != StateActivating {
+		t.Fatalf("resumable activation changed state: %+v", got)
+	}
+}

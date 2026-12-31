@@ -192,6 +192,7 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 			Remote:       hasCapability(peer.Payload.Capabilities, "remote"),
 			Registered:   peer.Payload.Registered,
 			Managed:      s.Store.Trust.HasTarget(peer.Payload.ID),
+			Manager:      s.Store.IsManagerDevice(peer.Payload.ID),
 			Online:       true,
 			LastSeen:     peer.LastSeen,
 			LocalAddress: peer.Address,
@@ -227,17 +228,21 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 				Remote:           hasCapability(observation.Payload.Capabilities, "remote"),
 				Registered:       observation.Payload.Registered,
 				Managed:          s.Store.Trust.HasTarget(id),
+				Manager:          s.Store.IsManagerDevice(id),
 				Online:           true,
 				LastSeen:         observation.LastSeen,
 				AddressSource:    endpoint.SourceServer,
 				ServerDiscovered: true,
+				LocalAddress:     preferredLocalAddress(observation.Payload, observation.Address),
 				VPNAddress:       observation.Address,
 			}
 			if resolved, ok := s.resolveEndpoint(id); ok {
 				device.Address = resolved.Address
 				device.AddressSource = resolved.Source
 				device.ServerDiscovered = resolved.ServerDiscovered
-				device.LocalAddress = resolved.LocalAddress
+				if resolved.LocalAddress != "" {
+					device.LocalAddress = resolved.LocalAddress
+				}
 				device.VPNAddress = resolved.VPNAddress
 				device.Fallback = resolved.Fallback
 			}
@@ -248,6 +253,7 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 		if seen[target.Fingerprint] {
 			continue
 		}
+		seen[target.Fingerprint] = true
 		result = append(result, httpapi.Device{
 			ID:       target.Fingerprint,
 			ShortID:  shortID(target.Fingerprint),
@@ -255,7 +261,45 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 			Model:    target.Model,
 			Address:  target.Address,
 			Managed:  true,
+			Manager:  s.Store.IsManagerDevice(target.Fingerprint),
 			Online:   false,
+		})
+	}
+	for _, record := range s.Store.ListManagerDevices() {
+		if seen[record.Fingerprint] {
+			continue
+		}
+		seen[record.Fingerprint] = true
+		address := record.LocalAddress
+		source := endpoint.SourceLocal
+		if address == "" {
+			address = record.VPNAddress
+			source = endpoint.SourceServer
+		}
+		if address == "" {
+			address = record.Address
+		}
+		result = append(result, httpapi.Device{
+			ID:               record.Fingerprint,
+			ShortID:          shortID(record.Fingerprint),
+			Hostname:         record.Hostname,
+			Model:            record.Model,
+			Address:          address,
+			Kind:             record.Kind,
+			Job:              record.Job,
+			SSHPort:          record.SSHPort,
+			WebGUI:           record.WebGUI,
+			WebGUIPort:       record.WebGUIPort,
+			Remote:           hasCapability(record.Capabilities, "remote"),
+			Registered:       record.Registered,
+			Managed:          s.Store.Trust.HasTarget(record.Fingerprint),
+			Manager:          true,
+			Online:           false,
+			LastSeen:         record.LastSeen,
+			AddressSource:    source,
+			ServerDiscovered: record.VPNAddress != "",
+			LocalAddress:     record.LocalAddress,
+			VPNAddress:       record.VPNAddress,
 		})
 	}
 	sort.Slice(result[1:], func(i, j int) bool {
@@ -1695,7 +1739,7 @@ func (s *Service) autoConfirm(targetID, jobID string, client *httpapi.Client, mo
 			}
 			_ = client.Confirm(ctx, jobID)
 			return
-		case jobs.StateSucceeded, jobs.StateFailed, jobs.StateCancelled, jobs.StateRolledBack:
+		case jobs.StateSucceeded, jobs.StateFailed, jobs.StateCancelled, jobs.StateRolledBack, jobs.StateInterrupted:
 			return
 		}
 		time.Sleep(time.Second)

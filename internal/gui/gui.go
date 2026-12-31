@@ -574,7 +574,7 @@ func (a *App) deviceRow(device httpapi.Device) *gtk.ListBoxRow {
 
 func stateClass(state string) string {
 	switch state {
-	case "managed", "self":
+	case "managed", "manager", "self":
 		return "nc-state-ok"
 	default:
 		return "nc-state-warn"

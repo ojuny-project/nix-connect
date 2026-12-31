@@ -120,7 +120,7 @@ func TestActiveJobs(t *testing.T) {
 	if latest == nil || latest.ID != "four" {
 		t.Fatalf("unexpected latest active job %+v", latest)
 	}
-	if !jobTerminal(jobs.StateSucceeded) || jobTerminal(jobs.StateActivating) {
+	if !jobTerminal(jobs.StateSucceeded) || jobTerminal(jobs.StateActivating) || !jobTerminal(jobs.StateInterrupted) {
 		t.Fatal("job terminal detection is wrong")
 	}
 }

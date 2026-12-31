@@ -250,7 +250,7 @@ func TestDevicesPreferServerEndpointAndFallback(t *testing.T) {
 
 	localOnly := info.Payload{ID: "local-only", Version: info.Version, Hostname: "local", Addresses: []string{"192.168.1.60"}, PublicKey: store.Identity.Public}
 	service.Registry.Upsert(localOnly, "192.168.1.60")
-	serverOnly := info.Payload{ID: "server-only", Version: info.Version, Hostname: "remote", Addresses: []string{"10.250.0.6"}, PublicKey: store.Identity.Public}
+	serverOnly := info.Payload{ID: "server-only", Version: info.Version, Hostname: "remote", Addresses: []string{"192.168.1.70", "10.250.0.6"}, PublicKey: store.Identity.Public}
 	service.ServerDirectory.UpsertRaw("server-1", serverOnly, "signed-info", "10.250.0.6", time.Now().UTC())
 	devices = service.Devices(context.Background())
 	seen := map[string]httpapi.Device{}
@@ -260,7 +260,7 @@ func TestDevicesPreferServerEndpointAndFallback(t *testing.T) {
 	if local, ok := seen["local-only"]; !ok || local.Address != "192.168.1.60" || local.ServerDiscovered {
 		t.Fatalf("local-only projection wrong: %+v", local)
 	}
-	if remote, ok := seen["server-only"]; !ok || remote.Address != "10.250.0.6" || remote.AddressSource != "server" || !remote.ServerDiscovered {
+	if remote, ok := seen["server-only"]; !ok || remote.Address != "10.250.0.6" || remote.AddressSource != "server" || !remote.ServerDiscovered || remote.LocalAddress != "192.168.1.70" {
 		t.Fatalf("server-only projection wrong: %+v", remote)
 	}
 	service.markServerContact(time.Time{})

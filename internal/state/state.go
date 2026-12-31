@@ -31,6 +31,7 @@ const (
 	RegistrationFile       = "registration.json"
 	TrustFile              = "trust.json"
 	ServerAssociationFile  = "server.json"
+	ManagerDevicesFile     = "manager_devices.json"
 	AdminKeyFile           = "admin_ssh.key"
 	AdminPublicKeyFile     = "admin_ssh.pub"
 	AuthorizedManagersFile = "admin_authorized_keys"
@@ -96,6 +97,25 @@ type ServerAssociation struct {
 	Traffic               []vpn.TrafficPort `json:"traffic,omitempty"`
 	ClientPrivateKey      string            `json:"clientPrivateKey"`
 	JoinedAt              time.Time         `json:"joinedAt"`
+}
+
+// ManagerDevice is a remembered device that authenticated as a server manager.
+type ManagerDevice struct {
+	Fingerprint  string    `json:"fingerprint"`
+	Hostname     string    `json:"hostname,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	Kind         string    `json:"kind,omitempty"`
+	Address      string    `json:"address,omitempty"`
+	LocalAddress string    `json:"localAddress,omitempty"`
+	VPNAddress   string    `json:"vpnAddress,omitempty"`
+	SSHPort      int       `json:"sshPort,omitempty"`
+	ControlPort  int       `json:"controlPort,omitempty"`
+	WebGUI       bool      `json:"webGui,omitempty"`
+	WebGUIPort   int       `json:"webGuiPort,omitempty"`
+	Registered   bool      `json:"registered,omitempty"`
+	Capabilities []string  `json:"capabilities,omitempty"`
+	Job          string    `json:"job,omitempty"`
+	LastSeen     time.Time `json:"lastSeen,omitempty"`
 }
 
 type Config struct {
@@ -238,9 +258,10 @@ type Store struct {
 	ServerAssociation ServerAssociation
 	Trust             *trust.Store
 
-	keys     map[string]ed25519.PrivateKey
-	added    map[string]time.Time
-	selected string
+	keys           map[string]ed25519.PrivateKey
+	added          map[string]time.Time
+	selected       string
+	managerDevices map[string]ManagerDevice
 
 	mutex sync.Mutex
 }
@@ -257,10 +278,11 @@ func Open(dir string) (*Store, error) {
 	}
 
 	store := &Store{
-		Dir:   dir,
-		Trust: trust.New(),
-		keys:  make(map[string]ed25519.PrivateKey),
-		added: make(map[string]time.Time),
+		Dir:            dir,
+		Trust:          trust.New(),
+		keys:           make(map[string]ed25519.PrivateKey),
+		added:          make(map[string]time.Time),
+		managerDevices: make(map[string]ManagerDevice),
 	}
 	if err := store.loadConfig(); err != nil {
 		return nil, err
@@ -280,6 +302,9 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	if err := store.loadServerAssociation(); err != nil {
+		return nil, err
+	}
+	if err := store.loadManagerDevices(); err != nil {
 		return nil, err
 	}
 	if err := store.loadTrust(); err != nil {
@@ -354,6 +379,74 @@ func (s *Store) ClearServerAssociation() error {
 	}
 	s.ServerAssociation = ServerAssociation{}
 	return nil
+}
+
+func (s *Store) loadManagerDevices() error {
+	path := filepath.Join(s.Dir, ManagerDevicesFile)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var records []ManagerDevice
+	if err := json.Unmarshal(data, &records); err != nil {
+		return fmt.Errorf("state: parse %s: %w", ManagerDevicesFile, err)
+	}
+	for _, record := range records {
+		if record.Fingerprint != "" {
+			s.managerDevices[record.Fingerprint] = record
+		}
+	}
+	return nil
+}
+
+// IsManagerDevice reports whether a device has enrolled as a manager of the
+// server on this node.
+func (s *Store) IsManagerDevice(fingerprint string) bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	_, ok := s.managerDevices[fingerprint]
+	return ok
+}
+
+func (s *Store) ManagerDevice(fingerprint string) (ManagerDevice, bool) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	record, ok := s.managerDevices[fingerprint]
+	return record, ok
+}
+
+func (s *Store) ListManagerDevices() []ManagerDevice {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	result := make([]ManagerDevice, 0, len(s.managerDevices))
+	for _, record := range s.managerDevices {
+		result = append(result, record)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Fingerprint < result[j].Fingerprint
+	})
+	return result
+}
+
+// SaveManagerDevice remembers a server manager device across scans.
+func (s *Store) SaveManagerDevice(record ManagerDevice) error {
+	if record.Fingerprint == "" {
+		return errors.New("state: manager device fingerprint is required")
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.managerDevices[record.Fingerprint] = record
+	records := make([]ManagerDevice, 0, len(s.managerDevices))
+	for _, entry := range s.managerDevices {
+		records = append(records, entry)
+	}
+	sort.Slice(records, func(i, j int) bool {
+		return records[i].Fingerprint < records[j].Fingerprint
+	})
+	return writeJSON(filepath.Join(s.Dir, ManagerDevicesFile), records, 0o600)
 }
 
 func (s *Store) loadManagementKeys() error {

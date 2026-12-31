@@ -121,7 +121,7 @@ func (m *Manager) load() error {
 		if err := json.Unmarshal(data, &job); err != nil {
 			continue
 		}
-		if isActive(job.State) {
+		if isActive(job.State) && !resumableActivation(job) {
 			job.State = StateInterrupted
 			job.Error = "daemon restarted while the job was running"
 			job.Updated = time.Now().UTC()
@@ -248,7 +248,7 @@ func (m *Manager) Confirm(id, confirmer string) (Job, error) {
 
 func (m *Manager) Cancel(id string) (Job, error) {
 	return m.Update(id, func(job *Job) {
-		if job.State == StateSucceeded || job.State == StateFailed || job.State == StateCancelled {
+		if Terminal(job.State) {
 			return
 		}
 		job.State = StateCancelled
@@ -383,10 +383,23 @@ func cloneJob(job *Job) *Job {
 	return &copy
 }
 
+func resumableActivation(job Job) bool {
+	return job.State == StateActivating && job.Revision != ""
+}
+
 func isActive(state State) bool {
 	switch state {
 	case StatePreparing, StateStaged, StateCopying, StateHandingOff, StateInstalling,
 		StateActivating, StateVerifying:
+		return true
+	default:
+		return false
+	}
+}
+
+func Terminal(state State) bool {
+	switch state {
+	case StateSucceeded, StateFailed, StateRolledBack, StateCancelled, StateInterrupted:
 		return true
 	default:
 		return false

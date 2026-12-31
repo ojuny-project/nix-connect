@@ -351,6 +351,27 @@ func (s *Service) ServerEnroll(ctx context.Context, request vpn.EnrollRequest) (
 	if err := s.VPNServer.AddPeer(ctx, vpn.AddPeerRequest{ID: deviceID, Address: address, PublicKey: request.VPNPublicKey}); err != nil {
 		return vpn.EnrollResponse{}, err
 	}
+	deviceInfo := info.Payload{}
+	localAddress := ""
+	if s.Registry != nil {
+		if peer, ok := s.Registry.Get(deviceID); ok {
+			deviceInfo = peer.Payload
+			localAddress = peer.Address
+		}
+	}
+	if s.ServerDirectory != nil {
+		if observation, ok := s.ServerDirectory.GetAny(deviceID); ok {
+			if deviceInfo.ID == "" {
+				deviceInfo = observation.Payload
+			}
+			if localAddress == "" {
+				localAddress = preferredLocalAddress(observation.Payload, observation.Address)
+			}
+		}
+	}
+	if err := s.rememberManagerDevice(deviceID, deviceInfo, localAddress, address); err != nil {
+		return vpn.EnrollResponse{}, err
+	}
 	return vpn.EnrollResponse{Descriptor: descriptor, Address: address}, nil
 }
 
@@ -363,6 +384,7 @@ func (s *Service) JoinDiscoveredServers(ctx context.Context) error {
 	if s.Store.ServerAssociation.ServerID != "" {
 		return nil
 	}
+	var lastErr error
 	for _, peer := range s.Registry.List() {
 		peerID := peer.Payload.ID
 		if peerID == "" || peerID == s.Store.Identity.Fingerprint() || !hasCapability(peer.Payload.Capabilities, "server") {
@@ -377,6 +399,7 @@ func (s *Service) JoinDiscoveredServers(ctx context.Context) error {
 		}
 		certificate, err := s.Store.Identity.TLSCertificate()
 		if err != nil {
+			lastErr = fmt.Errorf("server descriptor certificate: %w", err)
 			continue
 		}
 		tlsConfig := s.pinnedTLSConfig(peerID)
@@ -386,30 +409,41 @@ func (s *Service) JoinDiscoveredServers(ctx context.Context) error {
 		descriptor, err := client.ServerDescriptor(descriptorCtx)
 		descriptorCancel()
 		if err != nil {
+			lastErr = fmt.Errorf("server descriptor: %w", err)
 			continue
 		}
-		if err := vpn.ValidateDescriptor(descriptor); err != nil || descriptor.ServerID != peerID {
+		if err := vpn.ValidateDescriptor(descriptor); err != nil {
+			lastErr = fmt.Errorf("server descriptor: %w", err)
+			continue
+		}
+		if descriptor.ServerID != peerID {
+			lastErr = errors.New("server descriptor id mismatch")
 			continue
 		}
 		if !s.Store.HasManagementKey(descriptor.PrimaryKeyFingerprint) {
+			lastErr = errors.New("server primary key is not held by this device")
 			continue
 		}
 		private, ok := s.Store.ManagementPrivateKey(descriptor.PrimaryKeyFingerprint)
 		if !ok {
+			lastErr = errors.New("server primary key is unavailable")
 			continue
 		}
 		signer, err := ssh.NewSignerFromKey(private)
 		if err != nil {
+			lastErr = fmt.Errorf("server primary key signer: %w", err)
 			continue
 		}
 		clientPrivate, clientPublic, err := vpn.GenerateKey()
 		if err != nil {
+			lastErr = fmt.Errorf("server vpn key: %w", err)
 			continue
 		}
 		timestamp := time.Now().Unix()
 		payload := vpn.EnrollPayload(s.Store.Identity.Fingerprint(), clientPublic, timestamp)
 		signature, err := signer.Sign(rand.Reader, payload)
 		if err != nil {
+			lastErr = fmt.Errorf("server enroll signature: %w", err)
 			continue
 		}
 		managerLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
@@ -421,7 +455,12 @@ func (s *Service) JoinDiscoveredServers(ctx context.Context) error {
 			Signature:    base64.StdEncoding.EncodeToString(ssh.Marshal(signature)),
 		})
 		enrollCancel()
-		if err != nil || response.Address == "" {
+		if err != nil {
+			lastErr = fmt.Errorf("server enroll: %w", err)
+			continue
+		}
+		if response.Address == "" {
+			lastErr = errors.New("server enroll returned no address")
 			continue
 		}
 		final := response.Descriptor
@@ -447,12 +486,13 @@ func (s *Service) JoinDiscoveredServers(ctx context.Context) error {
 			JoinedAt:              time.Now().UTC(),
 		}
 		if err := s.Store.SaveServerAssociation(association); err != nil {
+			lastErr = fmt.Errorf("server association: %w", err)
 			continue
 		}
 		_ = s.maintainClientVPN(ctx)
 		return nil
 	}
-	return nil
+	return lastErr
 }
 
 // ServerRevoke removes the server association after a signed revoke request.
@@ -510,7 +550,7 @@ func (s *Service) maintainClientVPN(ctx context.Context) error {
 		s.markServerContact(time.Time{})
 		return nil
 	}
-	if !s.Store.Trust.HasManager(association.PrimaryKeyFingerprint) {
+	if !s.Store.HasManagementKey(association.PrimaryKeyFingerprint) && !s.Store.Trust.HasManager(association.PrimaryKeyFingerprint) {
 		s.clearServerAssociation("server primary key is no longer accepted")
 		return nil
 	}
@@ -651,9 +691,67 @@ func (s *Service) RefreshServerDirectory(ctx context.Context) error {
 			continue
 		}
 		s.ServerDirectory.UpsertRaw(source, payload, string(data), peer.Address, time.Now().UTC())
+		if s.Store.IsManagerDevice(payload.ID) {
+			_ = s.rememberManagerDevice(payload.ID, payload, preferredLocalAddress(payload, peer.Address), peer.Address)
+		}
 	}
 	s.ServerDirectory.Prune(s.DiscoveryTTL)
 	return nil
+}
+
+func preferredLocalAddress(payload info.Payload, vpnAddress string) string {
+	for _, address := range payload.Addresses {
+		ip := net.ParseIP(address)
+		if ip == nil || ip.To4() == nil || ip.IsLoopback() {
+			continue
+		}
+		if vpnAddress != "" && address == vpnAddress {
+			continue
+		}
+		return address
+	}
+	return ""
+}
+
+func (s *Service) rememberManagerDevice(id string, payload info.Payload, localAddress, vpnAddress string) error {
+	record, _ := s.Store.ManagerDevice(id)
+	record.Fingerprint = id
+	if payload.ID != "" {
+		record.Hostname = payload.Hostname
+		record.Model = payload.Model
+		record.Kind = payload.Kind
+		record.SSHPort = payload.SSHPort
+		record.ControlPort = payload.ControlPort
+		record.WebGUI = payload.WebGUI
+		record.WebGUIPort = payload.WebGUIPort
+		record.Registered = payload.Registered
+		record.Capabilities = append([]string(nil), payload.Capabilities...)
+		record.Job = payload.Job
+		record.LastSeen = time.Now().UTC()
+		if localAddress == "" {
+			localAddress = preferredLocalAddress(payload, vpnAddress)
+		}
+	}
+	if localAddress != "" {
+		record.LocalAddress = localAddress
+	}
+	if vpnAddress != "" {
+		record.VPNAddress = vpnAddress
+	}
+	if record.Address == "" {
+		switch {
+		case record.LocalAddress != "":
+			record.Address = record.LocalAddress
+		case record.VPNAddress != "":
+			record.Address = record.VPNAddress
+		}
+	} else if record.LocalAddress != "" {
+		record.Address = record.LocalAddress
+	}
+	if record.LastSeen.IsZero() {
+		record.LastSeen = time.Now().UTC()
+	}
+	return s.Store.SaveManagerDevice(record)
 }
 
 // ServerDirectorySnapshot builds the signed snapshot served over VPN.
@@ -807,7 +905,7 @@ func (s *Service) RevalidateServerPeers(ctx context.Context) error {
 func (s *Service) MaintainServer(ctx context.Context) {
 	association := s.Store.ServerAssociation
 	if association.ServerID != "" {
-		if !s.Store.Trust.HasManager(association.PrimaryKeyFingerprint) {
+		if !s.Store.HasManagementKey(association.PrimaryKeyFingerprint) && !s.Store.Trust.HasManager(association.PrimaryKeyFingerprint) {
 			s.clearServerAssociation("server primary key is no longer accepted")
 		} else {
 			if err := s.maintainClientVPN(ctx); err == nil {

@@ -274,9 +274,9 @@ func run() error {
 	core.SyncAgent = agentServer.Sync
 	core.InitServerMode()
 	for _, job := range jobManager.List() {
-		if job.State == jobs.StateConfirming {
+		if job.State == jobs.StateActivating || job.State == jobs.StateAwaitingConfirmation || job.State == jobs.StateConfirming {
 			go func(job jobs.Job) {
-				_ = core.VerifyActivation(context.Background(), job)
+				_ = core.ResumeActivation(context.Background(), job)
 			}(job)
 		}
 	}

@@ -441,16 +441,30 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 	if magicOverride != nil {
 		magic = *magicOverride
 	}
+	previous, _ := s.runner().Run(ctx, "", nil, "readlink", "-f", "/run/current-system")
+	previousSystem := firstLine(previous)
+	canaryPath := ""
+	confirmDeadline := time.Time{}
+	if magic {
+		canaryPath = deploy.CanaryPath(jobDirectory, activationPath)
+		confirmDeadline = deploy.ConfirmationDeadline(timeoutDuration)
+	}
+	if _, err := s.JobManager.Update(jobID, func(job *jobs.Job) {
+		job.PreviousSystem = previousSystem
+		job.CanaryPath = canaryPath
+		job.ConfirmDeadline = confirmDeadline
+	}); err != nil {
+		return err
+	}
 	if _, err := s.JobManager.SetState(jobID, jobs.StateActivating); err != nil {
 		return err
 	}
-	previous, _ := s.runner().Run(ctx, "", nil, "readlink", "-f", "/run/current-system")
 	canary, err := activation.Start(ctx, deploy.ActivationSpec{
 		Command:        filepath.Join(activationPath, "activate-rs"),
 		Args:           []string{"activate", activationPath, "--profile-path", "/nix/var/nix/profiles/system", "--temp-path", jobDirectory},
 		Closure:        activationPath,
 		TempDir:        jobDirectory,
-		PreviousSystem: firstLine(previous),
+		PreviousSystem: previousSystem,
 		Timeout:        timeoutDuration,
 		MagicRollback:  magic,
 		AutoRollback:   magic,
@@ -463,7 +477,7 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 		if err := s.waitForCanary(ctx, jobID, canary); err != nil {
 			return err
 		}
-		if _, err := s.JobManager.SetCanary(jobID, canary, time.Now().Add(timeoutDuration)); err != nil {
+		if _, err := s.JobManager.SetCanary(jobID, canary, confirmDeadline); err != nil {
 			return err
 		}
 		if err := deploy.WaitForConfirmation(ctx, canary, timeoutDuration); err != nil {
@@ -498,6 +512,127 @@ func (s *Service) VerifyActivation(ctx context.Context, job jobs.Job) error {
 	}
 	_, err := s.JobManager.SetState(job.ID, jobs.StateSucceeded)
 	return err
+}
+
+func (s *Service) ResumeActivation(ctx context.Context, job jobs.Job) error {
+	switch job.State {
+	case jobs.StateActivating:
+		canary := job.CanaryPath
+		if canary == "" && job.PreviousSystem == "" {
+			var err error
+			canary, err = s.discoverActivationCanary(ctx, job.ID, s.Store.JobDir(job.ID))
+			if err != nil {
+				_, _ = s.JobManager.Fail(job.ID, err.Error())
+				return err
+			}
+		}
+		if canary != "" {
+			if job.CanaryPath == "" {
+				if _, err := s.JobManager.Update(job.ID, func(job *jobs.Job) {
+					job.CanaryPath = canary
+				}); err != nil {
+					return err
+				}
+			}
+			if err := s.waitForCanary(ctx, job.ID, canary); err != nil {
+				_, _ = s.JobManager.Fail(job.ID, err.Error())
+				return err
+			}
+			deadline := job.ConfirmDeadline
+			if deadline.IsZero() {
+				deadline = deploy.ConfirmationDeadline(s.confirmTimeout("", 0))
+			}
+			if _, err := s.JobManager.SetCanary(job.ID, canary, deadline); err != nil {
+				_, _ = s.JobManager.Fail(job.ID, err.Error())
+				return err
+			}
+			if err := s.waitForActivationConfirmation(ctx, job.ID, canary, deadline); err != nil {
+				return err
+			}
+		} else if err := s.waitForClosure(ctx, job.Revision, 2*time.Minute); err != nil {
+			_, _ = s.JobManager.Fail(job.ID, err.Error())
+			return err
+		}
+	case jobs.StateAwaitingConfirmation:
+		deadline := job.ConfirmDeadline
+		if deadline.IsZero() {
+			deadline = deploy.ConfirmationDeadline(s.confirmTimeout("", 0))
+		}
+		if err := s.waitForActivationConfirmation(ctx, job.ID, job.CanaryPath, deadline); err != nil {
+			return err
+		}
+	case jobs.StateConfirming:
+	default:
+		return nil
+	}
+	if err := s.waitForClosure(ctx, job.Revision, 2*time.Minute); err != nil {
+		_, _ = s.JobManager.Fail(job.ID, err.Error())
+		return err
+	}
+	if err := s.finishResumedActivation(job); err != nil {
+		_, _ = s.JobManager.Fail(job.ID, err.Error())
+		return err
+	}
+	return s.VerifyActivation(ctx, job)
+}
+
+func (s *Service) discoverActivationCanary(ctx context.Context, jobID, directory string) (string, error) {
+	unit := "nixconnect-activate-" + jobID
+	deadline := time.Now().Add(15 * time.Minute)
+	for time.Now().Before(deadline) {
+		matches, _ := filepath.Glob(filepath.Join(directory, "deploy-rs-canary-*"))
+		if len(matches) > 0 {
+			return matches[0], nil
+		}
+		output, _ := s.runner().Run(ctx, "", nil, "systemctl", "is-active", unit)
+		state := firstLine(output)
+		switch state {
+		case "active", "activating", "reloading":
+		case "":
+			return "", fmt.Errorf("service: activation unit state is unknown\n%s", s.activationJournal(ctx, unit))
+		default:
+			return "", nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return "", fmt.Errorf("service: activation did not reach the confirmation hook\n%s", s.activationJournal(ctx, unit))
+}
+
+func (s *Service) waitForActivationConfirmation(ctx context.Context, jobID, canary string, deadline time.Time) error {
+	if canary == "" {
+		err := errors.New("service: activation has no canary path")
+		_, _ = s.JobManager.Fail(jobID, err.Error())
+		return err
+	}
+	remaining := time.Until(deadline)
+	if deadline.IsZero() {
+		remaining = s.confirmTimeout("", 0)
+	}
+	if remaining <= 0 {
+		err := deploy.ErrConfirmationTimeout
+		_, _ = s.JobManager.Fail(jobID, err.Error())
+		return fmt.Errorf("service: confirmation: %w", err)
+	}
+	if err := deploy.WaitForConfirmation(ctx, canary, remaining); err != nil {
+		_, _ = s.JobManager.Fail(jobID, err.Error())
+		return fmt.Errorf("service: confirmation: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) finishResumedActivation(job jobs.Job) error {
+	record := s.Store.Registration
+	branchAuto := record.BranchAuto
+	record.Apply(record.Repository, record.Branch, record.Host, true, "", job.Revision)
+	if job.Kind == jobs.KindUpdate {
+		record.BranchAuto = branchAuto
+	}
+	s.Store.Registration = record
+	return s.Store.SaveRegistration()
 }
 
 // activationJournal returns the unit's log lines. A transient activation unit

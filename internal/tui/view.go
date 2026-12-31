@@ -195,6 +195,9 @@ func (m model) devicesPanel(width int) string {
 		if device.Managed {
 			state = "managed"
 		}
+		if device.Manager {
+			state = "manager"
+		}
 		if device.Self {
 			state = "self"
 		}
@@ -767,9 +770,7 @@ func activeJob(list []jobs.Job) (int, *jobs.Job) {
 	var latest *jobs.Job
 	for index := range list {
 		job := &list[index]
-		switch job.State {
-		case jobs.StateSucceeded, jobs.StateFailed, jobs.StateCancelled, jobs.StateRolledBack:
-		default:
+		if !jobs.Terminal(job.State) {
 			active++
 			if latest == nil || job.Updated.After(latest.Updated) {
 				latest = job

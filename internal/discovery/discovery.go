@@ -113,11 +113,7 @@ func (p *Prober) ScanAndPrune(ctx context.Context) int {
 	if len(p.targets()) == 0 {
 		return 0
 	}
-	started := time.Now().UTC()
 	count := p.Scan(ctx)
-	if p.Registry != nil {
-		p.Registry.PruneUnseen(started)
-	}
 	p.prune()
 	return count
 }
@@ -215,6 +211,20 @@ func enumerate(prefix netip.Prefix, add func(netip.Addr) bool) {
 	}
 }
 
+func virtualDiscoveryInterface(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	prefixes := []string{
+		"docker", "br-", "veth", "virbr", "podman", "cni", "flannel",
+		"kube", "calico", "tailscale", "tun", "tap",
+	}
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func PrimaryPrefixes() []netip.Prefix {
 	return PrimaryPrefixesExcluding(nil)
 }
@@ -233,7 +243,7 @@ func PrimaryPrefixesExcluding(excluded []string) []netip.Prefix {
 	}
 	result := make([]netip.Prefix, 0, 4)
 	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || skip[iface.Name] {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || skip[iface.Name] || virtualDiscoveryInterface(iface.Name) {
 			continue
 		}
 		addresses, err := iface.Addrs()

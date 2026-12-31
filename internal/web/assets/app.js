@@ -390,7 +390,7 @@
           "</td><td>" +
           esc(device.kind || "-") +
           "</td><td>" +
-          (device.managed ? badge("managed", "success") : badge("unmanaged", "muted")) +
+          (device.manager ? badge("manager", "accent") : device.managed ? badge("managed", "success") : badge("unmanaged", "muted")) +
           "</td><td>" +
           (device.online ? badge("online", "success") : badge("offline", "muted")) +
           "</td><td>" +
@@ -441,7 +441,7 @@
         ["VPN address", '<span class="mono">' + esc(device.vpnAddress || "-") + "</span>"],
         ["Server-discovered", device.serverDiscovered ? "yes" : "no"],
         ["Kind", esc(device.kind || "-")],
-        ["State", device.managed ? "managed" : "unmanaged"],
+        ["State", device.manager ? "manager" : device.managed ? "managed" : "unmanaged"],
         ["Registered", device.registered ? "yes" : "no"],
         ["Online", device.online ? "yes" : "no"],
         ["Last seen", esc(formatDate(device.lastSeen))],

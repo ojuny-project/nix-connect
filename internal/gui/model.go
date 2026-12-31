@@ -217,7 +217,7 @@ func (m *Model) ActiveJobs() (int, *jobs.Job) {
 func (m *Model) Signature() string {
 	var builder strings.Builder
 	for _, device := range m.Devices {
-		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%s:%t:%t:%t:%s:%t:%d:%s:%t:%s:%s:%t;", device.ID, device.Hostname, device.Model, device.Address, device.Kind, device.Managed, device.Online, device.Registered, device.Job, device.WebGUI, device.WebGUIPort, device.AddressSource, device.ServerDiscovered, device.LocalAddress, device.VPNAddress, device.Fallback)
+		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%s:%t:%t:%t:%t:%s:%t:%d:%s:%t:%s:%s:%t;", device.ID, device.Hostname, device.Model, device.Address, device.Kind, device.Managed, device.Manager, device.Online, device.Registered, device.Job, device.WebGUI, device.WebGUIPort, device.AddressSource, device.ServerDiscovered, device.LocalAddress, device.VPNAddress, device.Fallback)
 	}
 	for _, job := range m.Jobs {
 		fmt.Fprintf(&builder, "j:%s:%s:%s:%s:%d;", job.ID, job.Kind, job.State, job.Phase, job.Updated.UnixNano())
@@ -337,6 +337,8 @@ func deviceState(device httpapi.Device) string {
 	switch {
 	case device.Self:
 		return "self"
+	case device.Manager:
+		return "manager"
 	case device.Managed:
 		return "managed"
 	default:
@@ -401,12 +403,7 @@ func formatTimestamp(value time.Time) string {
 }
 
 func jobTerminal(state jobs.State) bool {
-	switch state {
-	case jobs.StateSucceeded, jobs.StateFailed, jobs.StateCancelled, jobs.StateRolledBack:
-		return true
-	default:
-		return false
-	}
+	return jobs.Terminal(state)
 }
 
 func jobStateClass(state jobs.State) string {

@@ -68,6 +68,7 @@ func TestProberFindsSignedPeer(t *testing.T) {
 		Workers:  1,
 		SelfID:   "someone-else",
 		Registry: peers,
+		TTL:      time.Minute,
 	}
 	if found := prober.ScanAndPrune(context.Background()); found != 1 {
 		t.Fatalf("expected one peer, got %d", found)
@@ -131,6 +132,36 @@ func TestScanSkipsWhenGateIsClosed(t *testing.T) {
 	}
 	if peers.Count() != 0 {
 		t.Fatal("registry changed while the gate was closed")
+	}
+}
+
+func TestScanAndPruneKeepsFreshPeersThatMissedTheScan(t *testing.T) {
+	peers := registry.New()
+	peers.UpsertAt(info.Payload{ID: "fresh"}, "10.0.0.2", time.Now())
+	prober := &Prober{
+		Ranges:   []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")},
+		Port:     1,
+		Timeout:  10 * time.Millisecond,
+		Workers:  1,
+		Registry: peers,
+		TTL:      time.Minute,
+	}
+	prober.ScanAndPrune(context.Background())
+	if _, ok := peers.Get("fresh"); !ok {
+		t.Fatal("fresh peer was dropped after one missed scan")
+	}
+}
+
+func TestVirtualDiscoveryInterfaceIsSkipped(t *testing.T) {
+	for _, name := range []string{"docker0", "br-1234", "veth12", "virbr0", "tailscale0"} {
+		if !virtualDiscoveryInterface(name) {
+			t.Fatalf("virtual interface %q was not skipped", name)
+		}
+	}
+	for _, name := range []string{"eth0", "enp4s0", "wlan0"} {
+		if virtualDiscoveryInterface(name) {
+			t.Fatalf("physical interface %q was skipped", name)
+		}
 	}
 }
 

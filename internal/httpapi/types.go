@@ -50,6 +50,7 @@ type Device struct {
 	Remote           bool      `json:"remote,omitempty"`
 	Registered       bool      `json:"registered"`
 	Managed          bool      `json:"managed"`
+	Manager          bool      `json:"manager,omitempty"`
 	Self             bool      `json:"self"`
 	Online           bool      `json:"online"`
 	LastSeen         time.Time `json:"lastSeen,omitempty"`
