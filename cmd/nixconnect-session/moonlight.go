@@ -227,32 +227,54 @@ func focusMoonlightWindow(ctx context.Context, xdotool, xprop string) func() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if xdotool == "" && xprop == "" {
+		if xdotool == "" {
 			return
 		}
-		window := waitForMoonlightWindow(ctx, stop, xdotool)
-		if window == "" {
-			return
-		}
-		focus := newMoonlightFocus(ctx, xdotool, xprop, window)
-		focus.apply(ctx)
+		var focus *moonlightFocus
 		defer func() {
+			if focus == nil {
+				return
+			}
 			restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			focus.restore(restoreCtx)
 		}()
-		settle := time.NewTicker(500 * time.Millisecond)
+		settle := time.NewTicker(250 * time.Millisecond)
 		defer settle.Stop()
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
+		findDeadline := time.Now().Add(20 * time.Second)
+		var settleUntil time.Time
+		for {
 			select {
 			case <-stop:
 				return
 			case <-ctx.Done():
 				return
 			case <-settle.C:
-				focus.apply(ctx)
 			}
+			window := findMoonlightWindow(ctx, xdotool)
+			if window != "" {
+				if focus == nil || focus.window != window {
+					if focus != nil {
+						restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+						focus.restore(restoreCtx)
+						cancel()
+					}
+					focus = newMoonlightFocus(ctx, xdotool, xprop, window)
+				}
+				focus.apply(ctx)
+				if settleUntil.IsZero() {
+					settleUntil = time.Now().Add(5 * time.Second)
+				}
+			}
+			if !settleUntil.IsZero() && time.Now().After(settleUntil) {
+				break
+			}
+			if time.Now().After(findDeadline) {
+				break
+			}
+		}
+		if focus == nil {
+			return
 		}
 		select {
 		case <-stop:
@@ -279,35 +301,10 @@ func commandPath(value string) string {
 	return path
 }
 
-func waitForMoonlightWindow(ctx context.Context, stop <-chan struct{}, xdotool string) string {
-	if xdotool == "" {
-		return ""
-	}
-	deadline := time.Now().Add(20 * time.Second)
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if window := findMoonlightWindow(ctx, xdotool); window != "" {
-			return window
-		}
-		if time.Now().After(deadline) {
-			return ""
-		}
-		select {
-		case <-ctx.Done():
-			return ""
-		case <-stop:
-			return ""
-		case <-ticker.C:
-		}
-	}
-}
-
 func findMoonlightWindow(ctx context.Context, xdotool string) string {
 	for _, matcher := range [][]string{
-		{"search", "--onlyvisible", "--class", "moonlight"},
-		{"search", "--onlyvisible", "--class", "Moonlight"},
-		{"search", "--onlyvisible", "--name", "Moonlight"},
+		{"search", "--onlyvisible", "--class", "moonlight_stream"},
+		{"search", "--onlyvisible", "--class", "com.moonlight_stream.Moonlight"},
 	} {
 		searchCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		output, err := exec.CommandContext(searchCtx, xdotool, matcher...).Output()
