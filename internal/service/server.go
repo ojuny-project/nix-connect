@@ -724,6 +724,8 @@ func (s *Service) rememberManagerDevice(id string, payload info.Payload, localAd
 		record.ControlPort = payload.ControlPort
 		record.WebGUI = payload.WebGUI
 		record.WebGUIPort = payload.WebGUIPort
+		record.ServerWeb = payload.ServerWeb
+		record.ServerWebPort = payload.ServerWebPort
 		record.Registered = payload.Registered
 		record.Capabilities = append([]string(nil), payload.Capabilities...)
 		record.Job = payload.Job

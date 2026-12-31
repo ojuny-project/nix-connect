@@ -169,20 +169,23 @@ func (s *Service) vpnDevicePeers(ctx context.Context) map[string]vpn.Peer {
 func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 	s.pruneDiscovery()
 	result := []httpapi.Device{{
-		ID:         s.Store.Identity.Fingerprint(),
-		ShortID:    s.Store.Identity.ShortID(),
-		Hostname:   s.hostname(),
-		Model:      s.model(),
-		Address:    "127.0.0.1",
-		Kind:       s.Store.Config.Kind,
-		SSHPort:    s.Store.Config.SSHPort,
-		WebGUI:     s.Store.Config.WebGUI,
-		WebGUIPort: s.Store.Config.WebGUIPort,
-		Remote:     s.Store.Config.Remote.Enable,
-		Registered: s.Store.Registration.Registered(),
-		Managed:    true,
-		Self:       true,
-		Online:     true,
+		ID:            s.Store.Identity.Fingerprint(),
+		ShortID:       s.Store.Identity.ShortID(),
+		Hostname:      s.hostname(),
+		Model:         s.model(),
+		Address:       "127.0.0.1",
+		Kind:          s.Store.Config.Kind,
+		SSHPort:       s.Store.Config.SSHPort,
+		WebGUI:        s.Store.Config.WebGUI,
+		WebGUIPort:    s.Store.Config.WebGUIPort,
+		Server:        s.Store.Config.Server.Enable,
+		ServerWeb:     s.Store.Config.ServerWeb,
+		ServerWebPort: s.Store.Config.ServerWebPort,
+		Remote:        s.Store.Config.Remote.Enable,
+		Registered:    s.Store.Registration.Registered(),
+		Managed:       true,
+		Self:          true,
+		Online:        true,
 	}}
 	seen := map[string]bool{s.Store.Identity.Fingerprint(): true}
 	localPeers := make(map[string]registry.Peer)
@@ -198,23 +201,26 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 		peer := localPeers[id]
 		seen[id] = true
 		device := httpapi.Device{
-			ID:           peer.Payload.ID,
-			ShortID:      shortID(peer.Payload.ID),
-			Hostname:     peer.Payload.Hostname,
-			Model:        peer.Payload.Model,
-			Address:      peer.Address,
-			Kind:         peer.Payload.Kind,
-			Job:          peer.Payload.Job,
-			SSHPort:      peer.Payload.SSHPort,
-			WebGUI:       peer.Payload.WebGUI,
-			WebGUIPort:   peer.Payload.WebGUIPort,
-			Remote:       hasCapability(peer.Payload.Capabilities, "remote"),
-			Registered:   peer.Payload.Registered,
-			Managed:      s.Store.Trust.HasTarget(peer.Payload.ID),
-			Manager:      s.Store.IsManagerDevice(peer.Payload.ID),
-			Online:       true,
-			LastSeen:     peer.LastSeen,
-			LocalAddress: peer.Address,
+			ID:            peer.Payload.ID,
+			ShortID:       shortID(peer.Payload.ID),
+			Hostname:      peer.Payload.Hostname,
+			Model:         peer.Payload.Model,
+			Address:       peer.Address,
+			Kind:          peer.Payload.Kind,
+			Job:           peer.Payload.Job,
+			SSHPort:       peer.Payload.SSHPort,
+			WebGUI:        peer.Payload.WebGUI,
+			WebGUIPort:    peer.Payload.WebGUIPort,
+			Server:        hasCapability(peer.Payload.Capabilities, "server"),
+			ServerWeb:     peer.Payload.ServerWeb,
+			ServerWebPort: peer.Payload.ServerWebPort,
+			Remote:        hasCapability(peer.Payload.Capabilities, "remote"),
+			Registered:    peer.Payload.Registered,
+			Managed:       s.Store.Trust.HasTarget(peer.Payload.ID),
+			Manager:       s.Store.IsManagerDevice(peer.Payload.ID),
+			Online:        true,
+			LastSeen:      peer.LastSeen,
+			LocalAddress:  peer.Address,
 		}
 		if resolved, ok := s.resolveEndpoint(id); ok {
 			device.Address = resolved.Address
@@ -244,6 +250,9 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 				SSHPort:          observation.Payload.SSHPort,
 				WebGUI:           observation.Payload.WebGUI,
 				WebGUIPort:       observation.Payload.WebGUIPort,
+				Server:           hasCapability(observation.Payload.Capabilities, "server"),
+				ServerWeb:        observation.Payload.ServerWeb,
+				ServerWebPort:    observation.Payload.ServerWebPort,
 				Remote:           hasCapability(observation.Payload.Capabilities, "remote"),
 				Registered:       observation.Payload.Registered,
 				Managed:          s.Store.Trust.HasTarget(id),
@@ -309,6 +318,9 @@ func (s *Service) Devices(ctx context.Context) []httpapi.Device {
 			SSHPort:          record.SSHPort,
 			WebGUI:           record.WebGUI,
 			WebGUIPort:       record.WebGUIPort,
+			Server:           hasCapability(record.Capabilities, "server"),
+			ServerWeb:        record.ServerWeb,
+			ServerWebPort:    record.ServerWebPort,
 			Remote:           hasCapability(record.Capabilities, "remote"),
 			Registered:       record.Registered,
 			Managed:          s.Store.Trust.HasTarget(record.Fingerprint),
@@ -1622,7 +1634,7 @@ func (s *Service) registrationBranch(ctx context.Context, record registration.Re
 		return record.Branch
 	}
 	if path, ok := localRepositoryPath(record.Repository); ok {
-		if output, err := s.runner().Run(ctx, "", nil, "git", "-C", path, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
+		if output, err := s.gitRunner(path).Run(ctx, "", nil, "git", "-C", path, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
 			branch := strings.TrimSpace(output)
 			if branch != "" && branch != "HEAD" {
 				return branch

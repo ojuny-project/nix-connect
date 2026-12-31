@@ -616,6 +616,19 @@ func (a *App) refreshStatus() {
 			})
 			topActions.Append(open)
 		}
+		if url, ok := serverWebURL(device); ok {
+			open := gtk.NewButtonWithLabel("Open server")
+			open.SetTooltipText("Open " + url + " in your web browser")
+			open.SetHAlign(gtk.AlignStart)
+			open.ConnectClicked(func() {
+				if err := openBrowser(url); err != nil {
+					a.setError(err)
+					return
+				}
+				a.setMessage("opened " + url)
+			})
+			topActions.Append(open)
+		}
 		a.statusBox.Append(topActions)
 
 		section(a.statusBox, "Selected device")
@@ -644,6 +657,9 @@ func (a *App) refreshStatus() {
 		}
 		if url, ok := webGUIURL(device); ok {
 			field(a.statusBox, "nix-web-gui", url, "nc-mono")
+		}
+		if url, ok := serverWebURL(device); ok {
+			field(a.statusBox, "nix-connect server", url, "nc-mono")
 		}
 		section(a.statusBox, "Device jobs")
 		count, active, latest := a.deviceJobs(device)

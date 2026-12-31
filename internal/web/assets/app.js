@@ -464,6 +464,13 @@
           attr(device.webGuiPort) +
           '" target="_blank" rel="noreferrer">Web GUI</a>'
         : "") +
+      (device.serverWeb && device.serverWebPort > 0 && device.address
+        ? '<a class="button ghost" href="http://' +
+          attr(device.address) +
+          ":" +
+          attr(device.serverWebPort) +
+          '" target="_blank" rel="noreferrer">Open server</a>'
+        : "") +
       "</div>";
     const actionsCard = card(
       "Selected device actions",

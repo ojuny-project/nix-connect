@@ -214,7 +214,7 @@ func (s *Service) compareLocalFlake(ctx context.Context, localPath, localHead, r
 
 func (s *Service) runStatusGit(ctx context.Context, directory string, args ...string) (string, error) {
 	command := append([]string{"-c", "safe.directory=*"}, args...)
-	output, err := s.runner().Run(ctx, directory, nil, "git", command...)
+	output, err := s.gitRunner(directory).Run(ctx, directory, nil, "git", command...)
 	if err == nil {
 		return output, nil
 	}

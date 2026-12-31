@@ -59,6 +59,9 @@ func (s *Service) localUpdateSource(ctx context.Context, jobID, repository, bran
 	if path == "" {
 		return "", nil
 	}
+	if err := s.repairGitOwnership(path); err != nil {
+		return "", fmt.Errorf("service: fix local flake ownership: %w", err)
+	}
 	info, err := s.readLocalFlake(ctx, path)
 	if err != nil {
 		return "", nil

@@ -217,7 +217,7 @@ func (m *Model) ActiveJobs() (int, *jobs.Job) {
 func (m *Model) Signature() string {
 	var builder strings.Builder
 	for _, device := range m.Devices {
-		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%s:%t:%t:%t:%t:%s:%t:%d:%s:%t:%s:%s:%t;", device.ID, device.Hostname, device.Model, device.Address, device.Kind, device.Managed, device.Manager, device.Online, device.Registered, device.Job, device.WebGUI, device.WebGUIPort, device.AddressSource, device.ServerDiscovered, device.LocalAddress, device.VPNAddress, device.Fallback)
+		fmt.Fprintf(&builder, "d:%s:%s:%s:%s:%s:%t:%t:%t:%t:%s:%t:%d:%t:%t:%d:%s:%t:%s:%s:%t;", device.ID, device.Hostname, device.Model, device.Address, device.Kind, device.Managed, device.Manager, device.Online, device.Registered, device.Job, device.WebGUI, device.WebGUIPort, device.Server, device.ServerWeb, device.ServerWebPort, device.AddressSource, device.ServerDiscovered, device.LocalAddress, device.VPNAddress, device.Fallback)
 	}
 	for _, job := range m.Jobs {
 		fmt.Fprintf(&builder, "j:%s:%s:%s:%s:%d;", job.ID, job.Kind, job.State, job.Phase, job.Updated.UnixNano())
@@ -306,6 +306,13 @@ func webGUIURL(device httpapi.Device) (string, bool) {
 		return "", false
 	}
 	return "http://" + net.JoinHostPort(device.Address, strconv.Itoa(device.WebGUIPort)), true
+}
+
+func serverWebURL(device httpapi.Device) (string, bool) {
+	if !device.ServerWeb || device.Address == "" || device.ServerWebPort <= 0 {
+		return "", false
+	}
+	return "http://" + net.JoinHostPort(device.Address, strconv.Itoa(device.ServerWebPort)), true
 }
 
 func isoOutputPath(value string) (string, error) {

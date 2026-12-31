@@ -175,6 +175,31 @@ func TestRegistrationDefaults(t *testing.T) {
 	}
 }
 
+func TestServerWebURL(t *testing.T) {
+	url, ok := serverWebURL(httpapi.Device{Address: "10.0.0.5", ServerWeb: true, ServerWebPort: 8790})
+	if !ok || url != "http://10.0.0.5:8790" {
+		t.Fatalf("unexpected server URL %q %t", url, ok)
+	}
+	ipv6, ok := serverWebURL(httpapi.Device{Address: "fd00::5", ServerWeb: true, ServerWebPort: 8790})
+	if !ok || ipv6 != "http://[fd00::5]:8790" {
+		t.Fatalf("unexpected IPv6 server URL %q %t", ipv6, ok)
+	}
+	for _, device := range []httpapi.Device{
+		{Address: "10.0.0.5"},
+		{Address: "10.0.0.5", ServerWeb: true},
+		{ServerWeb: true, ServerWebPort: 8790},
+	} {
+		if url, ok := serverWebURL(device); ok {
+			t.Fatalf("disabled server web produced URL %q for %+v", url, device)
+		}
+	}
+	first := (&Model{Devices: []httpapi.Device{{ID: "device", Address: "10.0.0.5"}}}).Signature()
+	second := (&Model{Devices: []httpapi.Device{{ID: "device", Address: "10.0.0.5", ServerWeb: true, ServerWebPort: 8790}}}).Signature()
+	if first == second {
+		t.Fatal("dashboard signature does not track server web detection")
+	}
+}
+
 func TestWebGUIURL(t *testing.T) {
 	url, ok := webGUIURL(httpapi.Device{Address: "10.0.0.5", WebGUI: true, WebGUIPort: 9123})
 	if !ok || url != "http://10.0.0.5:9123" {

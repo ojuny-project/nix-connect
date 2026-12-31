@@ -100,6 +100,30 @@ func TestDiscoverParsesSessionsAndDisplay(t *testing.T) {
 	}
 }
 
+func TestDiscoverPrefersLocalGraphicalSessionOverRemoteSession(t *testing.T) {
+	run := func(_ context.Context, name string, args ...string) (string, error) {
+		if name == "loginctl" && len(args) > 0 && args[0] == "list-sessions" {
+			return "1 1000 user seat0 1709 user tty1 no -\n15 1000 user - 153672 user - no -\n2 1000 user - 1737 manager - no -\n", nil
+		}
+		if name == "loginctl" && len(args) > 0 && args[0] == "show-session" {
+			switch args[1] {
+			case "1":
+				return "Type=wayland\nClass=user\nActive=yes\nState=active\nDisplay=\nTTY=tty1\nRemote=no\nName=user\nUser=1000\nLeader=1709\n", nil
+			case "15":
+				return "Type=tty\nClass=user\nActive=yes\nState=active\nDisplay=\nTTY=\nRemote=yes\nName=user\nUser=1000\nLeader=153672\n", nil
+			}
+		}
+		return "", nil
+	}
+	discovery, err := Discover(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discovery.SessionID != "1" || discovery.Account != "user" || discovery.SessionType != "wayland" || !discovery.Graphical {
+		t.Fatalf("wrong session selected: %+v", discovery)
+	}
+}
+
 // INVENTORY: remote.1.5
 func TestDiscoverUsesActiveSession(t *testing.T) {
 	run := func(_ context.Context, name string, args ...string) (string, error) {

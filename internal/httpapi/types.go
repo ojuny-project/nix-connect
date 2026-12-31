@@ -47,6 +47,9 @@ type Device struct {
 	SSHPort          int       `json:"sshPort,omitempty"`
 	WebGUI           bool      `json:"webGui,omitempty"`
 	WebGUIPort       int       `json:"webGuiPort,omitempty"`
+	Server           bool      `json:"server,omitempty"`
+	ServerWeb        bool      `json:"serverWeb,omitempty"`
+	ServerWebPort    int       `json:"serverWebPort,omitempty"`
 	Remote           bool      `json:"remote,omitempty"`
 	Registered       bool      `json:"registered"`
 	Managed          bool      `json:"managed"`

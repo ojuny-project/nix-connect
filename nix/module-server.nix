@@ -8,6 +8,8 @@ let
   ) cfg.vpn.extraTraffic;
   extraTCPPorts = map (entry: entry.port) (lib.filter (entry: entry.protocol == "tcp") cfg.vpn.extraTraffic);
   extraUDPPorts = map (entry: entry.port) (lib.filter (entry: entry.protocol == "udp") cfg.vpn.extraTraffic);
+  webPort = lib.toInt (lib.last (lib.splitString ":" cfg.web.listen));
+  webEnabled = cfg.web.enable && webPort > 0;
 
   # Follow the host Stylix base16 palette when it is enabled. The embedded Nord
   # palette in nixconnect-web is used when no theme file is present.
@@ -211,6 +213,7 @@ in
             cfg.vpn.serverAddress
           ]
           ++ extraTrafficArgs
+          ++ lib.optionals webEnabled [ "--extra-traffic" "tcp:${toString webPort}" ]
         );
         Restart = "on-failure";
         StateDirectory = "nix-connect-server/vpn";
@@ -256,6 +259,7 @@ in
             48010
           ]
           ++ extraTCPPorts
+          ++ lib.optional webEnabled webPort
         );
         allowedUDPPorts = lib.unique (
           [

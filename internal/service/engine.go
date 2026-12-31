@@ -148,12 +148,16 @@ func (s *Service) runLiveDeploy(ctx context.Context, jobID string, request httpa
 		return err
 	}
 	if targetURL != request.Repository {
-		home := filepath.Join(root, "home", account, targetClonePath(request.ClonePath))
-		if err := deploy.StageTree(filepath.Join(jobDirectory, "source"), home); err != nil {
+		home := filepath.Join(root, "home", account)
+		checkout := filepath.Join(home, targetClonePath(request.ClonePath))
+		if err := deploy.StageTree(filepath.Join(jobDirectory, "source"), checkout); err != nil {
 			return err
 		}
-		if err := s.applyTargetGit(ctx, home, request.Repository, request.Branch, request.TargetRepository, request.TargetBranch); err != nil {
+		if err := s.applyTargetGit(ctx, checkout, request.Repository, request.Branch, request.TargetRepository, request.TargetBranch); err != nil {
 			return err
+		}
+		if output, err := s.runner().Run(ctx, "", nil, "chown", "-R", "1000:100", home); err != nil {
+			return fmt.Errorf("service: fix home ownership: %w: %s", err, output)
 		}
 	}
 	if _, err := s.JobManager.SetPhase(jobID, "staging"); err != nil {
@@ -338,11 +342,14 @@ func (s *Service) RunPublish(ctx context.Context, jobID string, request httpapi.
 	if _, err := os.Stat(filepath.Join(directory, ".git")); err != nil {
 		return fmt.Errorf("service: publish checkout: %w", err)
 	}
+	if err := s.repairGitOwnership(directory); err != nil {
+		return fmt.Errorf("service: fix publish checkout ownership: %w", err)
+	}
 	branch := request.Branch
 	if branch == "" {
 		branch = s.registrationBranch(ctx, record)
 	}
-	preparer := &ojuny.Preparer{Runner: s.runner(), Git: "git"}
+	preparer := &ojuny.Preparer{Runner: s.gitRunner(directory), Git: "git"}
 	if err := preparer.Publish(ctx, directory, request.RemoteURL, branch); err != nil {
 		return err
 	}
@@ -367,6 +374,9 @@ func (s *Service) RunPush(ctx context.Context, jobID string) error {
 	path := s.localFlakePath(record)
 	if path == "" {
 		return errors.New("service: local flake path is unknown")
+	}
+	if err := s.repairGitOwnership(path); err != nil {
+		return fmt.Errorf("service: fix local flake ownership: %w", err)
 	}
 	info, err := s.readLocalFlake(ctx, path)
 	if err != nil {
@@ -429,6 +439,11 @@ func (s *Service) runInstalled(ctx context.Context, jobID, repository, branch, h
 	closure, err := s.buildPath(ctx, jobDirectory, "nixosConfigurations."+host+".config.system.build.toplevel")
 	if err != nil {
 		return err
+	}
+	if localSource != "" {
+		if err := s.repairGitOwnership(localSource); err != nil {
+			return fmt.Errorf("service: fix local flake ownership: %w", err)
+		}
 	}
 	if _, err := s.JobManager.Update(jobID, func(job *jobs.Job) {
 		job.Revision = closure

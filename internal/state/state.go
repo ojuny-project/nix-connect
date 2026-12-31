@@ -101,21 +101,23 @@ type ServerAssociation struct {
 
 // ManagerDevice is a remembered device that authenticated as a server manager.
 type ManagerDevice struct {
-	Fingerprint  string    `json:"fingerprint"`
-	Hostname     string    `json:"hostname,omitempty"`
-	Model        string    `json:"model,omitempty"`
-	Kind         string    `json:"kind,omitempty"`
-	Address      string    `json:"address,omitempty"`
-	LocalAddress string    `json:"localAddress,omitempty"`
-	VPNAddress   string    `json:"vpnAddress,omitempty"`
-	SSHPort      int       `json:"sshPort,omitempty"`
-	ControlPort  int       `json:"controlPort,omitempty"`
-	WebGUI       bool      `json:"webGui,omitempty"`
-	WebGUIPort   int       `json:"webGuiPort,omitempty"`
-	Registered   bool      `json:"registered,omitempty"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	Job          string    `json:"job,omitempty"`
-	LastSeen     time.Time `json:"lastSeen,omitempty"`
+	Fingerprint   string    `json:"fingerprint"`
+	Hostname      string    `json:"hostname,omitempty"`
+	Model         string    `json:"model,omitempty"`
+	Kind          string    `json:"kind,omitempty"`
+	Address       string    `json:"address,omitempty"`
+	LocalAddress  string    `json:"localAddress,omitempty"`
+	VPNAddress    string    `json:"vpnAddress,omitempty"`
+	SSHPort       int       `json:"sshPort,omitempty"`
+	ControlPort   int       `json:"controlPort,omitempty"`
+	WebGUI        bool      `json:"webGui,omitempty"`
+	WebGUIPort    int       `json:"webGuiPort,omitempty"`
+	ServerWeb     bool      `json:"serverWeb,omitempty"`
+	ServerWebPort int       `json:"serverWebPort,omitempty"`
+	Registered    bool      `json:"registered,omitempty"`
+	Capabilities  []string  `json:"capabilities,omitempty"`
+	Job           string    `json:"job,omitempty"`
+	LastSeen      time.Time `json:"lastSeen,omitempty"`
 }
 
 type Config struct {
@@ -131,6 +133,8 @@ type Config struct {
 	SSHPort            int                 `json:"sshPort"`
 	WebGUI             bool                `json:"webGui"`
 	WebGUIPort         int                 `json:"webGuiPort"`
+	ServerWeb          bool                `json:"serverWeb"`
+	ServerWebPort      int                 `json:"serverWebPort"`
 	AuthorizedKeysFile string              `json:"authorizedKeysFile,omitempty"`
 	ISOSource          string              `json:"isoSource,omitempty"`
 	MagicRollback      MagicRollbackConfig `json:"magicRollback"`

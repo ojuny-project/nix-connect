@@ -332,7 +332,7 @@ func configKeys(t *testing.T, value any) map[string]json.RawMessage {
 // INVENTORY: state.5.1
 func TestConfigSchemaKeys(t *testing.T) {
 	fields := configKeys(t, DefaultConfig())
-	for _, key := range []string{"kind", "infoPort", "controlPort", "discovery", "trustedNetworks", "publicIpUrl", "pamService", "account", "sshUser", "sshPort", "webGui", "webGuiPort", "magicRollback"} {
+	for _, key := range []string{"kind", "infoPort", "controlPort", "discovery", "trustedNetworks", "publicIpUrl", "pamService", "account", "sshUser", "sshPort", "webGui", "webGuiPort", "serverWeb", "serverWebPort", "magicRollback"} {
 		if _, ok := fields[key]; !ok {
 			t.Fatalf("missing key %q", key)
 		}

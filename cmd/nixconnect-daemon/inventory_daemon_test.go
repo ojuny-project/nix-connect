@@ -411,6 +411,18 @@ func TestWebGUIFlags(t *testing.T) {
 	}
 }
 
+func TestServerWebFlags(t *testing.T) {
+	process := startDaemon(t, "--server-web=true", "--server-web-port", "8790")
+	config := process.config(t)
+	if config["serverWeb"] != true || config["serverWebPort"].(float64) != 8790 {
+		t.Fatalf("unexpected server web config %v", config)
+	}
+	text := process.info(t)
+	if !strings.Contains(text, "server-web=1") || !strings.Contains(text, "server-web-port=8790") {
+		t.Fatalf("info does not advertise the server web UI: %s", text)
+	}
+}
+
 // INVENTORY: daemon.18.1
 // INVENTORY: daemon.18.2
 // INVENTORY: daemon.18.3

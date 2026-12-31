@@ -64,7 +64,14 @@ let
 
   serverConfig = if cfg ? server then cfg.server else { };
   serverVPN = serverConfig.vpn or { };
+  serverWeb = if serverConfig ? web then serverConfig.web else { };
   serverMode = serverConfig.enable or false;
+  serverWebPort =
+    let
+      listen = serverWeb.listen or "127.0.0.1:8788";
+      parts = lib.splitString ":" listen;
+    in
+    lib.toInt (lib.last parts);
   vpnInterface =
     if serverMode then serverVPN.interface or "nixconnect0" else cfg.serverClient.vpnInterface;
   serverFlags =
@@ -74,6 +81,8 @@ let
         "--vpn-socket" (serverConfig.socket or "/run/nix-connect/vpn.sock")
         "--vpn-interface" vpnInterface
         "--server-directory-port" (toString (serverConfig.directoryPort or 5062))
+        "--server-web=${lib.boolToString (serverWeb.enable or false)}"
+        "--server-web-port" (toString serverWebPort)
       ]
       ++ lib.concatMap (
         entry: [ "--vpn-extra-traffic" "${entry.protocol}:${toString entry.port}" ]
@@ -441,6 +450,30 @@ in
 
     networking.firewall = lib.mkIf cfg.openFirewall {
       allowedTCPPorts = [ cfg.infoPort cfg.controlPort cfg.sshPort ];
+    };
+
+    # Allow the nix-connect traffic allowlist on the client VPN interface even
+    # when the host firewall opens the LAN ports only on a specific interface.
+    networking.firewall = lib.mkIf (!serverMode && cfg.serverClient.enable) {
+      interfaces.${vpnInterface} = {
+        allowedTCPPorts = lib.unique [
+          cfg.infoPort
+          cfg.controlPort
+          cfg.sshPort
+          # Remote control and Moonlight/Sunshine ports declared by internal/remote.
+          47984
+          47989
+          47990
+          48010
+        ];
+        allowedUDPPorts = [
+          47998
+          47999
+          48000
+          48002
+          48010
+        ];
+      };
     };
 
     security.pam.services.${cfg.pamService} = { };

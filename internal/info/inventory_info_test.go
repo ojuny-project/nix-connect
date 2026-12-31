@@ -23,23 +23,25 @@ func keyPair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 
 func fullPayload(public ed25519.PublicKey) Payload {
 	return Payload{
-		ID:           identity.Fingerprint(public),
-		Version:      Version,
-		Hostname:     "target",
-		Model:        "model",
-		Account:      "nixos",
-		Kind:         "installed",
-		Addresses:    []string{"10.0.0.1", "10.0.0.2"},
-		SSHPort:      22,
-		ControlPort:  5061,
-		WebGUI:       true,
-		WebGUIPort:   8787,
-		Registered:   true,
-		Capabilities: []string{"ssh", "deploy"},
-		Job:          "installing",
-		Daemon:       "0.1.0",
-		Timestamp:    1700000000,
-		PublicKey:    public,
+		ID:            identity.Fingerprint(public),
+		Version:       Version,
+		Hostname:      "target",
+		Model:         "model",
+		Account:       "nixos",
+		Kind:          "installed",
+		Addresses:     []string{"10.0.0.1", "10.0.0.2"},
+		SSHPort:       22,
+		ControlPort:   5061,
+		WebGUI:        true,
+		WebGUIPort:    8787,
+		Registered:    true,
+		ServerWeb:     true,
+		ServerWebPort: 8790,
+		Capabilities:  []string{"ssh", "deploy"},
+		Job:           "installing",
+		Daemon:        "0.1.0",
+		Timestamp:     1700000000,
+		PublicKey:     public,
 	}
 }
 
@@ -87,7 +89,7 @@ func TestEncodedFieldOrder(t *testing.T) {
 	expected := []string{
 		"id=", "version=", "hostname=", "model=", "account=", "kind=", "addresses=",
 		"ssh-port=", "control-port=", "web-gui=", "web-gui-port=", "registered=",
-		"capabilities=", "job=", "daemon=", "timestamp=", "key=", "sig=",
+		"server-web=", "server-web-port=", "capabilities=", "job=", "daemon=", "timestamp=", "key=", "sig=",
 	}
 	if len(lines) != len(expected) {
 		t.Fatalf("unexpected line count %d: %q", len(lines), lines)
@@ -128,6 +130,9 @@ func TestPayloadFieldsRoundTrip(t *testing.T) {
 	}
 	if !decoded.WebGUI || decoded.WebGUIPort != 8787 {
 		t.Fatalf("web GUI fields changed: %+v", decoded)
+	}
+	if !decoded.ServerWeb || decoded.ServerWebPort != 8790 {
+		t.Fatalf("server web fields changed: %+v", decoded)
 	}
 }
 

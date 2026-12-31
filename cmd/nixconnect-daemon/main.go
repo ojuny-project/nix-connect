@@ -87,6 +87,8 @@ func run() error {
 		sshPort          = flag.Int("ssh-port", 0, "default SSH port")
 		webGUI           = flag.Bool("web-gui", false, "advertise an enabled nix-web-gui")
 		webGUIPort       = flag.Int("web-gui-port", 0, "nix-web-gui port")
+		serverWeb        = flag.Bool("server-web", false, "advertise an enabled nix-connect server web UI")
+		serverWebPort    = flag.Int("server-web-port", 0, "nix-connect server web UI port")
 		magicEnabled     = flag.Bool("magic-rollback", true, "enable magic rollback")
 		magicMode        = flag.String("magic-mode", "", "magic rollback mode: automatic or manual")
 		magicAuto        = flag.Int("magic-auto-timeout", 0, "automatic confirmation timeout")
@@ -151,6 +153,13 @@ func run() error {
 	config.WebGUI = *webGUI
 	if *webGUIPort > 0 {
 		config.WebGUIPort = *webGUIPort
+	}
+	config.ServerWeb = *serverWeb
+	if *serverWebPort > 0 {
+		config.ServerWebPort = *serverWebPort
+	}
+	if config.ServerWeb && config.ServerWebPort <= 0 {
+		config.ServerWebPort = 8788
 	}
 	config.MagicRollback.Enable = *magicEnabled
 	if *magicMode != "" {
@@ -273,6 +282,7 @@ func run() error {
 	core.PushFunc = core.RunPush
 	core.SyncAgent = agentServer.Sync
 	core.InitServerMode()
+	core.RepairLocalCheckoutOwnership()
 	for _, job := range jobManager.List() {
 		if job.State == jobs.StateActivating || job.State == jobs.StateAwaitingConfirmation || job.State == jobs.StateConfirming {
 			go func(job jobs.Job) {
@@ -404,23 +414,25 @@ func buildInfo(store *state.Store, manager *jobs.Manager, hostname, model, versi
 		}
 	}
 	return info.Payload{
-		ID:           store.Identity.Fingerprint(),
-		Version:      info.Version,
-		Hostname:     hostname,
-		Model:        model,
-		Account:      store.Config.Account,
-		Kind:         store.Config.Kind,
-		Addresses:    localAddresses(),
-		SSHPort:      store.Config.SSHPort,
-		ControlPort:  store.Config.ControlPort,
-		WebGUI:       store.Config.WebGUI,
-		WebGUIPort:   store.Config.WebGUIPort,
-		Registered:   store.Registration.Registered(),
-		Capabilities: capabilities,
-		Job:          jobState,
-		Daemon:       version,
-		Timestamp:    time.Now().Unix(),
-		PublicKey:    store.Identity.Public,
+		ID:            store.Identity.Fingerprint(),
+		Version:       info.Version,
+		Hostname:      hostname,
+		Model:         model,
+		Account:       store.Config.Account,
+		Kind:          store.Config.Kind,
+		Addresses:     localAddresses(),
+		SSHPort:       store.Config.SSHPort,
+		ControlPort:   store.Config.ControlPort,
+		WebGUI:        store.Config.WebGUI,
+		WebGUIPort:    store.Config.WebGUIPort,
+		ServerWeb:     store.Config.ServerWeb,
+		ServerWebPort: store.Config.ServerWebPort,
+		Registered:    store.Registration.Registered(),
+		Capabilities:  capabilities,
+		Job:           jobState,
+		Daemon:        version,
+		Timestamp:     time.Now().Unix(),
+		PublicKey:     store.Identity.Public,
 	}
 }
 

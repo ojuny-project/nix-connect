@@ -42,6 +42,37 @@ func ExecCommand(ctx context.Context, name string, args ...string) (string, erro
 	return strings.TrimSpace(string(output)), err
 }
 
+func userSessionIDs(output string) []string {
+	var result []string
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 8 || fields[5] != "user" {
+			continue
+		}
+		result = append(result, fields[0])
+	}
+	return result
+}
+
+func sessionScore(fields map[string]string) int {
+	sessionType := fields["Type"]
+	graphical := sessionType == "wayland" || sessionType == "x11"
+	remote := fields["Remote"] == "yes"
+	active := fields["Active"] == "yes" && fields["State"] != "closing"
+	switch {
+	case graphical && !remote && active:
+		return 4
+	case graphical && !remote:
+		return 3
+	case graphical:
+		return 2
+	case !remote && active:
+		return 1
+	default:
+		return 0
+	}
+}
+
 // Discover finds the active user session, the account that owns it, the
 // session environment variables and the presence of a lit display output.
 func Discover(ctx context.Context, run Command) (Discovery, error) {
@@ -53,28 +84,42 @@ func Discover(ctx context.Context, run Command) (Discovery, error) {
 	if err != nil {
 		return result, err
 	}
-	graphical, tty, fallback := parseSessions(output)
-	candidate := graphical
-	if candidate == "" {
-		candidate = tty
-	}
-	if candidate != "" {
-		properties, err := run(ctx, "loginctl", "show-session", candidate,
+	_, _, fallback := parseSessions(output)
+	selectedID := ""
+	var selected map[string]string
+	bestScore := -1
+	for _, id := range userSessionIDs(output) {
+		properties, err := run(ctx, "loginctl", "show-session", id,
 			"-p", "Type", "-p", "Class", "-p", "Active", "-p", "State", "-p", "Display",
 			"-p", "TTY", "-p", "Remote", "-p", "Name", "-p", "User", "-p", "Leader")
-		if err == nil {
-			fields := parseKeyValues(properties)
-			result.SessionID = candidate
-			result.Account = fields["Name"]
-			result.SessionType = fields["Type"]
-			result.Graphical = (fields["Type"] == "wayland" || fields["Type"] == "x11") && fields["Class"] == "user"
-			result.Display = fields["Display"]
-			result.UID, _ = strconv.Atoi(fields["User"])
-			if result.UID > 0 {
-				result.RuntimeDir = fmt.Sprintf("/run/user/%d", result.UID)
-				result.WaylandDisplay = findWaylandSocket(result.RuntimeDir)
-				scanProcEnvironment(result.UID, &result)
-			}
+		if err != nil {
+			continue
+		}
+		fields := parseKeyValues(properties)
+		if fields["Class"] != "user" {
+			continue
+		}
+		score := sessionScore(fields)
+		if score > bestScore {
+			bestScore = score
+			selectedID = id
+			selected = fields
+		}
+		if score == 4 {
+			break
+		}
+	}
+	if selected != nil {
+		result.SessionID = selectedID
+		result.Account = selected["Name"]
+		result.SessionType = selected["Type"]
+		result.Graphical = (selected["Type"] == "wayland" || selected["Type"] == "x11") && selected["Remote"] != "yes"
+		result.Display = selected["Display"]
+		result.UID, _ = strconv.Atoi(selected["User"])
+		if result.UID > 0 {
+			result.RuntimeDir = fmt.Sprintf("/run/user/%d", result.UID)
+			result.WaylandDisplay = findWaylandSocket(result.RuntimeDir)
+			scanProcEnvironment(result.UID, &result)
 		}
 	}
 	if result.Account == "" && fallback != "" {

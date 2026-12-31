@@ -16,23 +16,25 @@ import (
 const Version = "1"
 
 type Payload struct {
-	ID           string
-	Version      string
-	Hostname     string
-	Model        string
-	Account      string
-	Kind         string
-	Addresses    []string
-	SSHPort      int
-	ControlPort  int
-	WebGUI       bool
-	WebGUIPort   int
-	Registered   bool
-	Capabilities []string
-	Job          string
-	Daemon       string
-	Timestamp    int64
-	PublicKey    ed25519.PublicKey
+	ID            string
+	Version       string
+	Hostname      string
+	Model         string
+	Account       string
+	Kind          string
+	Addresses     []string
+	SSHPort       int
+	ControlPort   int
+	WebGUI        bool
+	WebGUIPort    int
+	Registered    bool
+	ServerWeb     bool
+	ServerWebPort int
+	Capabilities  []string
+	Job           string
+	Daemon        string
+	Timestamp     int64
+	PublicKey     ed25519.PublicKey
 }
 
 func (p Payload) Encode(private ed25519.PrivateKey) ([]byte, error) {
@@ -61,6 +63,8 @@ func (p Payload) Encode(private ed25519.PrivateKey) ([]byte, error) {
 		"web-gui=" + boolText(p.WebGUI),
 		"web-gui-port=" + strconv.Itoa(p.WebGUIPort),
 		"registered=" + boolText(p.Registered),
+		"server-web=" + boolText(p.ServerWeb),
+		"server-web-port=" + strconv.Itoa(p.ServerWebPort),
 		"capabilities=" + strings.Join(p.Capabilities, ","),
 		"job=" + p.Job,
 		"daemon=" + p.Daemon,
@@ -105,25 +109,28 @@ func Decode(data []byte) (Payload, error) {
 	port, _ := strconv.Atoi(fields["ssh-port"])
 	controlPort, _ := strconv.Atoi(fields["control-port"])
 	webGUIPort, _ := strconv.Atoi(fields["web-gui-port"])
+	serverWebPort, _ := strconv.Atoi(fields["server-web-port"])
 	timestamp, _ := strconv.ParseInt(fields["timestamp"], 10, 64)
 	payload := Payload{
-		ID:           fields["id"],
-		Version:      fields["version"],
-		Hostname:     fields["hostname"],
-		Model:        fields["model"],
-		Account:      fields["account"],
-		Kind:         fields["kind"],
-		Addresses:    splitList(fields["addresses"]),
-		SSHPort:      port,
-		ControlPort:  controlPort,
-		WebGUI:       fields["web-gui"] == "1",
-		WebGUIPort:   webGUIPort,
-		Registered:   fields["registered"] == "1",
-		Capabilities: splitList(fields["capabilities"]),
-		Job:          fields["job"],
-		Daemon:       fields["daemon"],
-		Timestamp:    timestamp,
-		PublicKey:    publicKey,
+		ID:            fields["id"],
+		Version:       fields["version"],
+		Hostname:      fields["hostname"],
+		Model:         fields["model"],
+		Account:       fields["account"],
+		Kind:          fields["kind"],
+		Addresses:     splitList(fields["addresses"]),
+		SSHPort:       port,
+		ControlPort:   controlPort,
+		WebGUI:        fields["web-gui"] == "1",
+		WebGUIPort:    webGUIPort,
+		Registered:    fields["registered"] == "1",
+		ServerWeb:     fields["server-web"] == "1",
+		ServerWebPort: serverWebPort,
+		Capabilities:  splitList(fields["capabilities"]),
+		Job:           fields["job"],
+		Daemon:        fields["daemon"],
+		Timestamp:     timestamp,
+		PublicKey:     publicKey,
 	}
 	if payload.ID == "" {
 		payload.ID = identity.Fingerprint(publicKey)
