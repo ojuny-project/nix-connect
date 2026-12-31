@@ -199,7 +199,7 @@ func runSunshine(args []string) error {
 	err = command.Wait()
 	writer.Close()
 	reader.Close()
-	if ctx.Err() != nil && (err == nil || errors.Is(err, context.Canceled)) {
+	if ctx.Err() != nil {
 		return nil
 	}
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ojuny-project/nix-connect/internal/remote"
@@ -92,6 +93,8 @@ func runMoonlight(args []string) error {
 
 	command := exec.CommandContext(ctx, *moonlightBin, "stream", *host, *app, "--display-mode", "fullscreen")
 	command.Env = os.Environ()
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
 	if err := command.Start(); err != nil {
 		return err
 	}
@@ -120,6 +123,8 @@ func moonlightPair(ctx context.Context, binary, host, pin string) error {
 	defer cancel()
 	command := exec.CommandContext(pairCtx, binary, "pair", host, "--pin", pin)
 	command.Env = os.Environ()
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
 	if err := command.Start(); err != nil {
 		return err
 	}
@@ -127,6 +132,20 @@ func moonlightPair(ctx context.Context, binary, host, pin string) error {
 	go func() { done <- command.Wait() }()
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
+	finishPair := func() error {
+		_ = command.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			_ = command.Process.Kill()
+			<-done
+		}
+		if !moonlightPaired(ctx, binary, host) {
+			return errors.New("moonlight: pairing did not persist")
+		}
+		time.Sleep(300 * time.Millisecond)
+		return nil
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -148,8 +167,7 @@ func moonlightPair(ctx context.Context, binary, host, pin string) error {
 			return errors.New("moonlight: pairing did not complete")
 		case <-ticker.C:
 			if moonlightPaired(ctx, binary, host) {
-				_ = command.Process.Kill()
-				return nil
+				return finishPair()
 			}
 		}
 	}

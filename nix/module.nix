@@ -27,20 +27,17 @@ let
       port = settings.port or 8787;
     };
 
-  remoteFlags =
-    if cfg.remote.enable then
-      [
-        "--remote=true"
-        "--remote-clipboard=${lib.boolToString cfg.remote.clipboard}"
-        "--remote-auto-accept-cast=${lib.boolToString cfg.remote.autoAcceptCast}"
-        "--remote-idle-timeout" (toString cfg.remote.idleTimeout)
-        "--remote-capture" cfg.remote.capture
-        "--remote-output" cfg.remote.output
-        "--remote-helper" "${packages.nixconnect-session}/bin/nixconnect-session"
-        "--remote-sunshine" "${config.security.wrapperDir}/nixconnect-sunshine"
-        "--remote-moonlight" "${pkgs.moonlight-qt}/bin/moonlight"
-      ]
-    else [ "--remote=false" ];
+  remoteFlags = [
+    "--remote=${lib.boolToString cfg.remote.enable}"
+    "--remote-clipboard=${lib.boolToString cfg.remote.clipboard}"
+    "--remote-auto-accept-cast=${lib.boolToString cfg.remote.autoAcceptCast}"
+    "--remote-idle-timeout" (toString cfg.remote.idleTimeout)
+    "--remote-capture" cfg.remote.capture
+    "--remote-output" cfg.remote.output
+    "--remote-helper" "${packages.nixconnect-session}/bin/nixconnect-session"
+    "--remote-sunshine" "${config.security.wrapperDir}/nixconnect-sunshine"
+    "--remote-moonlight" "${pkgs.moonlight-qt}/bin/moonlight"
+  ];
 
   serverConfig = if cfg ? server then cfg.server else { };
   serverVPN = serverConfig.vpn or { };
@@ -246,7 +243,11 @@ in
     };
 
     remote = {
-      enable = lib.mkEnableOption "remote sessions with Sunshine and Moonlight";
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Allow other systems to remote into or cast to this device. Outbound remote-in and cast are always available.";
+      };
 
       clipboard = lib.mkOption {
         type = lib.types.bool;
@@ -323,24 +324,21 @@ in
 
     boot.kernelModules = lib.mkIf cfg.serverClient.enable [ "wireguard" ];
 
-    hardware.uinput.enable = lib.mkIf cfg.remote.enable true;
+    hardware.uinput.enable = true;
 
-    services.udev.packages = lib.mkIf cfg.remote.enable (
-      lib.optional (!sunshineServiceEnabled) pkgs.sunshine
-    );
+    services.udev.packages = lib.optional (!sunshineServiceEnabled) pkgs.sunshine;
 
-    users.groups.uinput.members = lib.mkIf cfg.remote.enable (
+    users.groups.uinput.members =
       lib.unique (
         lib.mapAttrsToList (name: _: name) (lib.filterAttrs (_: user: user.isNormalUser) config.users.users)
         ++ cfg.members
         ++ [ cfg.initialAccount ]
-      )
-    );
+      );
 
-    programs.moonlight-qt.enable = lib.mkIf cfg.remote.enable true;
-    services.pipewire.enable = lib.mkIf cfg.remote.enable (lib.mkDefault true);
+    programs.moonlight-qt.enable = true;
+    services.pipewire.enable = lib.mkDefault true;
 
-    security.wrappers.nixconnect-sunshine = lib.mkIf cfg.remote.enable {
+    security.wrappers.nixconnect-sunshine = {
       owner = "root";
       group = "root";
       source = lib.getExe pkgs.sunshine;
@@ -421,14 +419,12 @@ in
     environment.systemPackages =
       lib.optional cfg.cli.enable cfg.cliPackage
       ++ lib.optional cfg.gui.enable cfg.guiPackage
-      ++ lib.optionals cfg.remote.enable (
-        [
-          packages.nixconnect-session
-          pkgs.wl-clipboard
-          pkgs.xclip
-        ]
-        ++ lib.optional (!sunshineServiceEnabled) pkgs.sunshine
-      )
+      ++ [
+        packages.nixconnect-session
+        pkgs.wl-clipboard
+        pkgs.xclip
+      ]
+      ++ lib.optional (!sunshineServiceEnabled) pkgs.sunshine
       ++ lib.optionals cfg.serverClient.enable [
         pkgs.iproute2
         pkgs.wireguard-tools

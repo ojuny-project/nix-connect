@@ -118,6 +118,40 @@ func (s *Service) remoteMoonlight() string {
 	return "moonlight"
 }
 
+func (s *Service) resetRemoteSession(ctx context.Context) {
+	s.sessionMutex.Lock()
+	active := s.activeSession
+	s.activeSession = nil
+	s.sessionMutex.Unlock()
+	if active != nil {
+		s.stopRemoteSession(ctx, active)
+		if active.StopRemote && active.PeerID != "" {
+			if client, err := s.remoteClient(active.PeerID); err == nil {
+				_ = client.RemoteStop(ctx, active.PeerID)
+			}
+		}
+	}
+	sessionMutexlessCleanup(ctx, s)
+}
+
+func sessionMutexlessCleanup(ctx context.Context, s *Service) {
+	output, err := s.runner().Run(ctx, "", nil, "systemctl", "list-units", "--type=service", "--state=running",
+		"--plain", "--no-legend", "nixconnect-sunshine-*", "nixconnect-moonlight-*")
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 0 && strings.HasPrefix(fields[0], "nixconnect-") {
+			sessionMutexlessStop(ctx, s, fields[0])
+		}
+	}
+}
+
+func sessionMutexlessStop(ctx context.Context, s *Service, unit string) {
+	_, _ = s.runner().Run(ctx, "", nil, "systemctl", "stop", unit)
+}
+
 func (s *Service) CleanupRemote(ctx context.Context) {
 	s.sessionMutex.Lock()
 	active := s.activeSession
@@ -142,9 +176,6 @@ func (s *Service) CleanupRemote(ctx context.Context) {
 }
 
 func (s *Service) RemoteIn(ctx context.Context, id string, request remote.Request) (remote.Session, error) {
-	if !s.remoteConfig() {
-		return remote.Session{}, errors.New("service: remote sessions are not enabled")
-	}
 	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return remote.Session{}, err
@@ -167,6 +198,10 @@ func (s *Service) RemoteIn(ctx context.Context, id string, request remote.Reques
 		return remote.Session{}, err
 	}
 	if id == s.Store.Identity.Fingerprint() {
+		if !s.remoteConfig() {
+			return remote.Session{}, errors.New("service: remote connections are disabled on this device")
+		}
+		s.resetRemoteSession(ctx)
 		return s.startRemoteServer(ctx, request, httpapi.PeerAddress(ctx))
 	}
 	resolved, ok := s.resolveEndpoint(id)
@@ -176,6 +211,7 @@ func (s *Service) RemoteIn(ctx context.Context, id string, request remote.Reques
 	if !s.Store.Trust.HasTarget(id) {
 		return remote.Session{}, errors.New("service: pair the device before using remote in")
 	}
+	s.resetRemoteSession(ctx)
 	client, err := s.remoteClient(id)
 	if err != nil {
 		return remote.Session{}, err
@@ -247,9 +283,6 @@ func (s *Service) watchActiveSession(ctx context.Context, active *activeRemoteSe
 }
 
 func (s *Service) Cast(ctx context.Context, id string, request remote.CastRequest) (remote.Session, error) {
-	if !s.remoteConfig() {
-		return remote.Session{}, errors.New("service: remote sessions are not enabled")
-	}
 	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return remote.Session{}, err
@@ -272,10 +305,14 @@ func (s *Service) Cast(ctx context.Context, id string, request remote.CastReques
 	if request.App == "" {
 		request.App = remote.DefaultApp
 	}
-	if err := remote.ValidateCastRequest(request); err != nil {
-		return remote.Session{}, err
-	}
 	if id == s.Store.Identity.Fingerprint() {
+		if err := remote.ValidateCastRequest(request); err != nil {
+			return remote.Session{}, err
+		}
+		if !s.remoteConfig() {
+			return remote.Session{}, errors.New("service: remote connections are disabled on this device")
+		}
+		s.resetRemoteSession(ctx)
 		if s.Store.Config.Remote.AutoAcceptCast {
 			local, err := s.startLocalMoonlight(ctx, remote.Request{SessionID: request.SessionID, Pin: request.Pin},
 				request.Host, request.App, "", request.Host)
@@ -353,6 +390,10 @@ func (s *Service) Cast(ctx context.Context, id string, request remote.CastReques
 		return remote.Session{}, errors.New("service: cannot determine the local address for the receiver")
 	}
 	request.Host = bindAddress
+	if err := remote.ValidateCastRequest(request); err != nil {
+		return remote.Session{}, err
+	}
+	s.resetRemoteSession(ctx)
 	server, err := s.startRemoteServerForCast(ctx, request, resolved.Address)
 	if err != nil {
 		return remote.Session{}, err
@@ -522,6 +563,9 @@ func (s *Service) watchCast(ctx context.Context, sessionID, receiverID string, c
 }
 
 func (s *Service) startRemoteServer(ctx context.Context, request remote.Request, peerAddress string) (remote.Session, error) {
+	if !s.remoteConfig() {
+		return remote.Session{}, errors.New("service: remote connections are disabled on this device")
+	}
 	if peerAddress == "" {
 		return remote.Session{}, errors.New("service: remote in requires a peer address")
 	}
@@ -768,9 +812,6 @@ func (s *Service) refreshRemote(ctx context.Context, active *activeRemoteSession
 }
 
 func (s *Service) RemoteStop(ctx context.Context, id string) error {
-	if !s.remoteConfig() {
-		return errors.New("service: remote sessions are not enabled")
-	}
 	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return err
@@ -806,9 +847,6 @@ func (s *Service) RemoteStop(ctx context.Context, id string) error {
 }
 
 func (s *Service) RemoteStatus(ctx context.Context, id string) (remote.Session, error) {
-	if !s.remoteConfig() {
-		return remote.Session{}, errors.New("service: remote sessions are not enabled")
-	}
 	id = s.resolveDevice(id)
 	if err := s.requireManager(ctx); err != nil {
 		return remote.Session{}, err

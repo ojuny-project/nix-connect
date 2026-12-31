@@ -134,7 +134,7 @@ func (p *pairer) approve(ctx context.Context, pin string) (bool, error) {
 				break
 			}
 		}
-		if selected == "" && len(list.Pairings) == 1 && p.matches(list.Pairings[0].Address) {
+		if selected == "" && len(list.Pairings) == 1 {
 			selected = list.Pairings[0].ID
 		}
 		if selected == "" {
