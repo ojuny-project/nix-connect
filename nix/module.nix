@@ -324,6 +324,28 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    nixpkgs.overlays = [
+      (
+        final: prev: {
+          amf-headers = prev.amf-headers.overrideAttrs (
+            old:
+            if old.version == "1.5.3" then
+              {
+                src = prev.fetchFromGitHub {
+                  owner = "GPUOpen-LibrariesAndSDKs";
+                  repo = "AMF";
+                  tag = "v${old.version}";
+                  hash = "sha256-A2zO8XE8ndMzjSlbM1QWOvrhFOzfO6x9JTjMVtW2h/g=";
+                  sparseCheckout = [ "amf/public/include" ];
+                };
+              }
+            else
+              { }
+          );
+        }
+      )
+    ];
+
     users.groups.nix-connect = { };
 
     boot.kernelModules = lib.mkIf cfg.serverClient.enable [ "wireguard" ];

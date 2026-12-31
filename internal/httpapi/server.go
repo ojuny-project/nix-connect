@@ -140,6 +140,23 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, response)
 	})
+	mux.HandleFunc("POST /v1/server/enroll", func(w http.ResponseWriter, r *http.Request) {
+		service, ok := s.service.(ServerService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, errors.New("httpapi: server mode is not available"))
+			return
+		}
+		var request vpn.EnrollRequest
+		if !decode(w, r, &request) {
+			return
+		}
+		response, err := service.ServerEnroll(r.Context(), request)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, response)
+	})
 	mux.HandleFunc("POST /v1/server/revoke", func(w http.ResponseWriter, r *http.Request) {
 		service, ok := s.service.(ServerService)
 		if !ok {
@@ -611,7 +628,7 @@ func (s *Server) Handler() http.Handler {
 
 func publicRequest(r *http.Request) bool {
 	switch r.Method + " " + r.URL.Path {
-	case "GET /v1/status", "GET /v1/devices", "GET /v1/server/descriptor", "POST /v1/pair/start", "POST /v1/keys/share/claim":
+	case "GET /v1/status", "GET /v1/devices", "GET /v1/server/descriptor", "POST /v1/server/enroll", "POST /v1/pair/start", "POST /v1/keys/share/claim":
 		return true
 	}
 	return false

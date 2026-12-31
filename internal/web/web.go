@@ -190,6 +190,13 @@ func (h *Handler) Handler() http.Handler {
 	mux.HandleFunc("GET /api/jobs", h.read(func(r *http.Request) (any, error) {
 		return h.Daemon.Jobs(r.Context())
 	}))
+	mux.HandleFunc("POST /api/discovery/scan", h.mutateJSON(func(r *http.Request) (any, error) {
+		found, err := h.Daemon.ScanDiscovery(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int{"found": found}, nil
+	}))
 	mux.HandleFunc("POST /api/pair/confirm", h.mutate(func(r *http.Request) error {
 		var request httpapi.PairConfirmRequest
 		if err := decode(r, &request); err != nil {

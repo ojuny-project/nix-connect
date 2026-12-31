@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -281,6 +283,178 @@ func (s *Service) ServerJoin(ctx context.Context, request vpn.JoinRequest) (vpn.
 	return vpn.JoinResponse{Accepted: true, PublicKey: publicKey}, nil
 }
 
+// ServerEnroll lets a manager device holding the server primary management key
+// enroll itself as a VPN peer.
+func (s *Service) ServerEnroll(ctx context.Context, request vpn.EnrollRequest) (vpn.EnrollResponse, error) {
+	if !s.Store.Config.Server.Enable || s.VPNServer == nil {
+		return vpn.EnrollResponse{}, errors.New("service: server mode is not enabled")
+	}
+	deviceID := httpapi.Peer(ctx)
+	if deviceID == "" || deviceID == "local" {
+		return vpn.EnrollResponse{}, errors.New("service: an authenticated device certificate is required")
+	}
+	if deviceID == s.Store.Identity.Fingerprint() {
+		return vpn.EnrollResponse{}, errors.New("service: a device cannot enroll itself")
+	}
+	managerLine := strings.TrimSpace(request.ManagerKey)
+	public, _, _, _, err := ssh.ParseAuthorizedKey([]byte(managerLine))
+	if err != nil {
+		return vpn.EnrollResponse{}, errors.New("service: invalid enrollment management key")
+	}
+	if ssh.FingerprintSHA256(public) != s.Store.SelectedFingerprint() {
+		return vpn.EnrollResponse{}, errors.New("service: enrollment key does not match the server primary key")
+	}
+	if request.Timestamp == 0 {
+		return vpn.EnrollResponse{}, errors.New("service: enrollment timestamp is outside the accepted window")
+	}
+	drift := time.Since(time.Unix(request.Timestamp, 0))
+	if drift > httpapi.SignatureWindow || drift < -httpapi.SignatureWindow {
+		return vpn.EnrollResponse{}, errors.New("service: enrollment timestamp is outside the accepted window")
+	}
+	if err := vpn.ValidateKey(request.VPNPublicKey); err != nil {
+		return vpn.EnrollResponse{}, fmt.Errorf("service: invalid VPN public key: %w", err)
+	}
+	rawSignature, err := base64.StdEncoding.DecodeString(request.Signature)
+	if err != nil {
+		return vpn.EnrollResponse{}, errors.New("service: invalid enrollment signature encoding")
+	}
+	var signature ssh.Signature
+	if err := ssh.Unmarshal(rawSignature, &signature); err != nil {
+		return vpn.EnrollResponse{}, errors.New("service: invalid enrollment signature")
+	}
+	payload := vpn.EnrollPayload(deviceID, request.VPNPublicKey, request.Timestamp)
+	if err := public.Verify(payload, &signature); err != nil {
+		return vpn.EnrollResponse{}, errors.New("service: enrollment signature is invalid")
+	}
+	descriptor, err := s.ServerDescriptor(ctx)
+	if err != nil {
+		return vpn.EnrollResponse{}, err
+	}
+	status, err := s.VPNServer.Status(ctx)
+	if err != nil {
+		return vpn.EnrollResponse{}, err
+	}
+	used := []string{descriptor.ServerAddress}
+	address := ""
+	for _, peer := range status.Peers {
+		used = append(used, peer.Address)
+		if peer.ID == deviceID {
+			address = peer.Address
+		}
+	}
+	if address == "" {
+		address, err = vpn.AllocateAddress(descriptor.CIDR, used)
+		if err != nil {
+			return vpn.EnrollResponse{}, err
+		}
+	}
+	if err := s.VPNServer.AddPeer(ctx, vpn.AddPeerRequest{ID: deviceID, Address: address, PublicKey: request.VPNPublicKey}); err != nil {
+		return vpn.EnrollResponse{}, err
+	}
+	return vpn.EnrollResponse{Descriptor: descriptor, Address: address}, nil
+}
+
+// JoinDiscoveredServers auto-enrolls this manager device with a LAN server
+// whose primary management key this device holds.
+func (s *Service) JoinDiscoveredServers(ctx context.Context) error {
+	if !s.Store.Config.Server.ClientEnable || s.Registry == nil {
+		return nil
+	}
+	if s.Store.ServerAssociation.ServerID != "" {
+		return nil
+	}
+	for _, peer := range s.Registry.List() {
+		peerID := peer.Payload.ID
+		if peerID == "" || peerID == s.Store.Identity.Fingerprint() || !hasCapability(peer.Payload.Capabilities, "server") {
+			continue
+		}
+		port := peer.Payload.ControlPort
+		if port == 0 {
+			port = s.Store.Config.ControlPort
+		}
+		if port == 0 {
+			port = 5061
+		}
+		certificate, err := s.Store.Identity.TLSCertificate()
+		if err != nil {
+			continue
+		}
+		tlsConfig := s.pinnedTLSConfig(peerID)
+		tlsConfig.Certificates = []tls.Certificate{certificate}
+		client := httpapi.NewRemoteWithFallback([]string{net.JoinHostPort(peer.Address, strconv.Itoa(port))}, tlsConfig, nil)
+		descriptorCtx, descriptorCancel := context.WithTimeout(ctx, 3*time.Second)
+		descriptor, err := client.ServerDescriptor(descriptorCtx)
+		descriptorCancel()
+		if err != nil {
+			continue
+		}
+		if err := vpn.ValidateDescriptor(descriptor); err != nil || descriptor.ServerID != peerID {
+			continue
+		}
+		if !s.Store.HasManagementKey(descriptor.PrimaryKeyFingerprint) {
+			continue
+		}
+		private, ok := s.Store.ManagementPrivateKey(descriptor.PrimaryKeyFingerprint)
+		if !ok {
+			continue
+		}
+		signer, err := ssh.NewSignerFromKey(private)
+		if err != nil {
+			continue
+		}
+		clientPrivate, clientPublic, err := vpn.GenerateKey()
+		if err != nil {
+			continue
+		}
+		timestamp := time.Now().Unix()
+		payload := vpn.EnrollPayload(s.Store.Identity.Fingerprint(), clientPublic, timestamp)
+		signature, err := signer.Sign(rand.Reader, payload)
+		if err != nil {
+			continue
+		}
+		managerLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+		enrollCtx, enrollCancel := context.WithTimeout(ctx, 5*time.Second)
+		response, err := client.ServerEnroll(enrollCtx, vpn.EnrollRequest{
+			ManagerKey:   managerLine,
+			VPNPublicKey: clientPublic,
+			Timestamp:    timestamp,
+			Signature:    base64.StdEncoding.EncodeToString(ssh.Marshal(signature)),
+		})
+		enrollCancel()
+		if err != nil || response.Address == "" {
+			continue
+		}
+		final := response.Descriptor
+		if final.ServerID == "" {
+			final = descriptor
+		}
+		association := state.ServerAssociation{
+			ServerID:              final.ServerID,
+			ServerIdentityKey:     final.ServerIdentityKey,
+			PrimaryKeyFingerprint: final.PrimaryKeyFingerprint,
+			VPNPublicKey:          final.VPNPublicKey,
+			EndpointHost:          final.EndpointHost,
+			EndpointPort:          final.EndpointPort,
+			OverlayAddress:        response.Address,
+			OverlayCIDR:           final.CIDR,
+			ServerAddress:         final.ServerAddress,
+			DirectoryPort:         final.DirectoryPort,
+			InfoPort:              final.InfoPort,
+			ControlPort:           final.ControlPort,
+			SSHPort:               final.SSHPort,
+			Traffic:               final.Traffic,
+			ClientPrivateKey:      clientPrivate,
+			JoinedAt:              time.Now().UTC(),
+		}
+		if err := s.Store.SaveServerAssociation(association); err != nil {
+			continue
+		}
+		_ = s.maintainClientVPN(ctx)
+		return nil
+	}
+	return nil
+}
+
 // ServerRevoke removes the server association after a signed revoke request.
 func (s *Service) ServerRevoke(ctx context.Context, request vpn.RevokeRequest) error {
 	manager := httpapi.Manager(ctx)
@@ -549,7 +723,9 @@ func (s *Service) JoinDiscoveredTargets(ctx context.Context) error {
 	used := make([]string, 0, len(status.Peers)+1)
 	used = append(used, descriptor.ServerAddress)
 	for _, peer := range status.Peers {
-		existing[peer.ID] = true
+		if peer.Connected {
+			existing[peer.ID] = true
+		}
 		used = append(used, peer.Address)
 	}
 	for _, peer := range s.Registry.List() {
@@ -642,6 +818,9 @@ func (s *Service) MaintainServer(ctx context.Context) {
 		}
 	} else if s.ClientVPN != nil {
 		_ = s.ClientVPN.Remove(ctx)
+	}
+	if s.Store.Config.Server.ClientEnable && s.Store.ServerAssociation.ServerID == "" {
+		_ = s.JoinDiscoveredServers(ctx)
 	}
 	if s.Store.Config.Server.Enable {
 		_ = s.RefreshServerDirectory(ctx)

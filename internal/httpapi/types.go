@@ -63,6 +63,7 @@ type Device struct {
 type ServerService interface {
 	ServerDescriptor(ctx context.Context) (vpn.Descriptor, error)
 	ServerJoin(ctx context.Context, request vpn.JoinRequest) (vpn.JoinResponse, error)
+	ServerEnroll(ctx context.Context, request vpn.EnrollRequest) (vpn.EnrollResponse, error)
 	ServerRevoke(ctx context.Context, request vpn.RevokeRequest) error
 }
 

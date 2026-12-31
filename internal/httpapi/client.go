@@ -111,6 +111,12 @@ func (c *Client) ServerJoin(ctx context.Context, id string, request vpn.JoinRequ
 	return result, err
 }
 
+func (c *Client) ServerEnroll(ctx context.Context, request vpn.EnrollRequest) (vpn.EnrollResponse, error) {
+	var result vpn.EnrollResponse
+	err := c.do(ctx, http.MethodPost, "/v1/server/enroll", request, &result)
+	return result, err
+}
+
 func (c *Client) ServerRevoke(ctx context.Context, id string, request vpn.RevokeRequest) error {
 	return c.do(ctx, http.MethodPost, "/v1/server/revoke", request, nil)
 }

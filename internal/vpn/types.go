@@ -82,6 +82,26 @@ type RevokeRequest struct {
 	Reason   string `json:"reason,omitempty"`
 }
 
+// EnrollRequest lets a device holding the server primary management key enroll
+// itself as a VPN peer without being a managed target.
+type EnrollRequest struct {
+	ManagerKey   string `json:"managerKey"`
+	VPNPublicKey string `json:"vpnPublicKey"`
+	Timestamp    int64  `json:"timestamp"`
+	Signature    string `json:"signature"`
+}
+
+// EnrollResponse carries the server descriptor and assigned overlay address.
+type EnrollResponse struct {
+	Descriptor Descriptor `json:"descriptor"`
+	Address    string     `json:"address"`
+}
+
+// EnrollPayload returns the canonical bytes signed by a manager device.
+func EnrollPayload(deviceID, vpnPublicKey string, timestamp int64) []byte {
+	return []byte(fmt.Sprintf("nix-connect-server-enroll-v1\n%s\n%s\n%d", deviceID, vpnPublicKey, timestamp))
+}
+
 // AddPeerRequest is the local VPN API request to add or replace a peer.
 type AddPeerRequest struct {
 	ID        string `json:"id"`

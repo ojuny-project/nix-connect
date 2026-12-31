@@ -293,7 +293,59 @@
         ])
       ) +
       "</div>";
-    return details + cards;
+    const activeStates = [
+      "queued",
+      "preparing",
+      "building",
+      "staged",
+      "copying",
+      "handing_off",
+      "installing",
+      "activating",
+      "awaiting_confirmation",
+      "confirming",
+      "verifying",
+    ];
+    const activeJobs = state.jobs.filter(function (job) {
+      return activeStates.indexOf(job.state) >= 0;
+    });
+    const jobRows = activeJobs
+      .map(function (job) {
+        return (
+          "<tr><td class=\"mono\">" +
+          esc(shortId(job.id)) +
+          "</td><td>" +
+          esc(job.kind || "-") +
+          "</td><td>" +
+          esc(job.state || "-") +
+          "</td><td>" +
+          esc(job.phase || "-") +
+          "</td><td class=\"mono\">" +
+          esc(shortId(job.target || job.targetFingerprint || "-")) +
+          "</td></tr>"
+        );
+      })
+      .join("");
+    const activityBody =
+      (jobRows
+        ? '<div class="table-wrap"><table><thead><tr><th>Job</th><th>Kind</th><th>State</th><th>Phase</th><th>Target</th></tr></thead><tbody>' +
+          jobRows +
+          "</tbody></table></div>"
+        : empty("The daemon is idle. No active jobs.")) +
+      '<div style="margin-top:0.9rem">' +
+      kv([
+        ["Registration", esc((status.registration && status.registration.repository) || "not registered")],
+        ["Magic rollback", esc((status.magicRollback && (status.magicRollback.enable ? status.magicRollback.mode : "disabled")) || "-")],
+        ["Peers / managers / targets", esc((status.peers || 0) + " / " + (status.managers || 0) + " / " + (status.targets || 0))],
+      ]) +
+      "</div>";
+    const activity = card(
+      "Daemon activity",
+      "Current work and daemon state",
+      activityBody,
+      '<button class="button" type="button" data-action="rescan">Rescan LAN</button>'
+    );
+    return details + activity + cards;
   }
 
   function selectedDevice() {
@@ -861,9 +913,32 @@
     });
   }
 
+  async function rescan() {
+    const buttons = [document.getElementById("scan"), document.querySelector('[data-action="rescan"]')];
+    buttons.forEach(function (button) {
+      if (!button) return;
+      button.disabled = true;
+      button.dataset.label = button.textContent;
+      if (button.id === "scan") button.textContent = "Scanning...";
+    });
+    try {
+      const result = await post("/api/discovery/scan");
+      toast("Rescan complete: " + (result.found || 0) + " device(s) found");
+      await loadAll(false);
+    } finally {
+      buttons.forEach(function (button) {
+        if (!button) return;
+        button.disabled = false;
+        if (button.id === "scan" && button.dataset.label) button.textContent = button.dataset.label;
+      });
+    }
+  }
+
   async function action(name, id, data) {
     try {
-      if (name === "close-modal") {
+      if (name === "rescan") {
+        await rescan();
+      } else if (name === "close-modal") {
         closeModal();
       } else if (name === "select-device") {
         state.selectedDeviceId = id;
@@ -978,6 +1053,11 @@
   document.getElementById("modal-close").addEventListener("click", closeModal);
   document.getElementById("refresh").addEventListener("click", function () {
     loadAll(false);
+  });
+  document.getElementById("scan").addEventListener("click", function () {
+    rescan().catch(function (error) {
+      toast(error.message, true);
+    });
   });
 
   (async function start() {

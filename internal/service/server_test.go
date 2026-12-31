@@ -2,8 +2,13 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/ojuny-project/nix-connect/internal/httpapi"
 	"github.com/ojuny-project/nix-connect/internal/identity"
@@ -121,6 +126,79 @@ func TestServerJoinRejectsWrongKeyAndAddress(t *testing.T) {
 	ctx = httpapi.WithManager(httpapi.WithPeer(context.Background(), descriptor.ServerID), "other-key")
 	if _, err := service.ServerJoin(ctx, vpn.JoinRequest{Descriptor: descriptor, Address: "10.250.0.2"}); err == nil {
 		t.Fatal("expected wrong manager rejection")
+	}
+}
+
+func TestManagerDeviceServerEnroll(t *testing.T) {
+	service, store := newTestService(t)
+	service.Store.Config.Server.Enable = true
+	service.Store.Config.Server.DirectoryPort = 5062
+	service.InitServerMode()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	vpnSocket := t.TempDir() + "/vpn.sock"
+	vpnServer, err := vpn.NewServer(vpn.ServerConfig{
+		StateDir:      t.TempDir(),
+		Socket:        vpnSocket,
+		PublicHost:    "vpn.example",
+		InfoPort:      store.Config.InfoPort,
+		ControlPort:   store.Config.ControlPort,
+		SSHPort:       store.Config.SSHPort,
+		DirectoryPort: 5062,
+		Runner:        serverNoopRunner{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vpnServer.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	service.VPNServer = vpn.NewClient(vpnSocket)
+	selectedLine := selectedLine(t, store)
+	primaryFingerprint, err := managementKeyFingerprint(selectedLine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, ok := store.SelectedKey()
+	if !ok {
+		t.Fatal("selected key missing")
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, clientPublic, err := vpn.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	timestamp := time.Now().Unix()
+	payload := vpn.EnrollPayload("manager-device", clientPublic, timestamp)
+	signature, err := signer.Sign(rand.Reader, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := vpn.EnrollRequest{
+		ManagerKey:   strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))),
+		VPNPublicKey: clientPublic,
+		Timestamp:    timestamp,
+		Signature:    base64.StdEncoding.EncodeToString(ssh.Marshal(signature)),
+	}
+	enrollCtx := httpapi.WithPeer(context.Background(), "manager-device")
+	response, err := service.ServerEnroll(enrollCtx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Address == "" || response.Descriptor.PrimaryKeyFingerprint != primaryFingerprint {
+		t.Fatalf("unexpected enroll response: %+v", response)
+	}
+	peers, err := service.VPNServer.ListPeers(context.Background())
+	if err != nil || len(peers) != 1 || peers[0].ID != "manager-device" {
+		t.Fatalf("manager peer not added: %+v %v", peers, err)
+	}
+	badRequest := request
+	badRequest.Timestamp = timestamp - 1
+	if _, err := service.ServerEnroll(enrollCtx, badRequest); err == nil {
+		t.Fatal("expected invalid enrollment signature rejection")
 	}
 }
 
