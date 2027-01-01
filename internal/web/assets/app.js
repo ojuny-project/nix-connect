@@ -480,15 +480,31 @@
     return listCard + actionsCard;
   }
 
+  function peerHostname(id) {
+    const device = state.devices.find(function (entry) {
+      return entry.id === id;
+    });
+    return device && device.hostname ? device.hostname : "";
+  }
+
   function renderVPN() {
     const vpn = state.vpn || {};
     if (!vpn.enabled) {
       return card("VPN", "Server mode VPN status", empty("Server mode VPN is not enabled on this node."));
     }
-    const rows = (vpn.peers || [])
+    const peers = (vpn.peers || []).slice().sort(function (left, right) {
+      const leftHost = peerHostname(left.id) || shortId(left.id);
+      const rightHost = peerHostname(right.id) || shortId(right.id);
+      const order = String(leftHost).toLowerCase().localeCompare(String(rightHost).toLowerCase());
+      if (order !== 0) return order;
+      return String(left.id || "").localeCompare(String(right.id || ""));
+    });
+    const rows = peers
       .map(function (peer) {
         return (
-          "<tr><td class=\"mono\">" +
+          "<tr><td><strong>" +
+          esc(peerHostname(peer.id) || "-") +
+          '</strong></td><td class="mono">' +
           esc(shortId(peer.id)) +
           "</td><td class=\"mono\">" +
           esc(peer.address || "-") +
@@ -503,7 +519,7 @@
       })
       .join("");
     const table = rows
-      ? '<div class="table-wrap"><table><thead><tr><th>Device</th><th>VPN address</th><th>Endpoint</th><th>State</th><th>Handshake</th></tr></thead><tbody>' +
+      ? '<div class="table-wrap"><table><thead><tr><th>Hostname</th><th>Device</th><th>VPN address</th><th>Endpoint</th><th>State</th><th>Handshake</th></tr></thead><tbody>' +
         rows +
         "</tbody></table></div>"
       : empty("No VPN peers are registered.");
