@@ -40,6 +40,7 @@ type App struct {
 	anchorID            string
 	gestureHit          bool
 	refreshing          bool
+	refreshQueued       bool
 	registrationPending map[string]bool
 	refreshSince        time.Time
 	lastRefresh         time.Time
@@ -170,11 +171,6 @@ func (a *App) build() {
 // It skips the rebuild when nothing rendered has changed, so text selection and
 // the focused row survive.
 func (a *App) autoRefresh() {
-	if a.refreshing {
-		return
-	}
-	a.refreshing = true
-	defer func() { a.refreshing = false }()
 	a.refresh()
 }
 
@@ -388,7 +384,8 @@ func (a *App) actionGroup(title string, entries []actionEntry) gtk.Widgetter {
 }
 
 func (a *App) refresh() {
-	if a.refreshing && time.Since(a.refreshSince) < 15*time.Second {
+	if a.refreshing {
+		a.refreshQueued = true
 		return
 	}
 	a.refreshing = true
@@ -400,11 +397,16 @@ func (a *App) refresh() {
 		glib.IdleAdd(func() bool {
 			a.refreshing = false
 			a.lastRefresh = time.Now()
+			queued := a.refreshQueued
+			a.refreshQueued = false
 			if err != nil {
 				a.showBanner(httpapi.CleanError(err.Error()), true)
 				a.headerState.SetText("daemon error")
 				a.headerState.RemoveCSSClass("nc-state-ok")
 				a.headerState.AddCSSClass("nc-state-error")
+				if queued {
+					a.refresh()
+				}
 				return false
 			}
 			if a.bannerError {
@@ -426,11 +428,20 @@ func (a *App) refresh() {
 				if len(changed) > 0 {
 					a.refreshStatus()
 				}
+				if len(a.model.Devices) > 0 && a.deviceList.RowAtIndex(0) == nil {
+					a.refreshDevices()
+				}
+				if queued {
+					a.refresh()
+				}
 				return false
 			}
 			a.lastSignature = signature
 			a.refreshDevices()
 			a.refreshStatus()
+			if queued {
+				a.refresh()
+			}
 			return false
 		})
 	}()
